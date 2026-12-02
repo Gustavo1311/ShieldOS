@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.10)
+project(ShieldOSHost C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+add_compile_options(-Wall -Wno-unused-parameter -Wno-format-truncation)
+
+set(SHIELD_CPP ${CMAKE_CURRENT_LIST_DIR}/../app/src/main/cpp)
+file(GLOB KERNEL_SRC ${SHIELD_CPP}/kernel/*.c ${SHIELD_CPP}/kernel/crypto/*.c)
+file(GLOB USER_SRC ${SHIELD_CPP}/userland/*.cpp)
+
+find_package(Threads REQUIRED)
+
+add_library(shieldos STATIC ${KERNEL_SRC} ${USER_SRC})
+target_include_directories(shieldos PUBLIC ${SHIELD_CPP}/kernel/include ${SHIELD_CPP}/kernel ${SHIELD_CPP}/userland)
+target_link_libraries(shieldos Threads::Threads)
+
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../tools ${CMAKE_BINARY_DIR}/tools)
+
+add_executable(shieldos-host main.cpp ${SHIELD_CPP}/hal/hal_host.c)
+target_include_directories(shieldos-host PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../tools)
+target_link_libraries(shieldos-host shieldos shield_toolcore Threads::Threads)
+
+add_executable(test_crypto tests/test_crypto.c ${SHIELD_CPP}/kernel/crypto/sha.c
+               ${SHIELD_CPP}/kernel/crypto/chacha20poly1305.c ${SHIELD_CPP}/kernel/crypto/ed25519.c)
+target_include_directories(test_crypto PRIVATE ${SHIELD_CPP}/kernel/include)
+
+add_executable(test_spi tests/test_spi.cpp)
+target_link_libraries(test_spi shield_toolcore)
+
+enable_testing()
+add_test(NAME crypto COMMAND test_crypto)
+add_test(NAME spi_format COMMAND test_spi)
+add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh
+         $<TARGET_FILE:shieldos-host> $<TARGET_FILE:mkrootfs> ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_BINARY_DIR}/systest)
+set_tests_properties(system PROPERTIES TIMEOUT 300)

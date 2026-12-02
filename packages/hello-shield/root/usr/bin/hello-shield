@@ -1,0 +1,4 @@
+#!shsh
+echo -e "\e[1;36mOla do pacote hello-shield!\e[0m"
+echo "Este programa veio de um pacote .spi assinado com Ed25519 e verificado na instalacao."
+echo "Usuario: $(whoami)   Data: $(date +%d/%m/%Y)   Sistema: $(uname -r)"

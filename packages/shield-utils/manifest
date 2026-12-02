@@ -1,0 +1,7 @@
+name=shield-utils
+version=1.0.0
+author=Equipe Shield OS
+license=MIT
+description=Utilitarios extras (sysinfo, motion, buzz, myip)
+permissions=sensors,net,vibrator
+postinstall=usr/lib/shield-utils/postinstall

@@ -1,0 +1,4 @@
+# Shield OS - firewall de saida (editado pelo comando 'fw')
+# default allow|deny, https-only yes|no, allow <host>, deny <host> (aceita *.dominio)
+default deny
+https-only yes

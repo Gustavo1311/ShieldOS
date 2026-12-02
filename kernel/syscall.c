@@ -1,0 +1,854 @@
+/*
+ * Shield OS - implementacao das chamadas de sistema.
+ * Aqui ficam as regras de permissao: dono/grupo/outros (rwx), travessia de
+ * diretorios, sticky bit, caminhos protegidos, troca de usuario (sudo/su)
+ * e rotulos de capacidade de pacotes.
+ */
+#include "kinternal.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* ---------- auxiliares de permissao ---------- */
+
+static int in_groups(kproc_t *p, uint32_t gid) {
+    int i;
+    if (p->gid == gid) return 1;
+    for (i = 0; i < p->ngroups; i++)
+        if (p->groups[i] == gid) return 1;
+    return 0;
+}
+
+static int may(kproc_t *p, const kstat_t *st, int want) {
+    uint32_t bits;
+    if (p->uid == 0) {
+        if ((want & 1) && st->type != KT_DIR && !(st->mode & 0111)) return 0;
+        return 1;
+    }
+    if (p->uid == st->uid) bits = (st->mode >> 6) & 7;
+    else if (in_groups(p, st->gid)) bits = (st->mode >> 3) & 7;
+    else bits = st->mode & 7;
+    return ((int)bits & want) == want;
+}
+
+static int resolve(const char *path, char *abs) {
+    if (!path) return -EFAULT;
+    return vfs_normalize(proc_self()->cwd, path, abs);
+}
+
+/* caminhos que nenhum processo pode tocar diretamente */
+static int check_hard(const char *abs) {
+    if (strcmp(abs, "/var/lib/meta.db") == 0 || strncmp(abs, "/var/lib/meta.db.", 17) == 0) return -EACCES;
+    return 0;
+}
+
+/* arquivos que so o nucleo escreve (log de auditoria) */
+static int append_only(const char *abs) {
+    return strcmp(abs, "/var/log/audit.log") == 0 || strcmp(abs, "/var/log/boot.log") == 0;
+}
+
+static int traverse(kproc_t *p, const char *abs) {
+    char tmp[KPATH];
+    size_t i, l = strlen(abs);
+    kstat_t st;
+    if (vfs_stat("/", &st) == 0 && !may(p, &st, 1)) return -EACCES;
+    for (i = 1; i < l; i++) {
+        if (abs[i] == '/') {
+            int r;
+            memcpy(tmp, abs, i);
+            tmp[i] = 0;
+            r = vfs_stat(tmp, &st);
+            if (r < 0) return r;
+            if (st.type != KT_DIR) return -ENOTDIR;
+            if (!may(p, &st, 1)) return -EACCES;
+        }
+    }
+    return 0;
+}
+
+static void parent_of(const char *abs, char *out) {
+    char *s;
+    snprintf(out, KPATH, "%s", abs);
+    s = strrchr(out, '/');
+    if (!s || s == out) strcpy(out, "/");
+    else *s = 0;
+}
+
+/* permissao de criar/remover entradas no diretorio pai (inclui sticky bit) */
+static int check_parent_write(kproc_t *p, const char *abs, const kstat_t *target) {
+    char par[KPATH];
+    kstat_t pst;
+    int r;
+    parent_of(abs, par);
+    r = vfs_stat(par, &pst);
+    if (r < 0) return r;
+    if (pst.type != KT_DIR) return -ENOTDIR;
+    if (!may(p, &pst, 3)) return -EACCES;
+    if (target && (pst.mode & 01000) && p->uid != 0 && p->uid != pst.uid && p->uid != target->uid) return -EACCES;
+    return 0;
+}
+
+static int is_mountpoint(const char *abs) {
+    const char *rel;
+    mount_t *m = vfs_lookup(abs, &rel);
+    return m && strcmp(m->path, abs) == 0;
+}
+
+static int user_in_wheel(uint32_t uid) {
+    kpasswd_t pw;
+    if (user_by_uid(uid, &pw) < 0) return 0;
+    return user_in_group(pw.name, "wheel");
+}
+
+/* cache de autenticacao do sudo (por usuario) */
+static struct { uint32_t uid; int64_t t; } sudo_cache[32];
+static pthread_mutex_t sudo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void sudo_cache_set(uint32_t uid) {
+    int i, slot = 0;
+    pthread_mutex_lock(&sudo_lock);
+    for (i = 0; i < 32; i++) {
+        if (sudo_cache[i].uid == uid || sudo_cache[i].t == 0) { slot = i; break; }
+    }
+    sudo_cache[slot].uid = uid;
+    sudo_cache[slot].t = mono_ms();
+    pthread_mutex_unlock(&sudo_lock);
+}
+
+static int sudo_cache_valid(uint32_t uid) {
+    int i, ok = 0;
+    if (g_kernel.auth_timeout <= 0) return 0;
+    pthread_mutex_lock(&sudo_lock);
+    for (i = 0; i < 32; i++)
+        if (sudo_cache[i].t && sudo_cache[i].uid == uid && mono_ms() - sudo_cache[i].t <= (int64_t)g_kernel.auth_timeout * 1000) ok = 1;
+    pthread_mutex_unlock(&sudo_lock);
+    return ok;
+}
+
+/* ---------- arquivos ---------- */
+
+int sys_open(const char *path, int flags, uint32_t mode) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    int r, exists, acc = flags & K_O_ACCMODE;
+    const char *rel;
+    mount_t *m;
+    kfile_t *f;
+
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    r = vfs_stat(abs, &st);
+    exists = r == 0;
+    if (exists) {
+        int want = 0;
+        if ((flags & K_O_CREAT) && (flags & K_O_EXCL)) return -EEXIST;
+        if (st.type == KT_DIR) return -EISDIR;
+        if (acc == K_O_RDONLY || acc == K_O_RDWR) want |= 4;
+        if (acc == K_O_WRONLY || acc == K_O_RDWR || (flags & K_O_TRUNC)) want |= 2;
+        if (!may(p, &st, want)) return -EACCES;
+        if ((want & 2) && append_only(abs)) return -EACCES;
+    } else {
+        if (r != -ENOENT) return r;
+        if (!(flags & K_O_CREAT)) return -ENOENT;
+        if ((r = check_parent_write(p, abs, NULL)) < 0) return r;
+    }
+    m = vfs_lookup(abs, &rel);
+    if (!m) return -ENOENT;
+    if ((m->flags & MNT_RDONLY) && (acc != K_O_RDONLY || (flags & (K_O_CREAT | K_O_TRUNC)))) return -EROFS;
+    f = kfile_new(KF_FILE);
+    f->mnt = m;
+    f->flags = flags;
+    snprintf(f->path, sizeof f->path, "%s", abs);
+    r = m->ops->open(m, rel, flags, mode, f);
+    if (r < 0) {
+        f->mnt = NULL;
+        kfile_unref(f);
+        return r;
+    }
+    if (!exists && m->ops->setattr) m->ops->setattr(m, rel, p->uid, p->gid, (int64_t)(mode & ~p->umask & 0777));
+    r = fd_install(p, f);
+    if (r < 0) kfile_unref(f);
+    return r;
+}
+
+ssize_t sys_read(int fd, void *buf, size_t n) {
+    kproc_t *p = proc_self();
+    kfile_t *f = fd_get(p, fd);
+    if (!f) return -EBADF;
+    if (f->kind != KF_CONSOLE && (f->flags & K_O_ACCMODE) == K_O_WRONLY) return -EBADF;
+    switch (f->kind) {
+    case KF_FILE:
+        if (proc_interrupted()) return -EINTR;
+        return f->mnt->ops->read(f, buf, n);
+    case KF_PIPE:
+        if (f->pipe_write) return -EBADF;
+        return pipe_read(f, buf, n);
+    case KF_CONSOLE:
+        return console_read(buf, n);
+    }
+    return -EBADF;
+}
+
+ssize_t sys_write(int fd, const void *buf, size_t n) {
+    kproc_t *p = proc_self();
+    kfile_t *f = fd_get(p, fd);
+    if (!f) return -EBADF;
+    if (proc_interrupted()) return -EINTR;
+    if (f->kind != KF_CONSOLE && (f->flags & K_O_ACCMODE) == K_O_RDONLY) return -EBADF;
+    switch (f->kind) {
+    case KF_FILE:
+        return f->mnt->ops->write(f, buf, n);
+    case KF_PIPE:
+        if (!f->pipe_write) return -EBADF;
+        return pipe_write(f, buf, n);
+    case KF_CONSOLE:
+        return console_write(buf, n);
+    }
+    return -EBADF;
+}
+
+int sys_close(int fd) {
+    kproc_t *p = proc_self();
+    kfile_t *f = fd_get(p, fd);
+    if (!f) return -EBADF;
+    p->fds[fd] = NULL;
+    kfile_unref(f);
+    return 0;
+}
+
+int sys_dup(int fd) {
+    kproc_t *p = proc_self();
+    kfile_t *f = fd_get(p, fd);
+    int r;
+    if (!f) return -EBADF;
+    kfile_ref(f);
+    r = fd_install(p, f);
+    if (r < 0) kfile_unref(f);
+    return r;
+}
+
+int sys_dup2(int oldfd, int newfd) {
+    kproc_t *p = proc_self();
+    kfile_t *f = fd_get(p, oldfd);
+    if (!f) return -EBADF;
+    if (newfd < 0 || newfd >= MAX_FDS) return -EBADF;
+    if (oldfd == newfd) return newfd;
+    kfile_ref(f);
+    if (p->fds[newfd]) kfile_unref(p->fds[newfd]);
+    p->fds[newfd] = f;
+    return newfd;
+}
+
+int sys_pipe(int fds[2]) {
+    kproc_t *p = proc_self();
+    kfile_t *r, *w;
+    int a, b;
+    if (pipe_create(&r, &w) < 0) return -ENOMEM;
+    a = fd_install(p, r);
+    if (a < 0) {
+        kfile_unref(r);
+        kfile_unref(w);
+        return a;
+    }
+    b = fd_install(p, w);
+    if (b < 0) {
+        sys_close(a);
+        kfile_unref(w);
+        return b;
+    }
+    fds[0] = a;
+    fds[1] = b;
+    return 0;
+}
+
+int64_t sys_lseek(int fd, int64_t off, int whence) {
+    kfile_t *f = fd_get(proc_self(), fd);
+    if (!f) return -EBADF;
+    if (f->kind != KF_FILE) return -ESPIPE;
+    if (f->mnt->ops->lseek) return f->mnt->ops->lseek(f, off, whence);
+    if (f->buf) {
+        int64_t base = whence == K_SEEK_CUR ? f->pos : whence == K_SEEK_END ? (int64_t)f->buflen : 0;
+        if (base + off < 0) return -EINVAL;
+        f->pos = base + off;
+        return f->pos;
+    }
+    return -ESPIPE;
+}
+
+int sys_stat(const char *path, kstat_t *st) {
+    char abs[KPATH];
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(proc_self(), abs)) < 0) return r;
+    return vfs_stat(abs, st);
+}
+
+typedef struct {
+    kdirent_t *list;
+    int n, cap;
+    const char *dir;
+} dcol_t;
+
+static int dir_cb(void *ctx, const char *name, int type) {
+    dcol_t *c = (dcol_t *)ctx;
+    if (strcmp(c->dir, "/var/lib") == 0 && strncmp(name, "meta.db", 7) == 0) return 0;
+    if (c->n == c->cap) {
+        c->cap = c->cap ? c->cap * 2 : 32;
+        c->list = (kdirent_t *)realloc(c->list, sizeof(kdirent_t) * (size_t)c->cap);
+    }
+    snprintf(c->list[c->n].name, sizeof c->list[c->n].name, "%s", name);
+    c->list[c->n].type = type;
+    c->n++;
+    return 0;
+}
+
+int sys_readdir(const char *path, kdirent_t **list, int *count) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    dcol_t c;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (!may(p, &st, 4)) return -EACCES;
+    m = vfs_lookup(abs, &rel);
+    memset(&c, 0, sizeof c);
+    c.dir = abs;
+    r = m->ops->readdir(m, rel, dir_cb, &c);
+    if (r < 0) {
+        free(c.list);
+        return r;
+    }
+    *list = c.list;
+    *count = c.n;
+    return 0;
+}
+
+void sys_freedir(kdirent_t *list) { free(list); }
+
+int sys_mkdir(const char *path, uint32_t mode) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if (vfs_stat(abs, &st) == 0) return -EEXIST;
+    if ((r = check_parent_write(p, abs, NULL)) < 0) return r;
+    m = vfs_lookup(abs, &rel);
+    if (m->flags & MNT_RDONLY) return -EROFS;
+    return m->ops->mkdir(m, rel, mode & ~p->umask & 07777, p->uid, p->gid);
+}
+
+int sys_rmdir(const char *path) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (strcmp(abs, "/") == 0 || is_mountpoint(abs)) return -EBUSY;
+    if ((r = check_parent_write(p, abs, &st)) < 0) return r;
+    m = vfs_lookup(abs, &rel);
+    return m->ops->rmdir(m, rel);
+}
+
+int sys_unlink(const char *path) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if (append_only(abs)) return -EACCES;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type == KT_DIR) return -EISDIR;
+    if ((r = check_parent_write(p, abs, &st)) < 0) return r;
+    m = vfs_lookup(abs, &rel);
+    return m->ops->unlink(m, rel);
+}
+
+int sys_rename(const char *from, const char *to) {
+    kproc_t *p = proc_self();
+    char a[KPATH], b[KPATH];
+    kstat_t sa, sb;
+    const char *ra, *rb;
+    mount_t *ma, *mb;
+    int r;
+    size_t la;
+    if ((r = resolve(from, a)) < 0) return r;
+    if ((r = resolve(to, b)) < 0) return r;
+    if (check_hard(a) < 0 || check_hard(b) < 0 || append_only(a) || append_only(b)) return -EACCES;
+    if ((r = traverse(p, a)) < 0) return r;
+    if ((r = traverse(p, b)) < 0) return r;
+    if ((r = vfs_stat(a, &sa)) < 0) return r;
+    if (strcmp(a, b) == 0) return 0;
+    if (is_mountpoint(a) || is_mountpoint(b)) return -EBUSY;
+    la = strlen(a);
+    if (strncmp(b, a, la) == 0 && b[la] == '/') return -EINVAL;
+    ma = vfs_lookup(a, &ra);
+    mb = vfs_lookup(b, &rb);
+    if (ma != mb) return -EXDEV;
+    if ((r = check_parent_write(p, a, &sa)) < 0) return r;
+    if (vfs_stat(b, &sb) == 0) {
+        if (sb.type == KT_DIR && sa.type != KT_DIR) return -EISDIR;
+        if ((r = check_parent_write(p, b, &sb)) < 0) return r;
+    } else if ((r = check_parent_write(p, b, NULL)) < 0) {
+        return r;
+    }
+    return ma->ops->rename(ma, ra, rb);
+}
+
+int sys_truncate(const char *path, uint64_t len) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0 || append_only(abs)) return -EACCES;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (!may(p, &st, 2)) return -EACCES;
+    m = vfs_lookup(abs, &rel);
+    return m->ops->truncate(m, rel, len);
+}
+
+int sys_chmod(const char *path, uint32_t mode) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (p->uid != 0 && p->uid != st.uid) return -EPERM;
+    m = vfs_lookup(abs, &rel);
+    return m->ops->setattr(m, rel, -1, -1, mode & 07777);
+}
+
+int sys_chown(const char *path, int uid, int gid) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (p->uid != 0) {
+        /* dono comum so pode trocar o grupo para um grupo dele */
+        if (p->uid != st.uid || (uid >= 0 && (uint32_t)uid != st.uid) || (gid >= 0 && !in_groups(p, (uint32_t)gid)))
+            return -EPERM;
+    }
+    m = vfs_lookup(abs, &rel);
+    return m->ops->setattr(m, rel, uid, gid, -1);
+}
+
+int sys_access(const char *path, int want) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    return may(p, &st, want) ? 0 : -EACCES;
+}
+
+int sys_chdir(const char *path) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    int r;
+    if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (!may(p, &st, 1)) return -EACCES;
+    snprintf(p->cwd, sizeof p->cwd, "%s", abs);
+    return 0;
+}
+
+int sys_getcwd(char *buf, size_t n) {
+    snprintf(buf, n, "%s", proc_self()->cwd);
+    return 0;
+}
+
+int sys_realpath(const char *path, char *out, size_t n) {
+    char abs[KPATH];
+    int r = resolve(path, abs);
+    if (r < 0) return r;
+    snprintf(out, n, "%s", abs);
+    return 0;
+}
+
+int sys_ioctl(int fd, int req, void *arg) {
+    kfile_t *f = fd_get(proc_self(), fd);
+    if (!f) return -EBADF;
+    if (f->kind == KF_CONSOLE) return console_ioctl(req, arg);
+    if (req == K_IOC_ISATTY) return 0;
+    return -ENOTTY;
+}
+
+int sys_umask(int mask) {
+    kproc_t *p = proc_self();
+    int old = (int)p->umask;
+    if (mask >= 0) p->umask = (uint32_t)mask & 0777;
+    return old;
+}
+
+/* ---------- montagem ---------- */
+
+int sys_mount(const char *fstype, const char *target, const char *source) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    kstat_t st;
+    int r;
+    void *priv;
+    if (!fstype || strcmp(fstype, "tmpfs") != 0) return -ENODEV;
+    if ((r = resolve(target, abs)) < 0) return r;
+    if ((r = traverse(p, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (is_mountpoint(abs)) return -EBUSY;
+    if (p->uid != 0) {
+        /* usuario comum: so em diretorio proprio dentro de /home */
+        if (st.uid != p->uid || strncmp(abs, "/home/", 6) != 0) return -EPERM;
+    }
+    priv = tmpfs_new(g_kernel.tmpfs_max, p->uid, p->gid, p->uid == 0 ? 0755 : 0700);
+    if (!vfs_mount(abs, "tmpfs", source ? source : "tmpfs", &tmpfs_ops, priv, 0, p->uid)) return -EBUSY;
+    audit_log("mount", "type=tmpfs target=%s", abs);
+    return 0;
+}
+
+int sys_umount(const char *target) {
+    kproc_t *p = proc_self();
+    char abs[KPATH];
+    const char *rel;
+    mount_t *m;
+    int r;
+    if ((r = resolve(target, abs)) < 0) return r;
+    m = vfs_lookup(abs, &rel);
+    if (!m || strcmp(m->path, abs) != 0) return -EINVAL;
+    if (m->flags & MNT_VIRTUAL || strcmp(abs, "/") == 0) return -EBUSY;
+    if (p->uid != 0 && m->owner_uid != p->uid) return -EPERM;
+    r = vfs_umount(abs, 0);
+    if (r == 0) audit_log("umount", "target=%s", abs);
+    return r;
+}
+
+int sys_getmounts(mount_info_t *out, int max) { return vfs_mounts(out, max); }
+
+/* ---------- processos ---------- */
+
+int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
+    kproc_t *self = parent ? parent : proc_self();
+    char abs[KPATH], label[64];
+    kstat_t st;
+    char *data = NULL;
+    size_t len = 0;
+    prog_main_t entry = NULL;
+    char **argv = o->argv;
+    int argc = o->argc, r, i, script = 0;
+    char **nargv = NULL;
+
+    if (!o->path || !o->argv || o->argc < 1) return -EINVAL;
+    if ((r = vfs_normalize(self->cwd, o->path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
+    if ((r = traverse(self, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_REG) return -EACCES;
+    if (!may(self, &st, 1)) return -EACCES;
+    if (st.size > 4 * 1024 * 1024) return -ENOEXEC;
+    if ((r = vfs_read_all(abs, &data, &len)) < 0) return r;
+
+    if (strncmp(data, "#!native ", 9) == 0) {
+        char name[64];
+        size_t k = 0;
+        const char *s = data + 9;
+        while (*s && *s != '\n' && *s != '\r' && *s != ' ' && k < sizeof name - 1) name[k++] = *s++;
+        name[k] = 0;
+        entry = g_kernel.resolver ? g_kernel.resolver(name) : NULL;
+    } else {
+        if (!may(self, &st, 4)) {
+            free(data);
+            return -EACCES;
+        }
+        entry = g_kernel.resolver ? g_kernel.resolver("sh") : NULL;
+        script = 1;
+    }
+    free(data);
+    if (!entry) return -ENOEXEC;
+
+    if (script) {
+        nargv = (char **)calloc((size_t)argc + 2, sizeof(char *));
+        nargv[0] = (char *)"sh";
+        nargv[1] = abs;
+        for (i = 1; i < argc; i++) nargv[i + 1] = argv[i];
+        argv = nargv;
+        argc = argc + 1;
+    }
+
+    /* troca de usuario: root livre; demais precisam ter se autenticado */
+    if (o->uid >= 0 && (uint32_t)o->uid != self->uid) {
+        if (self->uid != 0) {
+            int64_t now = mono_ms();
+            int recent = self->auth_time && now - self->auth_time <= (int64_t)(g_kernel.auth_timeout > 0 ? g_kernel.auth_timeout : 60) * 1000;
+            int ok = recent && self->auth_uid == (uint32_t)o->uid;
+            if (!ok && o->uid == 0 && user_in_wheel(self->uid) &&
+                (sudo_cache_valid(self->uid) || (recent && self->auth_uid == self->uid)))
+                ok = 1;
+            if (!ok) {
+                audit_log("setuid.deny", "target_uid=%d cmd=%s", o->uid, abs);
+                free(nargv);
+                return -EPERM;
+            }
+        }
+        audit_log("setuid", "from=%u to=%d cmd=%s", self->uid, o->uid, abs);
+    }
+
+    label[0] = 0;
+    if (security_pkg_owner(abs, label, sizeof label) < 0) label[0] = 0;
+    r = proc_spawn(parent, o, entry, argc, argv, label[0] ? label : NULL);
+    free(nargv);
+    return r;
+}
+
+int sys_spawn(const spawn_opts_t *o) {
+    kproc_t *p = proc_current();
+    return kexec_spawn(p, o);
+}
+
+int sys_waitpid(int pid, int *status, int nohang) { return proc_wait(pid, status, nohang); }
+int sys_kill(int pid, int sig) { return proc_kill(pid, sig, 0); }
+int sys_getpid(void) { return proc_self()->pid; }
+int sys_getppid(void) { return proc_self()->ppid; }
+uint32_t sys_getuid(void) { return proc_self()->uid; }
+uint32_t sys_getgid(void) { return proc_self()->gid; }
+int sys_getpgid(void) { return proc_self()->pgid; }
+
+int sys_getgroups(uint32_t *out, int max) {
+    kproc_t *p = proc_self();
+    int i, n = p->ngroups < max ? p->ngroups : max;
+    for (i = 0; i < n; i++) out[i] = p->groups[i];
+    return n;
+}
+
+int sys_tcsetpgrp(int pgid) {
+    proc_set_fg(pgid);
+    return 0;
+}
+
+int sys_tcgetpgrp(void) { return proc_get_fg(); }
+
+int sys_signal_ignore(int sig, int ignore) {
+    kproc_t *p = proc_self();
+    if (sig < 1 || sig > 31 || sig == K_SIGKILL) return -EINVAL;
+    if (ignore) p->ignored |= 1u << sig;
+    else p->ignored &= ~(1u << sig);
+    p->pending &= ~(1u << sig);
+    return 0;
+}
+
+int sys_interrupted(void) { return proc_interrupted(); }
+int sys_proclist(proc_info_t *out, int max) { return proc_list(out, max); }
+
+void sys_sleep_ms(int ms) {
+    while (ms > 0 && !proc_interrupted()) {
+        int s = ms < 50 ? ms : 50;
+        usleep((useconds_t)s * 1000);
+        ms -= s;
+    }
+}
+
+/* ---------- ambiente ---------- */
+
+const char *sys_getenv(const char *name) { return env_get(proc_self(), name); }
+int sys_setenv(const char *name, const char *value) { return env_set(proc_self(), name, value); }
+int sys_unsetenv(const char *name) { return env_unset(proc_self(), name); }
+
+int sys_environ(char ***out) {
+    kproc_t *p = proc_self();
+    int i, n = 0;
+    char **e = (char **)calloc(MAX_ENV + 1, sizeof(char *));
+    for (i = 0; i < MAX_ENV; i++)
+        if (p->env[i]) e[n++] = strdup(p->env[i]);
+    *out = e;
+    return n;
+}
+
+void sys_freeenv(char **env) {
+    int i;
+    if (!env) return;
+    for (i = 0; env[i]; i++) free(env[i]);
+    free(env);
+}
+
+/* ---------- usuarios e seguranca ---------- */
+
+int sys_getpwnam(const char *name, kpasswd_t *out) { return user_by_name(name, out); }
+int sys_getpwuid(uint32_t uid, kpasswd_t *out) { return user_by_uid(uid, out); }
+
+int sys_auth(const char *user, const char *password) {
+    kproc_t *p = proc_self();
+    kpasswd_t pw;
+    if (!user || !password) return -EINVAL;
+    if (user_by_name(user, &pw) < 0 || user_verify(user, password) < 0) {
+        audit_log("auth.fail", "user=%s", user);
+        usleep(1500000); /* atraso contra forca bruta */
+        return -EACCES;
+    }
+    p->auth_uid = pw.uid;
+    p->auth_time = mono_ms();
+    if (pw.uid == p->uid) sudo_cache_set(pw.uid);
+    audit_log("auth.ok", "user=%s", user);
+    return 0;
+}
+
+int sys_auth_valid(uint32_t uid) {
+    kproc_t *p = proc_self();
+    if (uid != p->uid) return 0;
+    return sudo_cache_valid(uid);
+}
+
+int sys_passwd(const char *user, const char *oldpw, const char *newpw) {
+    kproc_t *p = proc_self();
+    kpasswd_t pw;
+    int r;
+    if (!user || !newpw || strlen(newpw) < 4) return -EINVAL;
+    if (user_by_name(user, &pw) < 0) return -ENOENT;
+    if (p->uid != 0) {
+        if (pw.uid != p->uid) return -EPERM;
+        if (!oldpw || user_verify(user, oldpw) < 0) {
+            audit_log("passwd.fail", "user=%s", user);
+            usleep(1500000);
+            return -EACCES;
+        }
+    }
+    r = user_set_password(user, newpw);
+    if (r == 0) audit_log("passwd", "user=%s", user);
+    return r;
+}
+
+int sys_useradd(const char *name, const char *password, int wheel) {
+    int r;
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!password || strlen(password) < 4) return -EINVAL;
+    r = user_add(name, password, wheel);
+    if (r >= 0) audit_log("useradd", "user=%s uid=%d wheel=%d", name, r, wheel);
+    return r;
+}
+
+int sys_userdel(const char *name) {
+    int r;
+    if (proc_self()->uid != 0) return -EPERM;
+    r = user_del(name);
+    if (r == 0) audit_log("userdel", "user=%s", name);
+    return r;
+}
+
+int sys_in_group(const char *group) {
+    kpasswd_t pw;
+    if (user_by_uid(proc_self()->uid, &pw) < 0) return 0;
+    return user_in_group(pw.name, group);
+}
+
+int sys_audit(const char *event, const char *detail) {
+    char ev[80];
+    if (!event) return -EINVAL;
+    snprintf(ev, sizeof ev, "%s%s", proc_self()->uid == 0 ? "" : "user.", event);
+    audit_log(ev, "%s", detail ? detail : "");
+    return 0;
+}
+
+int sys_device_key(uint8_t out[32]) { return security_device_key(proc_self()->uid, out); }
+
+int sys_keyring_set(const char *name, const void *data, size_t len) {
+    return keyring_set(proc_self()->uid, name, data, len);
+}
+
+int sys_keyring_get(int uid, const char *name, void *out, size_t max) {
+    kproc_t *p = proc_self();
+    if (uid < 0) uid = (int)p->uid;
+    if ((uint32_t)uid != p->uid && p->uid != 0) return -EPERM;
+    return keyring_get((uint32_t)uid, name, out, max);
+}
+
+int sys_keyring_clear(const char *name) { return keyring_clear(proc_self()->uid, name); }
+
+int sys_keyring_clear_uid(int uid, const char *name) {
+    kproc_t *p = proc_self();
+    if (uid < 0) uid = (int)p->uid;
+    if ((uint32_t)uid != p->uid && p->uid != 0) return -EPERM;
+    return keyring_clear((uint32_t)uid, name);
+}
+
+int sys_net_fetch(const char *url, char **out, size_t *len) {
+    int r;
+    if (!url) return -EINVAL;
+    r = security_net_check(url);
+    if (r < 0) return r;
+    return hal_net_fetch(url, out, len);
+}
+
+int sys_getrandom(void *buf, size_t n) {
+    csprng_bytes(buf, n);
+    return (int)n;
+}
+
+/* ---------- sistema ---------- */
+
+int sys_reboot(int mode) {
+    if (proc_self()->uid != 0) return -EPERM;
+    kernel_shutdown(mode);
+    return 0;
+}
+
+int sys_sync(void) {
+    perm_flush();
+    return 0;
+}
+
+int64_t sys_uptime(void) { return mono_ms() - g_kernel.boot_mono_ms; }
+
+int sys_uname(char *buf, size_t n) {
+#if defined(__aarch64__)
+    const char *arch = "aarch64";
+#elif defined(__arm__)
+    const char *arch = "armv7l";
+#elif defined(__x86_64__)
+    const char *arch = "x86_64";
+#elif defined(__i386__)
+    const char *arch = "i686";
+#else
+    const char *arch = "unknown";
+#endif
+    snprintf(buf, n, "%s %s %s %s %s", SHIELD_OS_NAME, g_kernel.hostname, SHIELD_OS_VERSION, SHIELD_KERNEL_NAME, arch);
+    return 0;
+}

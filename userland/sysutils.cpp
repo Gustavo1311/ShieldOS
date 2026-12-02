@@ -1,0 +1,484 @@
+// Shield OS - utilitarios de sistema: processos, usuarios, privilegios, montagem e energia.
+#include "ulib.h"
+#include <cstring>
+#include <cstdlib>
+#include <ctime>
+#include <algorithm>
+
+static int need_root(const char *prog) {
+    if (u::is_root()) return 0;
+    u::err("%s: precisa ser root (tente: sudo %s)\n", prog, prog);
+    return 1;
+}
+
+int cmd_ps(int, char **) {
+    static proc_info_t pl[256];
+    int n = sys_proclist(pl, 256);
+    u::out("%5s %5s %-10s %-2s %-14s %s\n", "PID", "PPID", "USUARIO", "E", "PACOTE", "COMANDO");
+    for (int i = 0; i < n; i++) {
+        u::out("%5d %5d %-10s %-2c %-14s %s\n", pl[i].pid, pl[i].ppid, u::username(pl[i].uid).c_str(), pl[i].state,
+               pl[i].pkg[0] ? pl[i].pkg : "-", pl[i].cmdline);
+    }
+    return 0;
+}
+
+int cmd_kill(int argc, char **argv) {
+    int sig = K_SIGTERM, i = 1, status = 0;
+    if (argc > 1 && argv[1][0] == '-') {
+        std::string s = argv[1] + 1;
+        if (s == "s" && argc > 2) {
+            s = argv[2];
+            i = 3;
+        } else {
+            i = 2;
+        }
+        if (s == "l") {
+            u::out("HUP INT KILL PIPE TERM\n");
+            return 0;
+        }
+        if (isdigit((unsigned char)s[0])) sig = atoi(s.c_str());
+        else if (s == "KILL" || s == "SIGKILL") sig = K_SIGKILL;
+        else if (s == "INT" || s == "SIGINT") sig = K_SIGINT;
+        else if (s == "HUP" || s == "SIGHUP") sig = K_SIGHUP;
+        else if (s == "TERM" || s == "SIGTERM") sig = K_SIGTERM;
+        else {
+            u::err("kill: sinal invalido: %s\n", s.c_str());
+            return 2;
+        }
+    }
+    if (i >= argc) {
+        u::err("uso: kill [-9|-s SINAL] pid...\n");
+        return 2;
+    }
+    for (; i < argc; i++) {
+        int r = sys_kill(atoi(argv[i]), sig);
+        if (r < 0) {
+            u::err("kill: %s: %s\n", argv[i], u::strerr(r).c_str());
+            status = 1;
+        }
+    }
+    return status;
+}
+
+int cmd_whoami(int, char **) {
+    u::out("%s\n", u::username(sys_getuid()).c_str());
+    return 0;
+}
+
+int cmd_id(int argc, char **argv) {
+    uint32_t uid = sys_getuid(), gid = sys_getgid();
+    uint32_t groups[16];
+    int n;
+    if (argc > 1) {
+        kpasswd_t pw;
+        if (sys_getpwnam(argv[1], &pw) < 0) {
+            u::err("id: %s: usuario inexistente\n", argv[1]);
+            return 1;
+        }
+        u::out("uid=%u(%s) gid=%u(%s)\n", pw.uid, pw.name, pw.gid, u::groupname(pw.gid).c_str());
+        return 0;
+    }
+    n = sys_getgroups(groups, 16);
+    std::string g;
+    for (int i = 0; i < n; i++) g += u::fmt("%s%u(%s)", i ? "," : "", groups[i], u::groupname(groups[i]).c_str());
+    u::out("uid=%u(%s) gid=%u(%s) grupos=%s\n", uid, u::username(uid).c_str(), gid, u::groupname(gid).c_str(), g.c_str());
+    return 0;
+}
+
+static bool account_locked(const std::string &user) {
+    // so o root consegue ler /etc/shadow; para os demais, a tentativa vai falhar normalmente
+    std::string data;
+    if (u::read_file("/etc/shadow", data) < 0) return false;
+    for (auto &ln : u::split(data, '\n')) {
+        auto f = u::split(ln, ':', false);
+        if (f.size() >= 2 && f[0] == user) return f[1].empty() || f[1][0] == '!' || f[1][0] == '*';
+    }
+    return false;
+}
+
+int cmd_su(int argc, char **argv) {
+    std::string target = "root", command;
+    bool login = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-") || !strcmp(argv[i], "-l")) login = true;
+        else if (!strcmp(argv[i], "-c") && i + 1 < argc) command = argv[++i];
+        else target = argv[i];
+    }
+    kpasswd_t pw;
+    if (sys_getpwnam(target.c_str(), &pw) < 0) {
+        u::err("su: usuario '%s' nao existe\n", target.c_str());
+        return 1;
+    }
+    if (!u::is_root()) {
+        std::string pass = u::read_password("Senha: ");
+        int r = sys_auth(target.c_str(), pass.c_str());
+        secure_zero(&pass[0], pass.size());
+        if (r < 0) {
+            if (pw.uid == 0) u::err("su: falha na autenticacao (a conta root fica bloqueada; use sudo)\n");
+            else u::err("su: falha na autenticacao\n");
+            return 1;
+        }
+    } else if (account_locked(target) && pw.uid != 0) {
+        u::err("su: aviso: a conta '%s' esta bloqueada para login\n", target.c_str());
+    }
+    std::vector<std::string> av = {"sh"};
+    if (login) av.push_back("-l");
+    if (!command.empty()) {
+        av = {"sh", "-c", command};
+    }
+    int st = u::run(av, (int)pw.uid);
+    if (st < 0) {
+        u::err("su: %s\n", u::strerr(st).c_str());
+        return 1;
+    }
+    return st;
+}
+
+int cmd_sudo(int argc, char **argv) {
+    int i = 1;
+    std::string target = "root";
+    while (i < argc && argv[i][0] == '-') {
+        if (!strcmp(argv[i], "-u") && i + 1 < argc) {
+            target = argv[i + 1];
+            i += 2;
+        } else if (!strcmp(argv[i], "-i") || !strcmp(argv[i], "-s")) {
+            break;
+        } else {
+            u::err("sudo: opcao invalida: %s\n", argv[i]);
+            return 1;
+        }
+    }
+    std::vector<std::string> cmd;
+    if (i < argc && (!strcmp(argv[i], "-i") || !strcmp(argv[i], "-s"))) cmd = {"sh", "-l"};
+    else
+        for (; i < argc; i++) cmd.push_back(argv[i]);
+    if (cmd.empty()) {
+        u::err("uso: sudo [-u usuario] comando [args...]\n");
+        return 1;
+    }
+    kpasswd_t pw;
+    if (sys_getpwnam(target.c_str(), &pw) < 0) {
+        u::err("sudo: usuario '%s' nao existe\n", target.c_str());
+        return 1;
+    }
+    uint32_t me = sys_getuid();
+    if (me != 0) {
+        if (!sys_in_group("wheel")) {
+            u::err("sudo: %s nao esta no grupo wheel. Este incidente foi registrado.\n", u::username(me).c_str());
+            sys_audit("sudo.deny", ("user=" + u::username(me)).c_str());
+            return 1;
+        }
+        if (!sys_auth_valid(me)) {
+            int tries = 0, r = -1;
+            std::string user = u::username(me);
+            while (tries++ < 3) {
+                std::string pass = u::read_password(u::fmt("[sudo] senha de %s: ", user.c_str()));
+                r = sys_auth(user.c_str(), pass.c_str());
+                secure_zero(&pass[0], pass.size());
+                if (r == 0) break;
+                u::err("Desculpe, tente novamente.\n");
+            }
+            if (r < 0) {
+                u::err("sudo: 3 tentativas incorretas\n");
+                return 1;
+            }
+        }
+    }
+    std::string path = u::resolve_cmd(cmd[0]);
+    if (path.empty()) {
+        u::err("sudo: %s: comando nao encontrado\n", cmd[0].c_str());
+        return 127;
+    }
+    int pid = u::spawn(cmd, (int)pw.uid, -1, -1, -1, -1, path);
+    if (pid < 0) {
+        u::err("sudo: %s\n", u::strerr(pid).c_str());
+        return 1;
+    }
+    int st = 0;
+    sys_signal_ignore(K_SIGINT, 1);
+    while (sys_waitpid(pid, &st, 0) == -EINTR) {
+        if (sys_interrupted()) break;
+    }
+    return st;
+}
+
+int cmd_passwd(int argc, char **argv) {
+    std::string me = u::username(sys_getuid());
+    std::string user = argc > 1 ? argv[1] : me;
+    if (user != me && !u::is_root()) {
+        u::err("passwd: so o root pode trocar a senha de outro usuario\n");
+        return 1;
+    }
+    std::string old;
+    if (!u::is_root()) old = u::read_password("Senha atual: ");
+    std::string a = u::read_password("Nova senha: ");
+    std::string b = u::read_password("Repita a nova senha: ");
+    int status = 0;
+    if (a != b) {
+        u::err("passwd: as senhas nao conferem\n");
+        status = 1;
+    } else if (a.size() < 6) {
+        u::err("passwd: a senha precisa ter pelo menos 6 caracteres\n");
+        status = 1;
+    } else {
+        int r = sys_passwd(user.c_str(), old.empty() ? nullptr : old.c_str(), a.c_str());
+        if (r < 0) {
+            u::err("passwd: %s\n", r == -EACCES ? "senha atual incorreta" : u::strerr(r).c_str());
+            status = 1;
+        } else {
+            u::out("passwd: senha atualizada\n");
+        }
+    }
+    secure_zero(&old[0], old.size());
+    secure_zero(&a[0], a.size());
+    secure_zero(&b[0], b.size());
+    return status;
+}
+
+int cmd_useradd(int argc, char **argv) {
+    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    if (need_root("useradd")) return 1;
+    u::Args a(argc, argv);
+    if (a.pos.empty()) {
+        u::err("uso: useradd [-w] nome   (-w = grupo wheel, pode usar sudo)\n");
+        return 2;
+    }
+    std::string p1 = u::read_password("Senha para " + a.pos[0] + ": ");
+    std::string p2 = u::read_password("Repita: ");
+    if (p1 != p2 || p1.size() < 6) {
+        u::err("useradd: senhas diferentes ou com menos de 6 caracteres\n");
+        return 1;
+    }
+    int r = sys_useradd(a.pos[0].c_str(), p1.c_str(), a.has('w'));
+    secure_zero(&p1[0], p1.size());
+    secure_zero(&p2[0], p2.size());
+    if (r < 0) {
+        u::err("useradd: %s\n", r == -EINVAL ? "nome invalido (use letras minusculas, numeros, _ e -)" : u::strerr(r).c_str());
+        return 1;
+    }
+    u::out("usuario %s criado (uid %d)\n", a.pos[0].c_str(), r);
+    return 0;
+}
+
+int cmd_userdel(int argc, char **argv) {
+    if (need_root("userdel")) return 1;
+    if (argc < 2) {
+        u::err("uso: userdel nome\n");
+        return 2;
+    }
+    int r = sys_userdel(argv[1]);
+    if (r < 0) {
+        u::err("userdel: %s\n", u::strerr(r).c_str());
+        return 1;
+    }
+    u::out("usuario %s removido (a pasta /home/%s foi mantida)\n", argv[1], argv[1]);
+    return 0;
+}
+
+int cmd_uname(int argc, char **argv) {
+    char buf[256];
+    sys_uname(buf, sizeof buf);
+    // formato: "Shield OS <host> <versao> <nucleo> <arq>"
+    auto f = u::split_ws(buf);
+    std::string sys = "ShieldOS", host = f.size() > 2 ? f[2] : "shield", ver = f.size() > 3 ? f[3] : "",
+                kern = f.size() > 4 ? f[4] : "", arch = f.size() > 5 ? f[5] : "";
+    u::Args a(argc, argv);
+    if (a.has('a')) {
+        u::out("%s %s %s-%s %s Shield/Android\n", sys.c_str(), host.c_str(), kern.c_str(), ver.c_str(), arch.c_str());
+        return 0;
+    }
+    std::string o;
+    if (a.flags.empty() || a.has('s')) o += sys + " ";
+    if (a.has('n')) o += host + " ";
+    if (a.has('r')) o += ver + " ";
+    if (a.has('m')) o += arch + " ";
+    u::out("%s\n", u::trim(o).c_str());
+    return 0;
+}
+
+int cmd_df(int, char **) {
+    mount_info_t mi[32];
+    int n = sys_getmounts(mi, 32);
+    u::out("%-14s %-8s %9s %9s %9s %4s  %s\n", "Origem", "Tipo", "Tamanho", "Usado", "Livre", "Uso%", "Montado em");
+    for (int i = 0; i < n; i++) {
+        if (mi[i].total == 0 && strcmp(mi[i].fstype, "tmpfs") != 0) continue;
+        uint64_t freeb = mi[i].total > mi[i].used ? mi[i].total - mi[i].used : 0;
+        int pct = mi[i].total ? (int)(mi[i].used * 100 / mi[i].total) : 0;
+        u::out("%-14s %-8s %9s %9s %9s %3d%%  %s\n", mi[i].source, mi[i].fstype, u::human_size(mi[i].total).c_str(),
+               u::human_size(mi[i].used).c_str(), u::human_size(freeb).c_str(), pct, mi[i].path);
+    }
+    return 0;
+}
+
+int cmd_free(int, char **) {
+    std::string data;
+    u::read_file("/proc/meminfo", data);
+    std::map<std::string, long> m;
+    for (auto &ln : u::split(data, '\n')) {
+        size_t c = ln.find(':');
+        if (c == std::string::npos) continue;
+        m[ln.substr(0, c)] = atol(ln.substr(c + 1).c_str());
+    }
+    long total = m["MemTotal"], avail = m.count("MemAvailable") ? m["MemAvailable"] : m["MemFree"];
+    long used = total - avail;
+    u::out("%-8s %10s %10s %10s\n", "", "total", "usado", "disponivel");
+    u::out("%-8s %10s %10s %10s\n", "Mem:", u::human_size((uint64_t)total * 1024).c_str(),
+           u::human_size((uint64_t)(used > 0 ? used : 0) * 1024).c_str(), u::human_size((uint64_t)avail * 1024).c_str());
+    u::out("%-8s %10s %10s %10s\n", "Swap:", u::human_size((uint64_t)m["SwapTotal"] * 1024).c_str(),
+           u::human_size((uint64_t)(m["SwapTotal"] - m["SwapFree"]) * 1024).c_str(),
+           u::human_size((uint64_t)m["SwapFree"] * 1024).c_str());
+    return 0;
+}
+
+int cmd_mount(int argc, char **argv) {
+    u::Args a(argc, argv, "t");
+    if (a.pos.empty()) {
+        mount_info_t mi[32];
+        int n = sys_getmounts(mi, 32);
+        for (int i = 0; i < n; i++) u::out("%s em %s tipo %s (%s)\n", mi[i].source, mi[i].path, mi[i].fstype, mi[i].flags & 1 ? "ro" : "rw");
+        return 0;
+    }
+    std::string type = a.val('t', "tmpfs");
+    std::string src = a.pos.size() > 1 ? a.pos[0] : type;
+    std::string target = a.pos.back();
+    int r = sys_mount(type.c_str(), target.c_str(), src.c_str());
+    if (r < 0) {
+        u::err("mount: %s: %s\n", target.c_str(), u::strerr(r).c_str());
+        return 1;
+    }
+    return 0;
+}
+
+int cmd_umount(int argc, char **argv) {
+    if (argc < 2) {
+        u::err("uso: umount ponto\n");
+        return 2;
+    }
+    int r = sys_umount(argv[1]);
+    if (r < 0) {
+        u::err("umount: %s: %s\n", argv[1], u::strerr(r).c_str());
+        return 1;
+    }
+    return 0;
+}
+
+static int power(const char *prog, int mode) {
+    if (need_root(prog)) return 1;
+    sys_sync();
+    u::out("\n" C_BOLD "%s" C_RESET "\n", mode == K_POWER_REBOOT ? "O sistema vai reiniciar agora." : "O sistema vai desligar agora.");
+    int r = sys_reboot(mode);
+    if (r < 0) {
+        u::err("%s: %s\n", prog, u::strerr(r).c_str());
+        return 1;
+    }
+    sys_sleep_ms(5000);
+    return 0;
+}
+
+int cmd_reboot(int, char **) { return power("reboot", K_POWER_REBOOT); }
+int cmd_shutdown(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "-r")) return power("shutdown", K_POWER_REBOOT);
+    return power(argv[0], K_POWER_HALT);
+}
+
+int cmd_dmesg(int, char **) {
+    std::string d;
+    int r = u::read_file("/proc/dmesg", d);
+    if (r < 0) return 1;
+    u::write_str(1, d);
+    return 0;
+}
+
+static std::string fmt_uptime() {
+    int64_t s = sys_uptime() / 1000;
+    int d = (int)(s / 86400), h = (int)(s % 86400 / 3600), m = (int)(s % 3600 / 60);
+    if (d) return u::fmt("%d dia(s), %02d:%02d", d, h, m);
+    if (h) return u::fmt("%d h %02d min", h, m);
+    return u::fmt("%d min %02d s", m, (int)(s % 60));
+}
+
+int cmd_uptime(int, char **) {
+    static proc_info_t pl[256];
+    int n = sys_proclist(pl, 256);
+    u::out("%s ligado ha %s, %d processo(s)\n", u::time_string((int64_t)time(nullptr), "%H:%M:%S").c_str(), fmt_uptime().c_str(), n);
+    return 0;
+}
+
+int cmd_hostname(int argc, char **argv) {
+    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    if (argc > 1) {
+        if (need_root("hostname")) return 1;
+        std::string n = argv[1];
+        for (char c : n)
+            if (!(isalnum((unsigned char)c) || c == '-')) {
+                u::err("hostname: nome invalido\n");
+                return 1;
+            }
+        int r = u::write_file("/etc/hostname", n + "\n");
+        if (r < 0) {
+            u::err("hostname: %s\n", u::strerr(r).c_str());
+            return 1;
+        }
+        return 0;
+    }
+    std::string h;
+    u::read_file("/etc/hostname", h);
+    u::out("%s\n", u::trim(h).c_str());
+    return 0;
+}
+
+int cmd_sync(int, char **) {
+    sys_sync();
+    return 0;
+}
+
+int cmd_shieldfetch(int, char **) {
+    std::string model, host, bat, mem;
+    std::string info;
+    u::read_file("/sys/devices/model", info);
+    for (auto &ln : u::split(info, '\n'))
+        if (u::starts_with(ln, "model=")) model = ln.substr(6);
+    u::read_file("/etc/hostname", host);
+    u::read_file("/sys/class/power_supply/battery/capacity", bat);
+    std::string meminfo;
+    u::read_file("/proc/meminfo", meminfo);
+    long total = 0, avail = 0;
+    for (auto &ln : u::split(meminfo, '\n')) {
+        if (u::starts_with(ln, "MemTotal:")) total = atol(ln.c_str() + 9);
+        if (u::starts_with(ln, "MemAvailable:")) avail = atol(ln.c_str() + 13);
+    }
+    std::vector<kdirent_t> pk;
+    u::list_dir("/var/lib/spi/installed", pk);
+    int pkgs = 0;
+    for (auto &e : pk)
+        if (u::ends_with(e.name, ".manifest")) pkgs++;
+    char un[256];
+    sys_uname(un, sizeof un);
+    auto f = u::split_ws(un);
+    const char *logo[] = {
+        "    ______________   ",
+        "   /              \\  ",
+        "  |   ▄▄▄▄▄▄▄▄▄▄   | ",
+        "  |   █ SHIELD █   | ",
+        "  |   █   OS   █   | ",
+        "  |   ▀▀▀▀▀▀▀▀▀▀   | ",
+        "   \\              /  ",
+        "    \\            /   ",
+        "     \\__________/    ",
+    };
+    std::string user = u::username(sys_getuid());
+    std::vector<std::string> lines = {
+        std::string(C_BOLD C_CYAN) + user + "@" + u::trim(host) + C_RESET,
+        "-----------------------",
+        std::string(C_BOLD "SO:      " C_RESET) + SHIELD_OS_NAME + " " + SHIELD_OS_VERSION + " (" + SHIELD_CODENAME + ")",
+        std::string(C_BOLD "Nucleo:  " C_RESET) + SHIELD_KERNEL_NAME + " " + (f.size() > 5 ? f[5] : ""),
+        std::string(C_BOLD "Ligado:  " C_RESET) + fmt_uptime(),
+        std::string(C_BOLD "Pacotes: " C_RESET) + std::to_string(pkgs) + " (spi)",
+        std::string(C_BOLD "Shell:   " C_RESET) + "shsh",
+        std::string(C_BOLD "Memoria: " C_RESET) + u::human_size((uint64_t)(total - avail) * 1024) + " / " + u::human_size((uint64_t)total * 1024),
+        std::string(C_BOLD "Aparelho:" C_RESET) + " " + (model.empty() ? "?" : model) + (bat.empty() ? "" : "  bateria " + u::trim(bat) + "%"),
+    };
+    for (size_t i = 0; i < 9; i++)
+        u::out(C_BOLD C_CYAN "%s" C_RESET " %s\n", logo[i], i < lines.size() ? lines[i].c_str() : "");
+    return 0;
+}

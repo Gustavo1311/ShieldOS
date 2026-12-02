@@ -1,0 +1,12 @@
+VAULT - COFRE CRIPTOGRAFADO
+
+  vault init      cria ~/.vault (senha de no minimo 8 caracteres)
+  vault unlock    abre o cofre em ~/Vault (tmpfs, so na RAM)
+  vault save      grava as mudancas sem fechar
+  vault lock      cifra e fecha
+  vault passwd    troca a senha do cofre
+  vault status
+
+  Cifra ChaCha20-Poly1305. Chave = HMAC(chave do aparelho, PBKDF2(senha)).
+  A chave do aparelho e protegida pelo Android Keystore: o arquivo do cofre
+  copiado para outro aparelho nao pode ser aberto.

@@ -1,0 +1,8 @@
+PERMS - PERMISSOES DE PACOTES
+
+  perms                          lista pedidas e concedidas
+  sudo perms grant pacote perm   concede (net, location, sensors, vibrator)
+  sudo perms revoke pacote perm  revoga
+
+  O nucleo identifica o pacote dono de cada programa e so libera o recurso
+  se a permissao foi concedida. Instalar um pacote nunca concede permissoes.

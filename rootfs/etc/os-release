@@ -1,0 +1,7 @@
+NAME="Shield OS"
+VERSION="1.0.0 (Aegis)"
+ID=shieldos
+VERSION_ID=1.0.0
+PRETTY_NAME="Shield OS 1.0.0 (Aegis)"
+HOME_URL="https://example.invalid/shieldos"
+PRIVACY_POLICY="Sem telemetria. Nenhum dado sai do aparelho sem passar pelo firewall."

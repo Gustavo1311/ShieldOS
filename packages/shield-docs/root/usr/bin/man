@@ -1,0 +1,3 @@
+#!shsh
+[ -z "$1" ] && echo "uso: man <assunto>   assuntos disponiveis:" && ls /usr/share/man && exit 1
+[ -f /usr/share/man/$1.txt ] && cat /usr/share/man/$1.txt || echo "nenhum manual para '$1' (veja: man)"

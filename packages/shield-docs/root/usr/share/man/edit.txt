@@ -1,0 +1,5 @@
+EDIT - EDITOR DE TEXTO
+
+  edit arquivo
+  ^S salvar   ^Q sair   ^F buscar   ^K recortar linha   ^U colar   ^G ir para linha
+  Setas, Home/End e PgUp/PgDn movem o cursor.

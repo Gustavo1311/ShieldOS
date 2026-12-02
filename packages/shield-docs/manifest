@@ -1,0 +1,5 @@
+name=shield-docs
+version=1.0.0
+author=Equipe Shield OS
+license=CC-BY-4.0
+description=Manuais do Shield OS (comando man)

@@ -1,0 +1,2 @@
+# firewalld: valida as regras do firewall de saida
+echo -n "firewall: " && fw check

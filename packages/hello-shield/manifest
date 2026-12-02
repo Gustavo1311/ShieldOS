@@ -1,0 +1,5 @@
+name=hello-shield
+version=1.0.0
+author=Equipe Shield OS
+license=MIT
+description=Programa de exemplo instalado via pacote .spi

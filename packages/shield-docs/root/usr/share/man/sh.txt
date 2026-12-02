@@ -1,0 +1,7 @@
+SH - SHIELD SHELL (shsh)
+
+  Pipes (|), redirecionamento (> >> < 2> 2>&1), && || ; &, variaveis ($VAR, $?,
+  $1..$9, $#, $@), $(comando), aspas, ~, curingas (* ? [abc]), aliases.
+  Internos: cd exit export unset read source history jobs wait alias umask shift
+  Teclas: Tab completa, setas navegam no historico, ^C cancela, ^L limpa, ^D sai.
+  O historico fica so na memoria e e apagado ao sair.

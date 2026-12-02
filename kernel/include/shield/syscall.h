@@ -1,0 +1,186 @@
+/*
+ * Shield OS - interface de chamadas de sistema.
+ * Todo programa do userland fala com o nucleo apenas por estas funcoes.
+ * Convencao: retorno negativo = -errno.
+ */
+#ifndef SHIELD_SYSCALL_H
+#define SHIELD_SYSCALL_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <errno.h>
+#include <sys/types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SHIELD_PATH_MAX 1024
+
+/* tipos de no */
+#define KT_REG 1
+#define KT_DIR 2
+#define KT_CHR 3
+
+typedef struct {
+    int type;
+    uint32_t mode;      /* bits de permissao (07777) */
+    uint32_t uid, gid;
+    uint64_t size;
+    int64_t mtime;
+} kstat_t;
+
+typedef struct {
+    char name[256];
+    int type;
+} kdirent_t;
+
+/* flags de abertura */
+#define K_O_RDONLY   0x0
+#define K_O_WRONLY   0x1
+#define K_O_RDWR     0x2
+#define K_O_ACCMODE  0x3
+#define K_O_CREAT    0x40
+#define K_O_EXCL     0x80
+#define K_O_TRUNC    0x200
+#define K_O_APPEND   0x400
+
+#define K_SEEK_SET 0
+#define K_SEEK_CUR 1
+#define K_SEEK_END 2
+
+/* sinais */
+#define K_SIGHUP  1
+#define K_SIGINT  2
+#define K_SIGKILL 9
+#define K_SIGPIPE 13
+#define K_SIGTERM 15
+
+/* ioctl do console */
+#define K_IOC_ECHO   1   /* arg: 0/1 */
+#define K_IOC_RAW    2   /* arg: 0/1 (modo nao canonico) */
+#define K_IOC_WINSZ  3   /* arg: int[2] {colunas, linhas} */
+#define K_IOC_ISATTY 4
+
+/* modos de energia */
+#define K_POWER_HALT   1
+#define K_POWER_REBOOT 2
+
+typedef struct {
+    const char *path;   /* caminho do programa no VFS */
+    int argc;
+    char **argv;
+    int fd_in, fd_out, fd_err; /* -1 = herda o mesmo numero */
+    int pgid;           /* 0 = novo grupo, >0 = entra no grupo, -1 = herda */
+    int uid;            /* -1 = mesmo usuario */
+} spawn_opts_t;
+
+typedef struct {
+    int pid, ppid, pgid;
+    uint32_t uid;
+    char state;
+    char name[64];
+    char cmdline[256];
+    char pkg[64];
+    int64_t start;
+} proc_info_t;
+
+typedef struct {
+    char path[256];
+    char fstype[16];
+    char source[64];
+    int flags;
+    uint64_t total, used;
+} mount_info_t;
+
+typedef struct {
+    char name[64];
+    uint32_t uid, gid;
+    char gecos[128];
+    char home[256];
+    char shell[256];
+} kpasswd_t;
+
+/* arquivos */
+int sys_open(const char *path, int flags, uint32_t mode);
+ssize_t sys_read(int fd, void *buf, size_t n);
+ssize_t sys_write(int fd, const void *buf, size_t n);
+int sys_close(int fd);
+int sys_dup(int fd);
+int sys_dup2(int oldfd, int newfd);
+int sys_pipe(int fds[2]);
+int64_t sys_lseek(int fd, int64_t off, int whence);
+int sys_stat(const char *path, kstat_t *st);
+int sys_readdir(const char *path, kdirent_t **list, int *count); /* liberar com sys_freedir */
+void sys_freedir(kdirent_t *list);
+int sys_mkdir(const char *path, uint32_t mode);
+int sys_rmdir(const char *path);
+int sys_unlink(const char *path);
+int sys_rename(const char *from, const char *to);
+int sys_truncate(const char *path, uint64_t len);
+int sys_chmod(const char *path, uint32_t mode);
+int sys_chown(const char *path, int uid, int gid);
+int sys_access(const char *path, int want); /* 4=r 2=w 1=x */
+int sys_chdir(const char *path);
+int sys_getcwd(char *buf, size_t n);
+int sys_realpath(const char *path, char *out, size_t n);
+int sys_ioctl(int fd, int req, void *arg);
+int sys_umask(int mask); /* retorna o anterior; mask<0 so consulta */
+
+/* montagem */
+int sys_mount(const char *fstype, const char *target, const char *source);
+int sys_umount(const char *target);
+int sys_getmounts(mount_info_t *out, int max);
+
+/* processos */
+int sys_spawn(const spawn_opts_t *o);
+int sys_waitpid(int pid, int *status, int nohang);
+int sys_kill(int pid, int sig);
+int sys_getpid(void);
+int sys_getppid(void);
+uint32_t sys_getuid(void);
+uint32_t sys_getgid(void);
+int sys_getgroups(uint32_t *out, int max);
+int sys_tcsetpgrp(int pgid);
+int sys_tcgetpgrp(void);
+int sys_getpgid(void);
+int sys_signal_ignore(int sig, int ignore);
+int sys_interrupted(void);
+int sys_proclist(proc_info_t *out, int max);
+void sys_sleep_ms(int ms);
+
+/* ambiente */
+const char *sys_getenv(const char *name);
+int sys_setenv(const char *name, const char *value);
+int sys_unsetenv(const char *name);
+int sys_environ(char ***out); /* copia; liberar com sys_freeenv */
+void sys_freeenv(char **env);
+
+/* usuarios e seguranca */
+int sys_getpwnam(const char *name, kpasswd_t *out);
+int sys_getpwuid(uint32_t uid, kpasswd_t *out);
+int sys_auth(const char *user, const char *password);
+int sys_auth_valid(uint32_t uid);
+int sys_passwd(const char *user, const char *oldpw, const char *newpw);
+int sys_useradd(const char *name, const char *password, int wheel);
+int sys_userdel(const char *name);
+int sys_in_group(const char *group);
+int sys_audit(const char *event, const char *detail);
+int sys_device_key(uint8_t out[32]);
+int sys_keyring_set(const char *name, const void *data, size_t len);
+int sys_keyring_get(int uid, const char *name, void *out, size_t max);
+int sys_keyring_clear(const char *name);
+int sys_keyring_clear_uid(int uid, const char *name); /* root */
+int sys_net_fetch(const char *url, char **out, size_t *len); /* liberar com free() */
+int sys_getrandom(void *buf, size_t n);
+
+/* sistema */
+int sys_reboot(int mode);
+int sys_sync(void);
+int64_t sys_uptime(void);
+int sys_uname(char *buf, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

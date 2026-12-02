@@ -1,0 +1,7 @@
+
+  Bem-vindo ao Shield OS.
+  - 'help' lista os comandos, 'shieldfetch' mostra o sistema.
+  - 'vault init' cria um cofre criptografado para seus arquivos.
+  - 'spi list' mostra os pacotes; 'sudo spi install <arquivo.spi>' instala.
+  - Rede bloqueada por padrao: 'sudo fw allow <host>' libera um destino.
+

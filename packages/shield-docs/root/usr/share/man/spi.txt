@@ -1,0 +1,19 @@
+SPI - SHIELD PACKAGE INSTALLER
+
+  sudo spi install arquivo.spi   instala (ou: sudo spi install <nome> do cache)
+  sudo spi remove pacote         remove
+  spi list | spi search | spi info | spi files | spi verify
+
+  Criar um pacote:
+    mkdir -p meupacote/root/usr/bin
+    edit meupacote/manifest        (name=, version=, description=, permissions=)
+    edit meupacote/root/usr/bin/meucomando
+    chmod 755 meupacote/root/usr/bin/meucomando
+    spi keygen                     (uma vez)
+    sudo spi trust ~/.spi/signing.pub
+    spi build meupacote
+    sudo spi install meupacote-1.0.0.spi
+
+  Campos do manifesto: name, version, description, author, license,
+  depends (lista), permissions (net,location,sensors,vibrator),
+  postinstall e preremove (caminho de script dentro do pacote).

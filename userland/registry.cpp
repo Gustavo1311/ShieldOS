@@ -1,0 +1,48 @@
+// Shield OS - registro dos programas nativos do userland.
+#include "ulib.h"
+#include <cstring>
+
+#define CMD(n, f, d, h) int f(int, char **);
+#include "commands.def"
+#undef CMD
+
+struct CmdEntry {
+    const char *name;
+    prog_main_t fn;
+    const char *dir;
+    const char *help;
+};
+
+const CmdEntry g_cmds[] = {
+#define CMD(n, f, d, h) {n, f, d, h},
+#include "commands.def"
+#undef CMD
+    {nullptr, nullptr, nullptr, nullptr},
+};
+
+static prog_main_t resolve(const char *name) {
+    for (int i = 0; g_cmds[i].name; i++)
+        if (strcmp(g_cmds[i].name, name) == 0) return g_cmds[i].fn;
+    return nullptr;
+}
+
+static void shutdown_hook() { vault_lock_all_for_shutdown(); }
+
+extern "C" void userland_init(void) {
+    kernel_set_program_resolver(resolve);
+    kernel_set_shutdown_hook(shutdown_hook);
+}
+
+int cmd_help(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    u::out(C_BOLD "Shield OS - comandos disponiveis" C_RESET "\n\n");
+    for (int i = 0; g_cmds[i].name; i++) {
+        if (!strcmp(g_cmds[i].name, "init") || !strcmp(g_cmds[i].name, "[")) continue;
+        u::out("  " C_GREEN "%-12s" C_RESET " %s\n", g_cmds[i].name, g_cmds[i].help);
+    }
+    u::out("\n" C_BOLD "Comandos internos do shell:" C_RESET
+           " cd, exit, logout, export, unset, read, source, history, jobs, wait, alias, umask, shift\n");
+    u::out("Pacotes instalados podem adicionar comandos em /usr/bin (veja: spi list).\n");
+    return 0;
+}

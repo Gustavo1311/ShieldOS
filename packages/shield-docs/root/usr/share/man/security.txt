@@ -1,0 +1,23 @@
+SEGURANCA E PRIVACIDADE NO SHIELD OS
+
+  Nucleo (shieldk)
+    - Jaula de caminhos: nenhum processo sai da raiz do sistema.
+    - Permissoes Unix (dono/grupo/outros, rwx, sticky bit) checadas pelo nucleo.
+    - Senhas com PBKDF2-SHA256 (100.000 iteracoes) e atraso contra forca bruta.
+    - Conta root bloqueada; administracao via sudo (grupo wheel).
+    - Log de auditoria /var/log/audit.log que nenhum programa consegue alterar.
+    - Gerador aleatorio ChaCha20 semeado pelo hardware.
+
+  Dados
+    - Cofre pessoal (vault): ChaCha20-Poly1305, chave ligada ao Android Keystore.
+    - /tmp e /run so existem na RAM e sao zerados ao liberar memoria.
+    - Historico do shell nunca e gravado em disco.
+
+  Rede e hardware
+    - Firewall de saida bloqueia tudo por padrao e exige HTTPS.
+    - Interruptores de privacidade (privacy): localizacao comeca desligada.
+    - Programas de pacotes so usam rede/sensores/GPS/vibracao com permissao (perms).
+
+  Pacotes (.spi)
+    - Hash SHA-256 e assinatura Ed25519 verificados antes de instalar.
+    - Pacotes nao podem sobrescrever arquivos do sistema nem de outros pacotes.

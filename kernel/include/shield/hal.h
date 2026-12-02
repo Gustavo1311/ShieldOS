@@ -1,0 +1,35 @@
+/*
+ * Shield OS - camada de abstracao de hardware (HAL).
+ * No Android e implementada em jni/shield_jni.cpp (pontes para Java);
+ * na versao host, em hal/hal_host.c.
+ */
+#ifndef SHIELD_HAL_H
+#define SHIELD_HAL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define HAL_SENSOR_ACCEL 0
+#define HAL_SENSOR_GYRO  1
+#define HAL_SENSOR_LIGHT 2
+#define HAL_SENSOR_MAGNETIC 3
+
+void hal_console_output(const char *data, size_t n);
+int hal_battery(int *level, int *charging, float *temp_c);
+int hal_sensor(int type, float v[3]);
+int hal_location(double *lat, double *lon, double *acc);
+int hal_vibrate(int ms);
+int hal_device_info(char *buf, size_t n);
+int hal_random(uint8_t *buf, size_t n);
+int hal_net_fetch(const char *url, char **out, size_t *len);
+int hal_device_secret(uint8_t out[32]);
+void hal_power_event(int state);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

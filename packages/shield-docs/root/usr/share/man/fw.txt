@@ -1,0 +1,10 @@
+FW - FIREWALL DE SAIDA
+
+  fw                       mostra as regras
+  sudo fw allow host       libera (aceita *.dominio.com)
+  sudo fw deny host        bloqueia
+  sudo fw remove host      apaga a regra
+  sudo fw default allow|deny
+  sudo fw https-only on|off
+
+  Toda conexao (comando fetch) passa pelo firewall e fica no log de auditoria.

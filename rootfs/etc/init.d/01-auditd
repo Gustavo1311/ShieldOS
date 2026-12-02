@@ -1,0 +1,2 @@
+# auditd: confere o log de auditoria
+audit --summary

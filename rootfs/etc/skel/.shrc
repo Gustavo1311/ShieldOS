@@ -1,0 +1,3 @@
+# ~/.shrc - executado ao abrir o shell
+# Dica: o historico de comandos fica so na memoria (privacidade).
+alias ..='cd ..'

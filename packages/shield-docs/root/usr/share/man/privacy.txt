@@ -1,0 +1,9 @@
+PRIVACY - INTERRUPTORES DE PRIVACIDADE
+
+  privacy                         mostra o estado
+  sudo privacy location on|off    GPS (comeca desligado)
+  sudo privacy sensors on|off     acelerometro, giroscopio, luz, magnetometro
+  sudo privacy net on|off         toda a rede
+  sudo privacy vibrator on|off
+
+  Desligado vale para todos os programas, inclusive os do usuario.
