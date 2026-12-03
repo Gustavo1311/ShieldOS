@@ -592,15 +592,34 @@ int cmd_spi(int argc, char **argv) {
     }
     if (sub == "preinstall") {
         if (need_root()) return 1;
-        std::string list;
+        // cada pacote base e oferecido uma unica vez: se a pessoa remover, ele nao volta
+        const char *OFFERED = "/var/lib/spi/offered";
+        std::string list, data;
         u::read_file("/etc/spi/preinstall", list);
+        u::read_file(OFFERED, data);
+        auto offered = u::split_ws(data);
         int st = 0, n = 0;
-        for (auto &name : u::split_ws(list)) {
-            if (name[0] == '#' || installed(name)) continue;
+        for (auto &line : u::split(list, '\n')) {
+            std::string name = u::trim(line);
+            if (name.empty() || name[0] == '#') continue;
+            bool seen = std::find(offered.begin(), offered.end(), name) != offered.end();
             std::string f = latest_in_cache(name);
             if (f.empty()) continue;
+            if (installed(name)) {
+                spi::Manifest old;
+                load_installed_manifest(name, old);
+                std::string ver = u::basename(f).substr(name.size() + 1);
+                ver = ver.substr(0, ver.size() - 4);
+                if (spi::version_compare(ver, old.get("version")) <= 0) {
+                    if (!seen) u::write_file(OFFERED, name + "\n", true, 0644);
+                    continue;
+                }
+            } else if (seen) {
+                continue;
+            }
             if (do_install(f, true, false) == 0) {
                 u::out("spi: pre-instalado %s\n", name.c_str());
+                if (!seen) u::write_file(OFFERED, name + "\n", true, 0644);
                 n++;
             } else {
                 st = 1;

@@ -1,0 +1,6 @@
+name=app-editor
+version=1.0.@BUILD@
+title=Editor de Texto
+author=Equipe Shield OS
+license=MIT
+description=Cria e edita arquivos de texto

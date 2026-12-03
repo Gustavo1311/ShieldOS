@@ -1,6 +1,6 @@
 // Shield OS - mkrootfs: monta a imagem do sistema (shieldos.zip) que vem pre-instalada no app.
 //
-//  mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves>
+//  mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves> [dir_dex] [numero_do_build]
 //
 // Passos: copia a arvore base, cria os executaveis nativos em /bin e /sbin,
 // gera/usa a chave oficial Ed25519, empacota e assina os pacotes .spi base,
@@ -56,6 +56,7 @@ static bool load_or_create_key(const std::string &dir, uint8_t sk[64], uint8_t p
     std::string keyfile = dir + "/shield-official.key", text;
     if (hostfs::read_file(keyfile, text) && spi::decode_secret_key(text, sk)) {
         memcpy(pk, sk + 32, 32);
+        hostfs::write_file(dir + "/shield-official.pub", spi::encode_public_key(pk, "Shield OS oficial"));
         return true;
     }
     uint8_t seed[32];
@@ -69,11 +70,12 @@ static bool load_or_create_key(const std::string &dir, uint8_t sk[64], uint8_t p
 }
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        fprintf(stderr, "uso: mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves>\n");
+    if (argc < 5 || argc > 7) {
+        fprintf(stderr, "uso: mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves> [dir_dex] [build]\n");
         return 2;
     }
     std::string src = argv[1], pkgs = argv[2], out = argv[3], keydir = argv[4];
+    std::string dexdir = argc > 5 ? argv[5] : "", build = argc > 6 ? argv[6] : "0";
 
     // 1. arvore base
     std::vector<hostfs::Item> items;
@@ -93,7 +95,7 @@ int main(int argc, char **argv) {
     // 2. diretorios obrigatorios (o git nao guarda pastas vazias)
     const char *dirs[] = {"/bin", "/sbin", "/boot", "/dev", "/etc", "/etc/init.d", "/etc/skel", "/etc/spi",
                           "/etc/spi/trusted.d", "/etc/spi/perms", "/etc/shield", "/home", "/lib", "/mnt", "/opt",
-                          "/proc", "/root", "/run", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/share",
+                          "/proc", "/root", "/run", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/share", "/usr/lib/apps", "/usr/share/applications",
                           "/var", "/var/cache", "/var/cache/spi", "/var/lib", "/var/lib/spi", "/var/lib/spi/installed",
                           "/var/lib/lastlog", "/var/log", "/var/tmp", nullptr};
     for (int i = 0; dirs[i]; i++)
@@ -128,6 +130,8 @@ int main(int argc, char **argv) {
         for (auto &n : names) {
             std::string dir = pkgs + "/" + n, raw, err;
             if (!hostfs::read_file(dir + "/manifest", raw)) continue;
+            size_t b = raw.find("@BUILD@");
+            if (b != std::string::npos) raw.replace(b, 7, build);
             spi::Manifest m;
             if (!spi::Manifest::parse(raw, m, err)) {
                 fprintf(stderr, "mkrootfs: %s: %s\n", n.c_str(), err.c_str());
@@ -137,6 +141,27 @@ int main(int argc, char **argv) {
             hostfs::walk(dir + "/root", "", files);
             std::vector<spi::Entry> entries;
             for (auto &f : files) entries.push_back({f.dir ? 'd' : 'f', f.dir ? 0755u : (f.exec ? 0755u : 0644u), f.rel, f.data});
+            struct stat src_st;
+            if (stat((dir + "/src").c_str(), &src_st) == 0) {
+                // aplicativo com janela: inclui o codigo compilado e assina codigo + atalho
+                std::string dex, id = n.substr(4), desk;
+                if (dexdir.empty() || !hostfs::read_file(dexdir + "/" + n + ".dex", dex)) {
+                    fprintf(stderr, "mkrootfs: %s ignorado (sem codigo compilado)\n", n.c_str());
+                    continue;
+                }
+                for (auto &e : entries)
+                    if (e.path == "usr/share/applications/" + id + ".app") desk = e.data;
+                if (desk.empty()) {
+                    fprintf(stderr, "mkrootfs: %s sem atalho\n", n.c_str());
+                    return 1;
+                }
+                uint8_t msg[64], sig[64];
+                sha256(desk.data(), desk.size(), msg);
+                sha256(dex.data(), dex.size(), msg + 32);
+                ed25519_sign(sig, msg, 64, sk);
+                entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".dex", dex});
+                entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".sig", spi::to_hex(sig, 64) + "\n"});
+            }
             std::string blob = spi::build(raw, spi::archive_pack(entries), sk);
             std::string name = m.get("name") + "-" + m.get("version") + ".spi";
             add_file("/var/cache/spi/" + name, blob, 0644);

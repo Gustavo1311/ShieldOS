@@ -83,6 +83,19 @@ int main(int argc, char **argv) {
     check(call({"write", "/home/ana/Vault/s", "segredo"}) == 0, "grava no cofre");
     check(call({"packages"}) == 0 && out.find("hello-shield") != std::string::npos, "lista pacotes");
     check(call({"commands"}) == 0 && out.find("sysinfo") != std::string::npos, "lista comandos de pacotes");
+    {
+        // codigo de aplicativo so sai com assinatura valida da chave gravada no APK
+        std::string z = argv[1], key, dex = "/usr/lib/apps/calculator.dex";
+        FILE *f = fopen((z.substr(0, z.rfind('/')) + "/keys/shield-official.pub").c_str(), "r");
+        char k[65] = "";
+        if (f && fread(k, 1, 64, f) == 64) key = k;
+        if (f) fclose(f);
+        check(call({"apps"}) == 0 && out.find("Calculadora") != std::string::npos, "lista aplicativos com janela");
+        check(call({"app", "calculator", key}) == 0 && out.find("codigo") != std::string::npos, "codigo assinado e aceito");
+        check(call({"app", "calculator", std::string(64, 'a')}) < 0, "outra chave e recusada");
+        call({"admin", "segredo1", "", "sh", "-c", "echo troca > " + dex});
+        check(call({"app", "calculator", key}) == EPERM * -1, "nem o root troca o codigo de um aplicativo");
+    }
     check(call({"term_start"}) == 0 && call({"term_alive"}) == 0, "terminal da sessao");
     console_input("echo term-$(whoami) > ~/t; sleep 500\r", 37);
     sleep(2);

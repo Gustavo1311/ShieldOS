@@ -1,0 +1,6 @@
+name=app-files
+version=1.0.@BUILD@
+title=Arquivos
+author=Equipe Shield OS
+license=MIT
+description=Navega, organiza e importa arquivos

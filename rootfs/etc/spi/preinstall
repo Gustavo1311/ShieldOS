@@ -1,4 +1,10 @@
-# pacotes instalados automaticamente no primeiro boot
+# pacotes base: oferecidos uma vez; se a pessoa remover, nao voltam
 hello-shield
 shield-utils
 shield-docs
+app-files
+app-terminal
+app-editor
+app-vault
+app-monitor
+app-calculator

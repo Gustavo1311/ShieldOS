@@ -1,0 +1,6 @@
+name=app-vault
+version=1.0.@BUILD@
+title=Cofre
+author=Equipe Shield OS
+license=MIT
+description=Guarda arquivos cifrados

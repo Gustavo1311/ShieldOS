@@ -1,0 +1,6 @@
+name=app-monitor
+version=1.0.@BUILD@
+title=Monitor
+author=Equipe Shield OS
+license=MIT
+description=Processos, memória e bateria

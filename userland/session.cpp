@@ -157,7 +157,7 @@ void list_packages(std::string &out) {
         u::read_file("/etc/spi/perms/" + m.get("name"), granted);
         std::string g;
         for (auto &p : u::split_ws(granted)) g += (g.empty() ? "" : ",") + p;
-        for (auto k : {"name", "version", "description", "author", "permissions"}) field(out, m.get(k));
+        for (auto k : {"name", "version", "description", "author", "permissions", "title"}) field(out, m.get(k));
         field(out, g);
         field(out, state);
     };
@@ -288,6 +288,37 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
             field(out, u::basename(ln.substr(sp + 1)));
             field(out, ln.substr(0, sp));
         }
+        return 0;
+    }
+    if (op == "apps") {  // atalhos dos aplicativos com janela
+        std::vector<kdirent_t> ents;
+        u::list_dir("/usr/share/applications", ents);
+        for (auto &e : ents) {
+            std::string n = e.name, raw, err;
+            if (!u::ends_with(n, ".app") || u::read_file("/usr/share/applications/" + n, raw) < 0) continue;
+            field(out, n.substr(0, n.size() - 4));
+            field(out, raw);
+        }
+        return 0;
+    }
+    if (op == "app") {
+        // app <id> <chave publica em hexadecimal>: devolve atalho e codigo, so se a
+        // assinatura conferir. A chave vem do APK, entao nem o root daqui consegue trocar.
+        std::string id = arg(1), desk, dex, sig;
+        uint8_t pk[32], s[64], msg[64];
+        if (!spi::valid_pkg_name(id) || arg(2).size() != 64 || !spi::from_hex(arg(2), pk, 32)) return -EINVAL;
+        int r = u::read_file("/usr/share/applications/" + id + ".app", desk);
+        if (r == 0) r = u::read_file("/usr/lib/apps/" + id + ".dex", dex);
+        if (r == 0) r = u::read_file("/usr/lib/apps/" + id + ".sig", sig);
+        if (r < 0) return r;
+        sha256(desk.data(), desk.size(), msg);
+        sha256(dex.data(), dex.size(), msg + 32);
+        if (!spi::from_hex(u::trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
+            sys_audit("app.reject", ("id=" + id).c_str());
+            return -EPERM;
+        }
+        field(out, desk);
+        out += dex;
         return 0;
     }
     if (op == "vault") {
