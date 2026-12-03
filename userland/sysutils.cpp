@@ -456,15 +456,15 @@ int cmd_shieldfetch(int, char **) {
     sys_uname(un, sizeof un);
     auto f = u::split_ws(un);
     const char *logo[] = {
-        "    ______________   ",
-        "   /              \\  ",
-        "  |   ▄▄▄▄▄▄▄▄▄▄   | ",
-        "  |   █ SHIELD █   | ",
-        "  |   █   OS   █   | ",
-        "  |   ▀▀▀▀▀▀▀▀▀▀   | ",
-        "   \\              /  ",
-        "    \\            /   ",
-        "     \\__________/    ",
+        "      .--''--.      ",
+        " .---'        '---. ",
+        " |                | ",
+        " |     SHIELD     | ",
+        " |       OS       | ",
+        "  \\              /  ",
+        "   \\            /   ",
+        "    '.        .'    ",
+        "      '--..--'      ",
     };
     std::string user = u::username(sys_getuid());
     std::vector<std::string> lines = {
