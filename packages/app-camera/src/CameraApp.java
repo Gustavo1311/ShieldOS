@@ -162,7 +162,15 @@ public final class CameraApp extends ShellApp {
                 return true;
             }
 
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) { fit(); }
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {
+                // o Android troca o tamanho dos quadros junto com o da tela: volta ao da camera
+                if (mine != view || previewSize == null) return;
+                t.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
+                timers.removeCallbacks(refit);
+                timers.postDelayed(refit, 150);
+            }
+
             @Override public void onSurfaceTextureUpdated(SurfaceTexture t) {}
         });
         ScaleGestureDetector pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -526,6 +534,11 @@ public final class CameraApp extends ShellApp {
         if (reader != null) reader.close();
         reader = null;
     }
+
+    private final Runnable refit = () -> {
+        fit();
+        if (session != null && !busy && recorder == null) startPreview(null);
+    };
 
     private final List<Surface> outputs = new ArrayList<>();
 
