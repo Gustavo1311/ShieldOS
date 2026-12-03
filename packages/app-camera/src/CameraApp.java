@@ -531,14 +531,12 @@ public final class CameraApp extends ShellApp {
         preview = null;
         if (camera != null) camera.close();
         camera = null;
+        releaseEnded();
         if (reader != null) reader.close();
         reader = null;
     }
 
-    private final Runnable refit = () -> {
-        fit();
-        if (session != null && !busy && recorder == null) startPreview(null);
-    };
+    private final Runnable refit = this::fit;
 
     private final List<Surface> outputs = new ArrayList<>();
 
@@ -566,6 +564,7 @@ public final class CameraApp extends ShellApp {
                     if (id != opening || camera == null) return;
                     session = s;
                     preview = b;
+                    releaseEnded();
                     repeat();
                     if (then != null) then.run();
                 }
@@ -1023,16 +1022,32 @@ public final class CameraApp extends ShellApp {
         recording = held = busy = false;
         boolean ok = true;
         try {
+            // a camera precisa largar o gravador antes de ele parar, senao ela trava
+            if (session != null) {
+                session.stopRepeating();
+                session.abortCaptures();
+            }
+        } catch (CameraAccessException | IllegalStateException ignored) {
+            // a camera ja fechou
+        }
+        try {
             m.stop();
         } catch (RuntimeException e) {
             ok = false;  // parou antes do primeiro quadro
         }
-        m.release();
+        ended = m;
         if (!ok) discard(videoPath);
         clock.setVisibility(View.GONE);
         paint();
         if (again) startPreview(null);
         newest();
+    }
+
+    private MediaRecorder ended;  // liberado so quando a camera ja usa outra sessao
+
+    private void releaseEnded() {
+        if (ended != null) ended.release();
+        ended = null;
     }
 
     private static void discard(String p) { Session.call(null, "run", "", "rm", "-f", "--", p); }
