@@ -144,7 +144,9 @@ int main(int argc, char **argv) {
             struct stat src_st;
             if (stat((dir + "/src").c_str(), &src_st) == 0) {
                 // aplicativo com janela: inclui o codigo compilado e assina codigo + atalho
-                std::string dex, id = n.substr(4), desk;
+                // "app-x" has a window and a shortcut; any other name is a tool for the Terminal
+                bool app = n.compare(0, 4, "app-") == 0;
+                std::string dex, id = app ? n.substr(4) : n, desk = app ? "" : "tool:" + n;
                 if (dexdir.empty() || !hostfs::read_file(dexdir + "/" + n + ".dex", dex)) {
                     fprintf(stderr, "mkrootfs: %s ignorado (sem codigo compilado)\n", n.c_str());
                     continue;
@@ -161,8 +163,15 @@ int main(int argc, char **argv) {
                 ed25519_sign(sig, msg, 64, sk);
                 entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".dex", dex});
                 entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".sig", spi::to_hex(sig, 64) + "\n"});
+                if (!app) entries.push_back({'f', 0755u, "usr/lib/apps/" + id, "#!native devtool\n"});
             }
             std::string blob = spi::build(raw, spi::archive_pack(entries), sk);
+            if (m.get("download") == "yes") {  // published next to the zip; "spi install" downloads it
+                std::string extra = (out.rfind('/') == std::string::npos ? "." : out.substr(0, out.rfind('/'))) + "/packages";
+                hostfs::mkdirs(extra);
+                if (!hostfs::write_file(extra + "/" + m.get("name") + ".spi", blob)) return 1;
+                continue;
+            }
             std::string name = m.get("name") + "-" + m.get("version") + ".spi";
             add_file("/var/cache/spi/" + name, blob, 0644);
             fprintf(stderr, "mkrootfs: pacote %s (%zu entradas, assinado)\n", name.c_str(), entries.size());

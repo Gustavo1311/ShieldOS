@@ -649,7 +649,11 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
         return r;
     }
     if (r < 0) label[0] = 0;
-    r = proc_spawn(parent, o, entry, argc, argv, label[0] ? label : NULL);
+    {
+        spawn_opts_t real = *o;
+        real.path = abs;
+        r = proc_spawn(parent, &real, entry, argc, argv, label[0] ? label : NULL);
+    }
     free(nargv);
     return r;
 }
@@ -829,6 +833,36 @@ int sys_net_fetch(const char *url, char **out, size_t *len) {
     r = security_net_check(url);
     if (r < 0) return r;
     return hal_net_fetch(url, out, len);
+}
+
+int sys_pkg_fetch(const char *name, char **out, size_t *len) {
+    const char *c;
+    int r;
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!name || !*name || strlen(name) > 63) return -EINVAL;
+    for (c = name; *c; c++)
+        if (!(*c >= 'a' && *c <= 'z') && !(*c >= '0' && *c <= '9') && *c != '-') return -EINVAL;
+    if ((r = security_official_check()) < 0) return r;
+    audit_log("pkg.fetch", "name=%s", name);
+    return hal_pkg_fetch(name, out, len);
+}
+
+int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {
+    return hal_tool_run(dex, n, req, rn, out, len);
+}
+
+int sys_app_key(char hex[65]) { return hal_app_key(hex); }
+
+int sys_open_window(const char *path) {
+    if (!g_kernel.gui) return -ENODEV;
+    return hal_open_window(path);
+}
+
+int sys_exe(char *path, size_t n, char *pkg, size_t pn) {
+    kproc_t *p = proc_self();
+    snprintf(path, n, "%s", p->exe);
+    snprintf(pkg, pn, "%s", p->pkg);
+    return 0;
 }
 
 int sys_getrandom(void *buf, size_t n) {

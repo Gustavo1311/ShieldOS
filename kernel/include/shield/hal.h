@@ -26,6 +26,10 @@ int hal_vibrate(int ms);
 int hal_device_info(char *buf, size_t n);
 int hal_random(uint8_t *buf, size_t n);
 int hal_net_fetch(const char *url, char **out, size_t *len);
+int hal_pkg_fetch(const char *name, char **out, size_t *len);
+int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len);
+int hal_app_key(char hex[65]);
+int hal_open_window(const char *path);
 int hal_device_secret(uint8_t out[32]);
 void hal_power_event(int state);
 

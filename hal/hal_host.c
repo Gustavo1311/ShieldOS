@@ -103,6 +103,62 @@ int hal_net_fetch(const char *url, char **out, size_t *len) {
     return -ENOSYS;
 }
 
+static int slurp(const char *path, char **out, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    long n;
+    if (!f) return -ENOENT;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    rewind(f);
+    *out = (char *)malloc((size_t)n + 1);
+    *len = fread(*out, 1, (size_t)n, f);
+    (*out)[*len] = 0;
+    fclose(f);
+    return 0;
+}
+
+static int spill(const char *path, const char *data, size_t n) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -EIO;
+    fwrite(data, 1, n, f);
+    return fclose(f) ? -EIO : 0;
+}
+
+/* on the host the "release page" is a folder */
+int hal_pkg_fetch(const char *name, char **out, size_t *len) {
+    char path[4200];
+    snprintf(path, sizeof path, "%s/packages/%s.spi", g_host_data_dir, name);
+    return slurp(path, out, len);
+}
+
+int hal_app_key(char hex[65]) {
+    char path[4200], *d;
+    size_t n;
+    int r;
+    snprintf(path, sizeof path, "%s/appkey", g_host_data_dir);
+    if ((r = slurp(path, &d, &n)) < 0) return r;
+    snprintf(hex, 65, "%.64s", d);
+    free(d);
+    return 0;
+}
+
+/* on the host tools are .jar files run by the installed Java */
+int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {
+    char jar[4200], in[4200], res[4200], cmd[16000];
+    snprintf(jar, sizeof jar, "%s/tool.jar", g_host_data_dir);
+    snprintf(in, sizeof in, "%s/tool.in", g_host_data_dir);
+    snprintf(res, sizeof res, "%s/tool.out", g_host_data_dir);
+    if (spill(jar, dex, n) < 0 || spill(in, req, rn) < 0) return -EIO;
+    snprintf(cmd, sizeof cmd, "java -cp '%s' Main < '%s' > '%s'", jar, in, res);
+    if (system(cmd) != 0) return -EIO;
+    return slurp(res, out, len);
+}
+
+int hal_open_window(const char *path) {
+    (void)path;
+    return -ENODEV;
+}
+
 /* no host o "Keystore" e um arquivo 0600 fora do rootfs */
 int hal_device_secret(uint8_t out[32]) {
     char path[4096];

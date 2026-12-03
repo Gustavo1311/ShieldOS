@@ -191,7 +191,20 @@ void save_paths() {
     u::write_file("/etc/spi/paths", s, false, 0644);
 }
 
-int do_install(const std::string &file, bool quiet, bool reinstall, std::string prefix = "") {
+int install_named(const std::string &name, bool quiet, bool reinstall, const std::string &prefix);
+
+// names of the packages that come with the system only accept the official key
+bool impostor(const spi::Package &pkg) {
+    std::string list, key;
+    uint8_t pk[32];
+    u::read_file("/etc/spi/preinstall", list);
+    bool base = false;
+    for (auto &l : u::split(list, '\n')) base |= u::trim(l) == pkg.manifest.get("name");
+    if (!base) return false;
+    return u::read_file("/etc/spi/trusted.d/shield-official.pub", key) < 0 || !spi::decode_public_key(key, pk) || memcmp(pk, pkg.pubkey, 32) != 0;
+}
+
+int do_install(const std::string &file, bool quiet, bool reinstall, std::string prefix = "", bool with_deps = false) {
     spi::Package pkg;
     if (load_package(file, pkg, quiet)) return 1;
     std::string name = pkg.manifest.get("name"), ver = pkg.manifest.get("version");
@@ -202,6 +215,11 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
                               : std::string("Pacote nao assinado (ative allow_unsigned em /etc/spi/spi.conf por sua conta e risco).");
         u::err("spi: %s: recusado. %s\n", name.c_str(), why.c_str());
         sys_audit("spi.reject", ("pkg=" + name + " reason=trust").c_str());
+        return 1;
+    }
+    if (pkg.is_signed && impostor(pkg)) {
+        u::err("spi: %s: recusado. Este nome pertence a um programa do sistema; escolha outro.\n", name.c_str());
+        sys_audit("spi.reject", ("pkg=" + name + " reason=name").c_str());
         return 1;
     }
     if (installed(name)) {
@@ -227,6 +245,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
         return 1;
     }
     for (auto &dep : pkg.manifest.list("depends")) {
+        if (!installed(dep) && with_deps) install_named(dep, quiet, false, "");
         if (!installed(dep)) {
             u::err("spi: %s depende de '%s', que nao esta instalado\n", name.c_str(), dep.c_str());
             return 1;
@@ -489,6 +508,32 @@ std::string latest_in_cache(const std::string &name) {
     return best;
 }
 
+// installs what came with the system or downloads the official package
+int install_named(const std::string &name, bool quiet, bool reinstall, const std::string &prefix) {
+    std::string file = latest_in_cache(name);
+    if (!file.empty()) return do_install(file, quiet, reinstall, prefix, true);
+    if (!quiet) u::out("spi: baixando %s...\n", name.c_str());
+    char *data = nullptr;
+    size_t len = 0;
+    int r = sys_pkg_fetch(name.c_str(), &data, &len);
+    if (r < 0) {
+        if (r == -EACCES) u::err("spi: a rede está desligada na privacidade ou bloqueada no firewall\n");
+        else u::err("spi: não foi possível baixar '%s'. Confira o nome e a internet.\n", name.c_str());
+        return 1;
+    }
+    std::string blob(data, len), tmp = "/var/tmp/" + name + ".spi", err;
+    free(data);
+    spi::Package pkg;
+    if (!spi::parse(blob, pkg, err) || pkg.manifest.get("name") != name) {
+        u::err("spi: %s: o arquivo baixado não é o pacote pedido\n", name.c_str());
+        return 1;
+    }
+    r = u::write_file(tmp, blob, false, 0600);
+    int st = r < 0 ? 1 : do_install(tmp, quiet, reinstall, prefix, true);
+    sys_unlink(tmp.c_str());
+    return st;
+}
+
 int need_root() {
     if (u::is_root()) return 0;
     u::err("spi: esta operacao precisa de root (tente: sudo spi ...)\n");
@@ -509,6 +554,7 @@ int cmd_spi(int argc, char **argv) {
     if (argc < 2) {
         u::out("Shield Package Installer (spi) - pacotes .spi assinados com Ed25519\n\n"
                "  spi install <arquivo.spi>    instalar (--prefix <pasta> escolhe onde)\n"
+               "  spi install <nome>           instalar, baixando se for preciso\n"
                "  spi remove <pacote>          remover\n"
                "  spi list                     instalados\n"
                "  spi search [termo]           disponiveis em /var/cache/spi\n"
@@ -541,14 +587,8 @@ int cmd_spi(int argc, char **argv) {
         }
         int st = 0;
         for (auto &f : args) {
-            std::string file = f;
-            if (!u::ends_with(f, ".spi") && !u::exists(f)) file = latest_in_cache(f);
-            if (file.empty()) {
-                u::err("spi: pacote '%s' nao encontrado\n", f.c_str());
-                st = 1;
-                continue;
-            }
-            st |= do_install(file, quiet, reinstall, prefix);
+            if (u::ends_with(f, ".spi") || (u::exists(f) && !u::is_dir(f))) st |= do_install(f, quiet, reinstall, prefix);
+            else st |= install_named(f, quiet, reinstall, prefix);
         }
         sys_sync();
         return st;

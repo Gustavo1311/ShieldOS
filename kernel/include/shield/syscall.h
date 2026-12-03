@@ -172,6 +172,11 @@ int sys_keyring_get(int uid, const char *name, void *out, size_t max);
 int sys_keyring_clear(const char *name);
 int sys_keyring_clear_uid(int uid, const char *name); /* root */
 int sys_net_fetch(const char *url, char **out, size_t *len); /* liberar com free() */
+int sys_pkg_fetch(const char *name, char **out, size_t *len); /* official package, root only; free() */
+int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
+int sys_app_key(char hex[65]);             /* public key that signs apps and tools, from the APK */
+int sys_open_window(const char *path);     /* asks the graphical interface to open a program */
+int sys_exe(char *path, size_t n, char *pkg, size_t pn); /* program file and package of this process */
 int sys_getrandom(void *buf, size_t n);
 
 /* sistema */

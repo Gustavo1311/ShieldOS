@@ -20,7 +20,13 @@ const CmdEntry g_cmds[] = {
     {nullptr, nullptr, nullptr, nullptr},
 };
 
+int cmd_appvm(int, char **);
+int cmd_devtool(int, char **);
+
 static prog_main_t resolve(const char *name) {
+    // not commands: they run the files of packages that start with "#!native appvm" or "#!native devtool"
+    if (strcmp(name, "appvm") == 0) return cmd_appvm;
+    if (strcmp(name, "devtool") == 0) return cmd_devtool;
     for (int i = 0; g_cmds[i].name; i++)
         if (strcmp(g_cmds[i].name, name) == 0) return g_cmds[i].fn;
     return nullptr;

@@ -1,0 +1,7 @@
+icon "package"
+color "blue"
+
+screen
+    title "Hello!"
+    text "This is my first app."
+end

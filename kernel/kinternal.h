@@ -84,6 +84,7 @@ typedef struct kproc {
     char name[64];
     char cmdline[256];
     char pkg[64];          /* rotulo de capacidade (pacote dono do programa) */
+    char exe[KPATH];       /* file this process was started from */
     kfile_t *fds[MAX_FDS];
     char *env[MAX_ENV];
     uint32_t umask;
@@ -216,6 +217,7 @@ int security_pkg_has_perm(const char *pkg, const char *perm);
 int security_privacy_on(const char *key);
 int security_check_cap(const char *cap);
 int security_net_check(const char *url);
+int security_official_check(void);
 int keyring_set(uint32_t uid, const char *name, const void *data, size_t len);
 int keyring_get(uint32_t uid, const char *name, void *out, size_t max);
 int keyring_clear(uint32_t uid, const char *name);

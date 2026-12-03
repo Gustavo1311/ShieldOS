@@ -3,7 +3,6 @@ package com.shield.app.ui.apps;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -27,13 +26,11 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.MediaRecorder;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.util.Range;
 import android.util.Size;
 import android.view.Gravity;
@@ -81,7 +78,7 @@ public final class CameraApp extends ShellApp {
     private final OrientationEventListener tilt;
     private int device;  // graus que o celular esta girado, mesmo com a rotacao da tela travada
 
-    private boolean visible, asked, video, front, grid, wideFormat, sound, recording, busy;
+    private boolean visible, asked, micAsked, video, front, grid, wideFormat, sound, recording, busy;
     private int flash = OFF, timer, quality = 1080, exposure, opening;
     private float zoom = 1;
 
@@ -414,22 +411,16 @@ public final class CameraApp extends ShellApp {
                 return;
             }
             if (c.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                if (!asked) ask();
-                else refuse(T.t("Sem permissão"), T.t("O Android não liberou a câmera para o Shield App."), T.t("Permitir"), v -> {
-                    if (((Activity) c).shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) ask();
-                    else c.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.getPackageName())));
-                });
+                refuse(T.t("Sem permissão"), T.t("O Android não liberou a câmera para o Shield App."), T.t("Permitir"), v -> shell.permission(Manifest.permission.CAMERA, T.t("câmera")));
+                // only once by itself, so coming back from the settings does not reopen them
+                if (!asked) shell.permission(Manifest.permission.CAMERA, T.t("câmera"));
+                asked = true;
                 return;
             }
             if (frame.getParent() == null) page.plain(true).body(frame);
             open();
             newest();
         }, "device", "camera");
-    }
-
-    private void ask() {
-        asked = true;
-        ((Activity) c).requestPermissions(new String[] {Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 42);
     }
 
     private void refuse(String title, String why, String action, View.OnClickListener l) {
@@ -909,6 +900,12 @@ public final class CameraApp extends ShellApp {
     // ---------------- video ----------------
 
     private void record() {
+        if (!micAsked && c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micAsked = true;  // the next try records without sound
+            busy = false;
+            shell.permission(Manifest.permission.RECORD_AUDIO, T.t("microfone"));
+            return;
+        }
         int id = opening;
         String d = folder(), name = "VID_" + stamp() + ".mp4";
         Media.async(() -> {

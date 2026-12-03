@@ -2,6 +2,7 @@
 // A interface (Java) nunca fala direto com o nucleo: cada pedido chega aqui e roda
 // com a identidade de quem fez login, sujeito as mesmas permissoes de qualquer programa.
 #include "session.h"
+#include "appwin.h"
 #include "ulib.h"
 #include "spi_format.h"
 #include <cstdlib>
@@ -16,6 +17,7 @@ extern "C" {
 namespace {
 
 int term_pid = 0;
+std::map<int64_t, int> programs;  // open windows of programs made with Shield Tools
 
 // "title.en" no manifesto quando o sistema esta em ingles
 std::string local(const spi::Manifest &m, const std::string &key) {
@@ -132,9 +134,23 @@ int term_start() {
     return 0;
 }
 
+void program_stop(int64_t win) {
+    auto it = programs.find(win);
+    if (it == programs.end()) return;
+    appwin::close(win);
+    sys_kill(it->second, K_SIGKILL);
+    for (int i = 0; i < 20; i++) {
+        int st;
+        if (sys_waitpid(it->second, &st, 1) != 0) break;
+        sys_sleep_ms(20);
+    }
+    programs.erase(it);
+}
+
 void logout() {
     if (!ksession_active()) return;
     term_stop();
+    while (!programs.empty()) program_stop(programs.begin()->first);
     vault_lock_user(sys_getuid(), true);
     sys_audit("logout", "gui");
     ksession_close();
@@ -439,6 +455,32 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         }
         field(out, desk);
         out += dex;
+        return 0;
+    }
+    if (op == "win_open") {  // win_open <app or file>: starts a program and returns its window
+        std::string path = arg(1), pre;
+        if (path.empty()) return -EINVAL;
+        if (path[0] != '/') {
+            if (!spi::valid_pkg_name(path)) return -EINVAL;
+            u::read_file("/var/lib/spi/installed/app-" + path + ".prefix", pre);
+            path = (u::trim(pre).empty() ? "/usr" : u::trim(pre)) + "/lib/apps/" + path + ".run";
+        }
+        std::string head;
+        int r = u::read_file(path, head);
+        if (r < 0) return r;
+        if (!u::starts_with(head, "#!native appvm\n")) return -ENOEXEC;
+        int64_t win = appwin::create();
+        int pid = u::spawn({u::basename(path), std::to_string(win)}, -1, -1, -1, -1, 0, path);
+        if (pid < 0) {
+            appwin::close(win);
+            return pid;
+        }
+        programs[win] = pid;
+        out = std::to_string(win);
+        return 0;
+    }
+    if (op == "win_close") {
+        program_stop(strtoll(arg(1).c_str(), nullptr, 10));
         return 0;
     }
     if (op == "vault") {

@@ -235,6 +235,7 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
             p->ngroups = 1;
         }
     }
+    if (o && o->path) snprintf(p->exe, sizeof p->exe, "%s", o->path);
     if (label && *label) snprintf(p->pkg, sizeof p->pkg, "%s", label);
     else if (parent) snprintf(p->pkg, sizeof p->pkg, "%s", parent->pkg);
 

@@ -188,6 +188,24 @@ static int host_match(const char *pattern, const char *host) {
     return strcmp(pattern, host) == 0 || strcmp(pattern, "*") == 0;
 }
 
+/* Downloads of official packages: the person asked for them and the signature is checked,
+ * so the default policy does not apply. The network switch and explicit "deny" rules do. */
+int security_official_check(void) {
+    kproc_t *p = proc_self();
+    char *data, *save = NULL, *ln;
+    size_t len;
+    int denied = !security_privacy_on("net") || (p->pkg[0] && !security_pkg_has_perm(p->pkg, "net"));
+    if (!denied && host_read_file("/etc/firewall.rules", &data, &len) == 0) {
+        for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+            char host[256];
+            if (sscanf(ln, "deny %255s", host) == 1 && host_match(host, "github.com")) denied = 1;
+        }
+        free(data);
+    }
+    if (denied) audit_log("net.deny", "host=github.com reason=official_package");
+    return denied ? -EACCES : 0;
+}
+
 int security_net_check(const char *url) {
     kproc_t *p = proc_self();
     char host[256], *data, *save = NULL, *ln;
