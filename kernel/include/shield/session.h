@@ -23,6 +23,9 @@ int ksession_active(void);
 /* trecho curto com credenciais de root para login e criacao da primeira conta */
 void *ksession_root_begin(void);
 void ksession_root_end(void *saved);
+/* descritor do Android para um arquivo ja aberto com sys_open (as permissoes foram conferidas la).
+   Arquivos que so existem na memoria (cofre, /tmp) saem como copia tambem na memoria, so para leitura. */
+int ksession_host_fd(int fd);
 
 #ifdef __cplusplus
 }

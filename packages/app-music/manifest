@@ -1,0 +1,9 @@
+name=app-music
+version=1.0.@BUILD@
+title=Música
+author=Equipe Shield OS
+license=MIT
+description=Toca músicas, mesmo com a tela apagada
+relocatable=yes
+title.en=Music
+description.en=Plays music, even with the screen off

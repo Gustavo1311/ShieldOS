@@ -8,6 +8,8 @@ SEGURANCA E PRIVACIDADE NO SHIELD OS
     - Contas comuns nao instalam, nao removem e nao mudam o sistema.
     - Digital e rosto: o Android reconhece a pessoa; o sistema guarda so o SHA-256
       de um codigo aleatorio. Administracao e cofre continuam pedindo a senha.
+    - Camera e microfone: interruptores em Privacidade; cada uso fica no log. A camera
+      desliga ao bloquear a tela e as fotos nao guardam a localizacao.
     - Log de auditoria /var/log/audit.log que nenhum programa consegue alterar.
     - Gerador aleatorio ChaCha20 semeado pelo hardware.
 

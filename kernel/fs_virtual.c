@@ -1,7 +1,7 @@
 /*
  * Shield OS - devfs (/dev) e sysfs (/sys).
  * Cada entrada e um no virtual ligado a uma funcao do nucleo ou da HAL.
- * Dispositivos sensiveis exigem uma "capacidade" (location, sensors, vibrator)
+ * Dispositivos sensiveis exigem uma "capacidade" (location, sensors, vibrator, camera, microphone)
  * e passam pelos interruptores de privacidade.
  */
 #include "kinternal.h"
@@ -117,9 +117,12 @@ static int gen_security(kfile_t *f) {
                 g_kernel.pbkdf2_iterations, g_kernel.auth_timeout);
 }
 static int gen_privacy(kfile_t *f) {
-    return setf(f, "location=%s\nsensors=%s\nnet=%s\nvibrator=%s\n",
-                security_privacy_on("location") ? "on" : "off", security_privacy_on("sensors") ? "on" : "off",
-                security_privacy_on("net") ? "on" : "off", security_privacy_on("vibrator") ? "on" : "off");
+    static const char *keys[] = {"location", "camera", "microphone", "sensors", "net", "vibrator"};
+    char buf[256];
+    size_t i, n = 0;
+    for (i = 0; i < sizeof keys / sizeof *keys; i++)
+        n += (size_t)snprintf(buf + n, sizeof buf - n, "%s=%s\n", keys[i], security_privacy_on(keys[i]) ? "on" : "off");
+    return vbuf_set(f, buf, n);
 }
 
 static const vent_t dev_table[] = {
@@ -131,6 +134,9 @@ static const vent_t dev_table[] = {
     {"/console", KT_CHR, 0620, NULL, NULL, NULL, NULL, 1},
     {"/vibrator", KT_CHR, 0222, NULL, NULL, vibrator_write, "vibrator", 0},
     {"/location", KT_CHR, 0444, gen_location, NULL, NULL, "location", 0},
+    /* a imagem e o som vem do Android; abrir aqui confere os interruptores e registra o uso */
+    {"/camera", KT_CHR, 0444, NULL, null_read, NULL, "camera", 0},
+    {"/microphone", KT_CHR, 0444, NULL, null_read, NULL, "microphone", 0},
     {"/sensors/accel", KT_CHR, 0444, gen_accel, NULL, NULL, "sensors", 0},
     {"/sensors/gyro", KT_CHR, 0444, gen_gyro, NULL, NULL, "sensors", 0},
     {"/sensors/light", KT_CHR, 0444, gen_light, NULL, NULL, "sensors", 0},

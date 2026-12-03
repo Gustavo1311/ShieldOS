@@ -81,6 +81,21 @@ int main(int argc, char **argv) {
     check(call({"run", "errada\n", "vault", "unlock"}) != 0, "cofre recusa senha errada");
     check(call({"run", "cofre-123\n", "vault", "unlock"}) == 0, "abre cofre");
     check(call({"write", "/home/ana/Vault/s", "segredo"}) == 0, "grava no cofre");
+    {
+        // arquivos grandes: a interface recebe um descritor, com as permissoes de sempre
+        char b[16] = "";
+        check(call({"fd", "/home/ana/foto.jpg", "w"}) == 0 && write(atoi(out.c_str()), "imagem", 6) == 6 && close(atoi(out.c_str())) == 0, "grava por descritor");
+        check(call({"read", "/home/ana/foto.jpg"}) == 0 && out == "imagem", "arquivo gravado por descritor");
+        check(call({"fd", "/home/ana/Vault/s"}) == 0 && read(atoi(out.c_str()), b, 15) == 7 && !strcmp(b, "segredo"), "cofre le por copia na memoria");
+        close(atoi(out.c_str()));
+        check(call({"fd", "/home/ana/Vault/novo", "w"}) < 0, "cofre nao grava por descritor");
+        check(call({"fd", "/etc/shadow"}) == -EACCES && call({"fd", "/etc/passwd", "w"}) == -EACCES && call({"fd", "/dev/zero"}) < 0, "descritor respeita as permissoes");
+        check(call({"device", "camera"}) == 0 && call({"device", "microphone"}) == 0, "camera e microfone liberados");
+        call({"admin", "", "", "privacy", "camera", "off"});
+        check(call({"device", "camera"}) == -EACCES && call({"device", "microphone"}) == 0, "interruptor desliga a camera");
+        call({"admin", "", "", "privacy", "camera", "on"});
+        check(call({"device", "../home/ana/foto.jpg"}) < 0, "device so aceita os conhecidos");
+    }
     check(call({"packages"}) == 0 && out.find("hello-shield") != std::string::npos, "lista pacotes");
     check(call({"commands"}) == 0 && out.find("sysinfo") != std::string::npos, "lista comandos de pacotes");
     {
@@ -128,7 +143,7 @@ int main(int argc, char **argv) {
               && call({"exists", "/usr/lib/apps/calculator.dex"}) == 0, "conta comum nao remove aplicativo");
         check(call({"run", "segredo3\n", "sudo", "whoami"}) != 0, "sudo recusa conta comum");
         check(call({"write", "/usr/bin/x", "x"}) < 0 && call({"write", "/etc/profile", "x"}) < 0 && call({"write", "/bin/x", "x"}) < 0, "conta comum nao altera o sistema");
-        check(call({"ls", "/home/ana"}) == -EACCES, "nao le a pasta da administradora");
+        check(call({"ls", "/home/ana"}) == -EACCES && call({"fd", "/home/ana/foto.jpg"}) == -EACCES, "nao le a pasta nem a foto da administradora");
         call({"write", "/tmp/da-bia", "x"});
         // apagar contas
         check(call({"login", "ana", "nova-senha"}) == 0, "volta para a administradora");

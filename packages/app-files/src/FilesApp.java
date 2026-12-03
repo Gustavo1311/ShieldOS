@@ -8,6 +8,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.shield.app.R;
+import com.shield.app.ui.Media;
 import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
@@ -27,7 +28,7 @@ import java.util.Set;
 public final class FilesApp extends ShellApp {
     // nomes no disco; a tela mostra no idioma escolhido
     private static final String[] MAIN = {"Download", "Midia", "Documentos"};
-    private static final List<String> MEDIA = Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "webm", "mov", "mp3", "ogg", "wav", "m4a", "flac", "opus");
+    private static final List<String> MEDIA = Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "webm", "mov", "m4v", "3gp", "heif", "mp3", "ogg", "wav", "m4a", "flac", "opus", "aac", "oga");
     private static final List<String> DOCS = Arrays.asList("txt", "md", "pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "rtf", "epub");
     private static final List<String> NO_APP = Arrays.asList("pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "apk");
 
@@ -276,6 +277,9 @@ public final class FilesApp extends ShellApp {
         else if (x[0].endsWith(".spi")) shell.launch("installer", p);
         else if (isArchive(x[0])) shell.dialog(T.t("Extrair “%s”?", x[0]), T.t("O conteúdo vai para uma pasta nova aqui mesmo."), null)
                 .button(T.t("Extrair"), Ui.SUGGESTED, () -> extract(p)).button(T.t("Cancelar"), Ui.FLAT, null);
+        else if (Media.kind(e) == Media.PHOTO) shell.launch("gallery", p);
+        else if (Media.kind(e) == Media.VIDEO) shell.launch("video", p);
+        else if (Media.kind(e) == Media.AUDIO) shell.launch("music", p);
         else if (MEDIA.contains(e) || NO_APP.contains(e)) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), x[0], null).button(T.t("Fechar"), Ui.FLAT, null);
         else shell.launch("editor", p);
     }
@@ -340,15 +344,14 @@ public final class FilesApp extends ShellApp {
                 () -> importFile(dir)});
     }
 
-    /** Sem pasta definida, o arquivo vai para a pasta do tipo dele. */
+    /** Sem pasta definida, cada arquivo vai para a pasta do tipo dele. */
     private void importFile(String to) {
-        shell.platform.pickFile((n, data) -> {
-            String e = ext(n), d = to != null ? to : shell.home() + "/" + MAIN[MEDIA.contains(e) ? 1 : DOCS.contains(e) ? 2 : 0];
-            unused(d, n, 0, p -> Session.call(r -> {
-                shell.toast(r.ok() ? T.t("%s importado", name(p)) : r.error());
-                if (dir != null) go(dir);
-                else if (r.ok()) place(d);
-            }, "write", p, data));
+        String h = shell.home();
+        shell.platform.importFiles(new String[] {"*/*"}, n -> to != null ? to : h + "/" + MAIN[MEDIA.contains(ext(n)) ? 1 : DOCS.contains(ext(n)) ? 2 : 0], saved -> {
+            if (saved.isEmpty()) return;
+            shell.toast(saved.size() == 1 ? T.t("%s importado", name(saved.get(0))) : T.t("%s arquivos importados", saved.size()));
+            if (dir != null) go(dir);
+            else place(parent(saved.get(0)));
         });
     }
 

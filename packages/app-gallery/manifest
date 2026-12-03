@@ -1,0 +1,9 @@
+name=app-gallery
+version=1.0.@BUILD@
+title=Galeria
+author=Equipe Shield OS
+license=MIT
+description=Fotos e vídeos organizados em álbuns
+relocatable=yes
+title.en=Gallery
+description.en=Photos and videos organized in albums

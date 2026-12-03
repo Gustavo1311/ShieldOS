@@ -518,7 +518,7 @@ int cmd_perms(int argc, char **argv) {
 
 int cmd_privacy(int argc, char **argv) {
     sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
-    const char *keys[] = {"location", "sensors", "net", "vibrator", nullptr};
+    const char *keys[] = {"location", "camera", "microphone", "sensors", "net", "vibrator", nullptr};
     if (argc < 3) {
         std::string st;
         u::read_file("/sys/kernel/privacy", st);
@@ -529,7 +529,7 @@ int cmd_privacy(int argc, char **argv) {
             bool on = ln.substr(eq + 1) == "on";
             u::out("  %-10s %s\n", ln.substr(0, eq).c_str(), on ? u::tr(C_YELLOW "LIGADO" C_RESET) : C_GREEN "desligado" C_RESET);
         }
-        u::out("\nUso: sudo privacy <location|sensors|net|vibrator> <on|off>\n");
+        u::out("\nUso: sudo privacy <location|camera|microphone|sensors|net|vibrator> <on|off>\n");
         return 0;
     }
     if (!u::is_root()) {
@@ -541,7 +541,7 @@ int cmd_privacy(int argc, char **argv) {
     for (int i = 0; keys[i]; i++)
         if (key == keys[i]) known = true;
     if (!known || (val != "on" && val != "off")) {
-        u::err("uso: privacy <location|sensors|net|vibrator> <on|off>\n");
+        u::err("uso: privacy <location|camera|microphone|sensors|net|vibrator> <on|off>\n");
         return 2;
     }
     std::string cur;

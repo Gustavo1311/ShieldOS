@@ -1,0 +1,9 @@
+name=app-camera
+version=1.0.@BUILD@
+title=Câmera
+author=Equipe Shield OS
+license=MIT
+description=Tira fotos e grava vídeos
+relocatable=yes
+title.en=Camera
+description.en=Takes photos and records videos

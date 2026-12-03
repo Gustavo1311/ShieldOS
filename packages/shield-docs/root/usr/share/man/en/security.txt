@@ -8,6 +8,8 @@ SECURITY AND PRIVACY IN SHIELD OS
     - Standard accounts cannot install, remove or change the system.
     - Fingerprint and face: Android recognizes the person; the system only keeps the
       SHA-256 of a random code. Administration and the vault still ask for the password.
+    - Camera and microphone: switches in Privacy; every use is logged. The camera turns
+      off when the screen locks, and photos never store the location.
     - Audit log /var/log/audit.log that no program can change.
 
   Data

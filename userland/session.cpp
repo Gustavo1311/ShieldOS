@@ -325,6 +325,19 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         return u::read_file(arg(1), out);
     }
     if (op == "write") return u::write_file(arg(1), arg(2), false, 0644);
+    if (op == "fd" || op == "device") {
+        // fd <arquivo> [w]: descritor para arquivos grandes; device <nome>: confere e registra o uso do aparelho
+        bool dev = op == "device";
+        if (dev && arg(1) != "camera" && arg(1) != "microphone") return -EINVAL;
+        kstat_t st;
+        if (!dev && sys_stat(arg(1).c_str(), &st) == 0 && st.type != KT_REG) return -EINVAL;
+        int fd = sys_open(dev ? ("/dev/" + arg(1)).c_str() : arg(1).c_str(), arg(2) == "w" ? K_O_RDWR | K_O_CREAT | K_O_TRUNC : K_O_RDONLY, 0644);
+        if (fd < 0) return fd;
+        int h = dev ? 0 : ksession_host_fd(fd);
+        sys_close(fd);
+        if (h >= 0 && !dev) out = std::to_string(h);
+        return h < 0 ? h : 0;
+    }
     if (op == "exists") return u::exists(arg(1)) ? 0 : -ENOENT;
     if (op == "run") return capture(std::vector<std::string>(a.begin() + std::min<size_t>(2, a.size()), a.end()), -1, arg(1), out);
     if (op == "adminok") return sys_auth_valid(sys_getuid()) ? 0 : -EACCES;
