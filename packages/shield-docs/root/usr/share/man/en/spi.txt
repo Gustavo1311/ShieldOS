@@ -1,0 +1,16 @@
+SPI - SHIELD PACKAGE INSTALLER
+
+  sudo spi install file.spi      installs (--prefix <folder> chooses where)
+  sudo spi remove package        removes
+  spi list | spi search | spi info | spi files | spi verify
+
+  Creating a package:
+    mkdir -p mypackage/root/usr/bin
+    edit mypackage/manifest        (name=, version=, description=, permissions=)
+    edit mypackage/root/usr/bin/mycommand
+    chmod 755 mypackage/root/usr/bin/mycommand
+    spi keygen                     (once)
+    sudo spi trust ~/.spi/signing.pub
+    spi build mypackage
+
+  Use relocatable=yes if the program does not depend on fixed paths.

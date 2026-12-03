@@ -17,6 +17,12 @@ namespace {
 
 int term_pid = 0;
 
+// "title.en" no manifesto quando o sistema esta em ingles
+std::string local(const spi::Manifest &m, const std::string &key) {
+    std::string t = m.get(key + "." + u::locale());
+    return t.empty() ? m.get(key) : t;
+}
+
 void field(std::string &o, const std::string &s) {
     o += s;
     o += '\0';
@@ -152,14 +158,15 @@ int login(const std::string &user, const std::string &pass) {
 void list_packages(std::string &out) {
     std::set<std::string> have;
     std::vector<kdirent_t> ents;
-    auto emit = [&](const spi::Manifest &m, const std::string &state) {
+    auto emit = [&](const spi::Manifest &m, const std::string &state, const std::string &file) {
         std::string granted;
         u::read_file("/etc/spi/perms/" + m.get("name"), granted);
         std::string g;
         for (auto &p : u::split_ws(granted)) g += (g.empty() ? "" : ",") + p;
-        for (auto k : {"name", "version", "description", "author", "permissions", "title"}) field(out, m.get(k));
+        for (auto k : {"name", "version", "description", "author", "permissions", "title"}) field(out, local(m, k));
         field(out, g);
         field(out, state);
+        field(out, file);
     };
     u::list_dir("/var/lib/spi/installed", ents);
     for (auto &e : ents) {
@@ -168,7 +175,7 @@ void list_packages(std::string &out) {
         if (!u::ends_with(e.name, ".manifest")) continue;
         if (u::read_file(u::join("/var/lib/spi/installed", e.name), raw) < 0 || !spi::Manifest::parse(raw, m, err)) continue;
         have.insert(m.get("name"));
-        emit(m, "installed");
+        emit(m, "installed", "");
     }
     ents.clear();
     u::list_dir("/var/cache/spi", ents);
@@ -177,7 +184,7 @@ void list_packages(std::string &out) {
         spi::Package p;
         if (!u::ends_with(e.name, ".spi")) continue;
         if (u::read_file(u::join("/var/cache/spi", e.name), blob) < 0 || !spi::parse(blob, p, err)) continue;
-        if (have.insert(p.manifest.get("name")).second) emit(p.manifest, "available");
+        if (have.insert(p.manifest.get("name")).second) emit(p.manifest, "available", u::join("/var/cache/spi", e.name));
     }
 }
 
@@ -199,6 +206,10 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         if (!normal_users().empty()) return -EPERM;
         if (arg(2).size() < 6) return -EINVAL;
         void *saved = ksession_root_begin();
+        if (arg(3) == "en" || arg(3) == "pt") {
+            u::write_file("/etc/shield/locale", arg(3) + "\n");
+            u::load_locale();
+        }
         int r = sys_useradd(arg(1).c_str(), arg(2).c_str(), 1);
         ksession_root_end(saved);
         return r < 0 ? r : 0;
@@ -284,10 +295,29 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         u::read_file("/var/lib/spi/owners.db", db);
         for (auto &ln : u::split(db, '\n')) {
             size_t sp = ln.find(' ');
-            if (sp == std::string::npos || !u::starts_with(ln.substr(sp + 1), "/usr/bin/")) continue;
-            field(out, u::basename(ln.substr(sp + 1)));
+            std::string path = sp == std::string::npos ? "" : ln.substr(sp + 1), name = u::basename(path);
+            if (u::basename(u::dirname(path)) != "bin") continue;
+            field(out, name);
+            field(out, u::starts_with(path, "/usr/bin/") ? name : "\"" + path + "\"");
             field(out, ln.substr(0, sp));
         }
+        return 0;
+    }
+    if (op == "pkginfo") {  // dados de um arquivo .spi para o assistente de instalacao
+        std::string blob, err;
+        spi::Package p;
+        int r = u::read_file(arg(1), blob);
+        if (r < 0) return r;
+        if (!spi::parse(blob, p, err)) {
+            out = err;
+            return 1;
+        }
+        std::string old;
+        spi::Manifest m;
+        if (u::read_file("/var/lib/spi/installed/" + p.manifest.get("name") + ".manifest", old) == 0) spi::Manifest::parse(old, m, err);
+        for (auto k : {"name", "version", "title", "author", "description", "permissions", "relocatable"}) field(out, local(p.manifest, k));
+        field(out, std::to_string(spi_trust_level(p)));
+        field(out, m.get("version"));
         return 0;
     }
     if (op == "apps") {  // atalhos dos aplicativos com janela
@@ -308,8 +338,11 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         uint8_t pk[32], s[64], msg[64];
         if (!spi::valid_pkg_name(id) || arg(2).size() != 64 || !spi::from_hex(arg(2), pk, 32)) return -EINVAL;
         int r = u::read_file("/usr/share/applications/" + id + ".app", desk);
-        if (r == 0) r = u::read_file("/usr/lib/apps/" + id + ".dex", dex);
-        if (r == 0) r = u::read_file("/usr/lib/apps/" + id + ".sig", sig);
+        // o pacote pode ter sido instalado em outra pasta
+        std::string base = "/usr", pre;
+        if (u::read_file("/var/lib/spi/installed/app-" + id + ".prefix", pre) == 0 && !u::trim(pre).empty()) base = u::trim(pre);
+        if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".dex", dex);
+        if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".sig", sig);
         if (r < 0) return r;
         sha256(desk.data(), desk.size(), msg);
         sha256(dex.data(), dex.size(), msg + 32);

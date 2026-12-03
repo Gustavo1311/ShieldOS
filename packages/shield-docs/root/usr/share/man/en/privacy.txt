@@ -1,0 +1,7 @@
+PRIVACY - PRIVACY SWITCHES
+
+  privacy                         shows the state
+  sudo privacy location on|off    GPS (starts off)
+  sudo privacy sensors on|off     accelerometer, gyroscope, light, magnetometer
+  sudo privacy net on|off         all network access
+  sudo privacy vibrator on|off

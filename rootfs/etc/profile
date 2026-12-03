@@ -5,3 +5,4 @@ export EDITOR=edit
 umask 077
 alias ll='ls -l'
 alias la='ls -la'
+[ -f /etc/spi/paths ] && source /etc/spi/paths

@@ -1,0 +1,8 @@
+VAULT - ENCRYPTED VAULT
+
+  vault init      creates ~/.vault (password of at least 8 characters)
+  vault unlock    opens the vault in ~/Vault (RAM only)
+  vault save      saves the changes without closing
+  vault lock      encrypts and closes
+  vault passwd    changes the vault password
+  vault status

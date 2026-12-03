@@ -7,6 +7,7 @@ import android.widget.TextView;
 
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
+import com.shield.app.ui.T;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -24,7 +25,7 @@ public final class CalculatorApp extends ShellApp {
 
     @Override
     public void start() {
-        Page p = page("Calculadora");
+        Page p = page(T.t("Calculadora"));
         LinearLayout col = Ui.column(c);
         col.setPadding(Theme.dp(10), Theme.dp(8), Theme.dp(10), Theme.dp(10));
         display = Ui.text(c, "", 42, Theme.fg());
@@ -62,7 +63,7 @@ public final class CalculatorApp extends ShellApp {
             case "⌫": if (!expr.isEmpty()) expr = expr.substring(0, expr.length() - 1); break;
             case "=": {
                 String r = eval(expr);
-                if (r == null) shell.toast("Expressão inválida");
+                if (r == null) shell.toast(T.t("Expressão inválida"));
                 else expr = r;
                 break;
             }

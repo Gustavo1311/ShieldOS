@@ -4,3 +4,6 @@ title=Arquivos
 author=Equipe Shield OS
 license=MIT
 description=Navega, organiza e importa arquivos
+relocatable=yes
+title.en=Files
+description.en=Browses, organizes and imports files

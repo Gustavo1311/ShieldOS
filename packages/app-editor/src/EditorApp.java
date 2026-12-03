@@ -12,6 +12,7 @@ import com.shield.app.R;
 import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
+import com.shield.app.ui.T;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -28,17 +29,17 @@ public final class EditorApp extends ShellApp {
 
     @Override
     public void start() {
-        page = page("Editor de Texto");
-        page.action(R.drawable.ic_plus, "Novo documento", v -> confirmClose(() -> load(null, "")));
-        page.action(R.drawable.ic_save, "Salvar", v -> save(null));
+        page = page(T.t("Editor de Texto"));
+        page.action(R.drawable.ic_plus, T.t("Novo documento"), v -> confirmClose(() -> load(null, "")));
+        page.action(R.drawable.ic_save, T.t("Salvar"), v -> save(null));
         edit = new EditText(c);
         edit.setGravity(Gravity.TOP | Gravity.START);
         edit.setTypeface(Typeface.MONOSPACE);
         edit.setTextSize(15);
         edit.setTextColor(Theme.fg());
         edit.setHintTextColor(Theme.dim());
-        edit.setHint("Comece a escrever");
-        edit.setContentDescription("Documento");
+        edit.setHint(T.t("Comece a escrever"));
+        edit.setContentDescription(T.t("Documento"));
         edit.setBackgroundColor(Theme.view());
         edit.setPadding(Theme.dp(16), Theme.dp(14), Theme.dp(16), Theme.dp(14));
         edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -67,7 +68,7 @@ public final class EditorApp extends ShellApp {
     }
 
     private void titles() {
-        String n = path == null ? "Novo documento" : path.substring(path.lastIndexOf('/') + 1);
+        String n = path == null ? T.t("Novo documento") : path.substring(path.lastIndexOf('/') + 1);
         page.title((dirty ? "• " : "") + n, path == null ? null : path.substring(0, path.lastIndexOf('/') + 1));
     }
 
@@ -86,18 +87,18 @@ public final class EditorApp extends ShellApp {
         String p = (String) arg;
         confirmClose(() -> Session.call(r -> {
             if (!r.ok()) shell.toast(r.error());
-            else if (r.text().indexOf('\0') >= 0 || r.text().indexOf('�') >= 0) shell.toast("Este arquivo não é texto");
+            else if (r.text().indexOf('\0') >= 0 || r.text().indexOf('�') >= 0) shell.toast(T.t("Este arquivo não é texto"));
             else load(p, r.text());
         }, "read", p));
     }
 
     private void save(Runnable then) {
         if (path == null) {
-            shell.ask("Salvar como", "O arquivo fica na sua pasta pessoal.", "Nome do arquivo", "documento.txt", false, "Salvar", n -> {
+            shell.ask(T.t("Salvar como"), T.t("O arquivo fica na sua pasta pessoal."), T.t("Nome do arquivo"), "documento.txt", false, T.t("Salvar"), n -> {
                 String p = n.startsWith("/") ? n : shell.home() + "/" + n;
                 Session.call(r -> {
-                    if (r.ok()) shell.dialog("Substituir o arquivo?", p + " já existe.", null)
-                            .button("Substituir", Ui.DESTRUCTIVE, () -> write(p, then)).button("Cancelar", Ui.FLAT, null);
+                    if (r.ok()) shell.dialog(T.t("Substituir o arquivo?"), T.t("%s já existe.", p), null)
+                            .button(T.t("Substituir"), Ui.DESTRUCTIVE, () -> write(p, then)).button(T.t("Cancelar"), Ui.FLAT, null);
                     else write(p, then);
                 }, "exists", p);
             });
@@ -110,13 +111,13 @@ public final class EditorApp extends ShellApp {
         String text = content;
         Session.call(r -> {
             if (!r.ok()) {
-                shell.toast("Não foi possível salvar: " + r.error());
+                shell.toast(T.t("Não foi possível salvar: %s", r.error()));
                 return;
             }
             path = p;
             dirty = !text.equals(content);
             titles();
-            shell.toast("Salvo");
+            shell.toast(T.t("Salvo"));
             if (then != null) then.run();
         }, "write", p, text);
     }
@@ -127,12 +128,12 @@ public final class EditorApp extends ShellApp {
             ok.run();
             return;
         }
-        shell.dialog("Salvar as alterações?", "O que não for salvo será perdido.", null)
-                .button("Salvar", Ui.SUGGESTED, () -> save(ok))
-                .button("Descartar", Ui.DESTRUCTIVE, () -> {
+        shell.dialog(T.t("Salvar as alterações?"), T.t("O que não for salvo será perdido."), null)
+                .button(T.t("Salvar"), Ui.SUGGESTED, () -> save(ok))
+                .button(T.t("Descartar"), Ui.DESTRUCTIVE, () -> {
                     dirty = false;
                     ok.run();
                 })
-                .button("Cancelar", Ui.FLAT, null);
+                .button(T.t("Cancelar"), Ui.FLAT, null);
     }
 }

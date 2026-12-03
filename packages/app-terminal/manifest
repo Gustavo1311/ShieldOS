@@ -4,3 +4,6 @@ title=Terminal
 author=Equipe Shield OS
 license=MIT
 description=Linha de comando do Shield OS
+relocatable=yes
+title.en=Terminal
+description.en=Shield OS command line

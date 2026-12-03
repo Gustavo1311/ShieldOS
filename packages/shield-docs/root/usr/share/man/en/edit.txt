@@ -1,0 +1,4 @@
+EDIT - TEXT EDITOR
+
+  edit file
+  ^S save   ^Q quit   ^F search   ^K cut line   ^U paste   ^G go to line

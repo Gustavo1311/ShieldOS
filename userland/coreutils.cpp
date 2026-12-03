@@ -938,7 +938,7 @@ int cmd_shred(int argc, char **argv) {
         kstat_t st;
         int r = sys_stat(f.c_str(), &st);
         if (r < 0 || st.type != KT_REG) {
-            u::err("shred: %s: %s\n", f.c_str(), r < 0 ? u::strerr(r).c_str() : "nao e um arquivo comum");
+            u::err("shred: %s: %s\n", f.c_str(), r < 0 ? u::strerr(r).c_str() : u::tr("nao e um arquivo comum"));
             status = 1;
             continue;
         }

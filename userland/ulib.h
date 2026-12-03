@@ -32,6 +32,9 @@ void err(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void fdprintf(int fd, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 std::string fmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 std::string strerr(int e);
+const char *tr(const char *pt);  // traduz para o idioma do sistema
+void load_locale();
+const char *locale();
 
 int read_file(const std::string &path, std::string &out);
 int write_file(const std::string &path, const std::string &data, bool append = false, uint32_t mode = 0644);
@@ -96,3 +99,7 @@ struct Args {
 // comandos de seguranca reutilizados pelo gancho de desligamento
 void vault_lock_all_for_shutdown();
 int vault_lock_user(uint32_t uid, bool quiet);
+
+namespace spi { struct Package; }
+// 1 confiavel, 0 chave desconhecida, -1 sem assinatura
+int spi_trust_level(const spi::Package &pkg);

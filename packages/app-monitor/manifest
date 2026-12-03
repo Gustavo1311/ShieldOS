@@ -4,3 +4,6 @@ title=Monitor
 author=Equipe Shield OS
 license=MIT
 description=Processos, memória e bateria
+relocatable=yes
+title.en=Monitor
+description.en=Processes, memory and battery

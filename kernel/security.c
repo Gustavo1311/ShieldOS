@@ -97,6 +97,30 @@ static int valid_pkg(const char *s) {
     return 1;
 }
 
+/* o arquivo ainda e o que o instalador gravou? Em pastas do usuario, outro programa
+ * poderia troca-lo para herdar as permissoes do pacote. */
+static int pkg_file_intact(const char *pkg, const char *path) {
+    char rel[KPATH], *data, *save = NULL, *ln, *body, hex[65];
+    size_t len, blen;
+    uint8_t h[32];
+    int ok = 0, i;
+    snprintf(rel, sizeof rel, "/var/lib/spi/installed/%s.files", pkg);
+    if (host_read_file(rel, &data, &len) < 0) return 0;
+    if (vfs_read_all(path, &body, &blen) < 0) {
+        free(data);
+        return 0;
+    }
+    sha256(body, blen, h);
+    free(body);
+    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+    for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+        char *a = strchr(ln, ' '), *b = a ? strchr(a + 1, ' ') : NULL;
+        if (b && strcmp(b + 1, path) == 0) ok = a - ln == 64 && strncmp(ln, hex, 64) == 0;
+    }
+    free(data);
+    return ok;
+}
+
 int security_pkg_owner(const char *path, char *pkg, size_t n) {
     char *data, *save = NULL, *ln;
     size_t len;
@@ -113,6 +137,7 @@ int security_pkg_owner(const char *path, char *pkg, size_t n) {
         }
     }
     free(data);
+    if (found && !pkg_file_intact(pkg, path)) return -EKEYREJECTED;
     return found ? 0 : -ENOENT;
 }
 

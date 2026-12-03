@@ -132,7 +132,9 @@ public:
     std::string command_subst(const std::string &cmd) {
         int pfd[2];
         if (sys_pipe(pfd) < 0) return "";
-        int pid = u::spawn({"sh", "-c", cmd}, -1, -1, pfd[1], -1, -1, "/bin/sh");
+        std::vector<std::string> av = {"sh", "-c", cmd};
+        av.insert(av.end(), positional.begin(), positional.end());  // $0, $1... valem dentro de $( )
+        int pid = u::spawn(av, -1, -1, pfd[1], -1, -1, "/bin/sh");
         sys_close(pfd[1]);
         std::string out;
         if (pid >= 0) {
@@ -710,7 +712,7 @@ public:
         std::string term, err;
         if (!parse_blocks(seg, pos, blocks, {}, term, err)) {
             if (err == "INCOMPLETO" && allow_incomplete) return false;
-            u::err("sh: %s\n", err == "INCOMPLETO" ? "fim inesperado: faltou fechar if/while/for (fi/done)" : err.c_str());
+            u::err("sh: %s\n", err == "INCOMPLETO" ? u::tr("fim inesperado: faltou fechar if/while/for (fi/done)") : err.c_str());
             last_status = 2;
             return true;
         }
@@ -1073,10 +1075,33 @@ public:
         return n;
     }
 
+    size_t row_ = 0;  // linha da tela em que o cursor esta, contada a partir do prompt
+
+    static size_t visible(const std::string &t) {
+        size_t n = 0;
+        for (size_t i = 0; i < t.size(); i++) {
+            if (t[i] == '\033') {
+                while (i < t.size() && !isalpha((unsigned char)t[i])) i++;
+                continue;
+            }
+            if (((unsigned char)t[i] & 0xc0) != 0x80) n++;
+        }
+        return n;
+    }
+
+    // comandos maiores que a tela ocupam varias linhas: volta ao prompt, limpa e reescreve tudo
     void redraw(const std::string &pr, const std::string &buf, size_t cur) {
-        std::string s = "\r" + pr + buf + "\033[K";
-        size_t back = u8len(buf, cur);
-        if (back) s += u::fmt("\033[%zuD", back);
+        int wsz[2] = {80, 24};
+        sys_ioctl(1, K_IOC_WINSZ, wsz);
+        size_t w = wsz[0] > 0 ? (size_t)wsz[0] : 80, total = visible(pr) + u8len(buf), at = total - u8len(buf, cur);
+        std::string s;
+        if (row_) s += u::fmt("\033[%zuA", row_);
+        s += "\r\033[J" + pr + buf;
+        if (total && total % w == 0) s += "\n";  // fim exato da linha: o cursor precisa descer
+        if (total / w > at / w) s += u::fmt("\033[%zuA", total / w - at / w);
+        s += "\r";
+        if (at % w) s += u::fmt("\033[%zuC", at % w);
+        row_ = at / w;
         u::write_str(1, s);
     }
 
@@ -1152,6 +1177,7 @@ public:
             }
             if (k % per) s += "\n";
             u::write_str(1, s);
+            row_ = 0;
             redraw(pr, buf, cur);
         }
     }
@@ -1161,7 +1187,8 @@ public:
         int on = 1, off = 0;
         sys_ioctl(0, K_IOC_RAW, &on);
         sys_ioctl(0, K_IOC_ECHO, &on);
-        u::write_str(1, pr);
+        row_ = 0;
+        redraw(pr, "", 0);
         std::string buf, saved;
         size_t cur = 0, hidx = history.size();
         int esc = 0;
@@ -1232,6 +1259,7 @@ public:
                 case 0x1b: esc = 1; break;
                 case '\r':
                 case '\n':
+                    redraw(pr, buf, buf.size());  // desce ate o fim do comando
                     u::write_str(1, "\n");
                     done = true;
                     break;
@@ -1261,7 +1289,7 @@ public:
                 case 0x05: cur = buf.size(); redraw(pr, buf, cur); break;
                 case 0x15: buf.erase(0, cur); cur = 0; redraw(pr, buf, cur); break;
                 case 0x0b: buf.erase(cur); redraw(pr, buf, cur); break;
-                case 0x0c: u::write_str(1, "\033[2J\033[H"); redraw(pr, buf, cur); break;
+                case 0x0c: u::write_str(1, "\033[2J\033[H"); row_ = 0; redraw(pr, buf, cur); break;
                 case 0x17: {
                     size_t s = cur;
                     while (s > 0 && buf[s - 1] == ' ') s--;
@@ -1341,7 +1369,7 @@ public:
 int cmd_sh(int argc, char **argv) {
     Shell sh;
     if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
-        sh.positional = {"sh"};
+        if (argc > 3) sh.positional.clear();
         for (int i = 3; i < argc; i++) sh.positional.push_back(argv[i]);
         sh.run_text(argv[2], false);
         return sh.should_exit ? sh.exit_code : sh.last_status;

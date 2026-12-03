@@ -39,7 +39,7 @@ int cmd_help(int argc, char **argv) {
     u::out(C_BOLD "Shield OS - comandos disponiveis" C_RESET "\n\n");
     for (int i = 0; g_cmds[i].name; i++) {
         if (!strcmp(g_cmds[i].name, "init") || !strcmp(g_cmds[i].name, "[")) continue;
-        u::out("  " C_GREEN "%-12s" C_RESET " %s\n", g_cmds[i].name, g_cmds[i].help);
+        u::out("  " C_GREEN "%-12s" C_RESET " %s\n", g_cmds[i].name, u::tr(g_cmds[i].help));
     }
     u::out("\n" C_BOLD "Comandos internos do shell:" C_RESET
            " cd, exit, logout, export, unset, read, source, history, jobs, wait, alias, umask, shift\n");

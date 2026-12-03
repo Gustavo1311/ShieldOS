@@ -1,0 +1,6 @@
+SH - SHIELD SHELL (shsh)
+
+  Pipes (|), redirection (> >> < 2> 2>&1), && || ; &, variables, $(command), $((math)),
+  if/while/for, quotes, ~, wildcards (* ? [abc]) and aliases.
+  Keys: Tab completes, arrows browse history, ^C cancels, ^L clears, ^D exits.
+  History stays in memory only.

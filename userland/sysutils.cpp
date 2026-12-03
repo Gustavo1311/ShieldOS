@@ -14,7 +14,7 @@ static int need_root(const char *prog) {
 int cmd_ps(int, char **) {
     static proc_info_t pl[256];
     int n = sys_proclist(pl, 256);
-    u::out("%5s %5s %-10s %-2s %-14s %s\n", "PID", "PPID", "USUARIO", "E", "PACOTE", "COMANDO");
+    u::out("%5s %5s %-10s %-2s %-14s %s\n", "PID", "PPID", u::tr("USUARIO"), "E", u::tr("PACOTE"), "COMANDO");
     for (int i = 0; i < n; i++) {
         u::out("%5d %5d %-10s %-2c %-14s %s\n", pl[i].pid, pl[i].ppid, u::username(pl[i].uid).c_str(), pl[i].state,
                pl[i].pkg[0] ? pl[i].pkg : "-", pl[i].cmdline);
@@ -223,7 +223,7 @@ int cmd_passwd(int argc, char **argv) {
     } else {
         int r = sys_passwd(user.c_str(), old.empty() ? nullptr : old.c_str(), a.c_str());
         if (r < 0) {
-            u::err("passwd: %s\n", r == -EACCES ? "senha atual incorreta" : u::strerr(r).c_str());
+            u::err("passwd: %s\n", r == -EACCES ? u::tr("senha atual incorreta") : u::strerr(r).c_str());
             status = 1;
         } else {
             u::out("passwd: senha atualizada\n");
@@ -253,7 +253,7 @@ int cmd_useradd(int argc, char **argv) {
     secure_zero(&p1[0], p1.size());
     secure_zero(&p2[0], p2.size());
     if (r < 0) {
-        u::err("useradd: %s\n", r == -EINVAL ? "nome invalido (use letras minusculas, numeros, _ e -)" : u::strerr(r).c_str());
+        u::err("useradd: %s\n", r == -EINVAL ? u::tr("nome invalido (use letras minusculas, numeros, _ e -)") : u::strerr(r).c_str());
         return 1;
     }
     u::out("usuario %s criado (uid %d)\n", a.pos[0].c_str(), r);
@@ -299,7 +299,7 @@ int cmd_uname(int argc, char **argv) {
 int cmd_df(int, char **) {
     mount_info_t mi[32];
     int n = sys_getmounts(mi, 32);
-    u::out("%-14s %-8s %9s %9s %9s %4s  %s\n", "Origem", "Tipo", "Tamanho", "Usado", "Livre", "Uso%", "Montado em");
+    u::out("%-14s %-8s %9s %9s %9s %4s  %s\n", u::tr("Origem"), "Tipo", u::tr("Tamanho"), "Usado", u::tr("Livre"), "Uso%", u::tr("Montado em"));
     for (int i = 0; i < n; i++) {
         if (mi[i].total == 0 && strcmp(mi[i].fstype, "tmpfs") != 0) continue;
         uint64_t freeb = mi[i].total > mi[i].used ? mi[i].total - mi[i].used : 0;
@@ -321,7 +321,7 @@ int cmd_free(int, char **) {
     }
     long total = m["MemTotal"], avail = m.count("MemAvailable") ? m["MemAvailable"] : m["MemFree"];
     long used = total - avail;
-    u::out("%-8s %10s %10s %10s\n", "", "total", "usado", "disponivel");
+    u::out("%-8s %10s %10s %10s\n", "", "total", u::tr("usado"), "disponivel");
     u::out("%-8s %10s %10s %10s\n", "Mem:", u::human_size((uint64_t)total * 1024).c_str(),
            u::human_size((uint64_t)(used > 0 ? used : 0) * 1024).c_str(), u::human_size((uint64_t)avail * 1024).c_str());
     u::out("%-8s %10s %10s %10s\n", "Swap:", u::human_size((uint64_t)m["SwapTotal"] * 1024).c_str(),
@@ -365,7 +365,7 @@ int cmd_umount(int argc, char **argv) {
 static int power(const char *prog, int mode) {
     if (need_root(prog)) return 1;
     sys_sync();
-    u::out("\n" C_BOLD "%s" C_RESET "\n", mode == K_POWER_REBOOT ? "O sistema vai reiniciar agora." : "O sistema vai desligar agora.");
+    u::out("\n" C_BOLD "%s" C_RESET "\n", mode == K_POWER_REBOOT ? u::tr("O sistema vai reiniciar agora.") : "O sistema vai desligar agora.");
     int r = sys_reboot(mode);
     if (r < 0) {
         u::err("%s: %s\n", prog, u::strerr(r).c_str());

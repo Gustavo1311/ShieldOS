@@ -4,3 +4,6 @@ title=Editor de Texto
 author=Equipe Shield OS
 license=MIT
 description=Cria e edita arquivos de texto
+relocatable=yes
+title.en=Text Editor
+description.en=Creates and edits text files

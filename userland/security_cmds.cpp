@@ -171,7 +171,7 @@ int vault_save(uint32_t uid, bool unmount, bool quiet) {
         sys_keyring_clear_uid((int)uid, "vault");
         sys_audit("vault.lock", u::fmt("uid=%u files=%zu", uid, entries.size()).c_str());
     }
-    if (!quiet) u::out("vault: cofre %s (%zu itens, %s cifrados)\n", unmount ? "trancado" : "salvo", entries.size(), u::human_size(blob.size()).c_str());
+    if (!quiet) u::out("vault: cofre %s (%zu itens, %s cifrados)\n", unmount ? u::tr("trancado") : "salvo", entries.size(), u::human_size(blob.size()).c_str());
     return 0;
 }
 
@@ -309,8 +309,8 @@ int cmd_vault(int argc, char **argv) {
     }
     if (sub == "status") {
         bool has = u::exists(vp.file), open = is_mounted(vp.mount);
-        u::out("cofre:   %s\n", has ? vp.file.c_str() : "(nenhum - crie com 'vault init')");
-        u::out("estado:  %s\n", open ? C_YELLOW "ABERTO" C_RESET " em ~/Vault (RAM)" : C_GREEN "trancado" C_RESET);
+        u::out("cofre:   %s\n", has ? vp.file.c_str() : u::tr("(nenhum - crie com 'vault init')"));
+        u::out("estado:  %s\n", open ? u::tr(C_YELLOW "ABERTO" C_RESET " em ~/Vault (RAM)") : C_GREEN "trancado" C_RESET);
         u::out("cifra:   ChaCha20-Poly1305, chave PBKDF2-SHA256 + chave do aparelho (Keystore)\n");
         return 0;
     }
@@ -365,8 +365,8 @@ int cmd_fw(int argc, char **argv) {
     Rules r = load_rules();
     if (sub == "status" || sub == "list") {
         u::out("Firewall de saida: politica padrao " C_BOLD "%s" C_RESET ", somente HTTPS: %s\n",
-               r.allow_default ? C_YELLOW "LIBERAR" : C_GREEN "BLOQUEAR", r.https_only ? "sim" : "nao");
-        u::out("Liberados:  %s\n", r.allow.empty() ? "(nenhum)" : "");
+               r.allow_default ? u::tr(C_YELLOW "LIBERAR") : C_GREEN "BLOQUEAR", r.https_only ? u::tr("sim") : "nao");
+        u::out("Liberados:  %s\n", r.allow.empty() ? u::tr("(nenhum)") : "");
         for (auto &h : r.allow) u::out("  + %s\n", h.c_str());
         if (!r.deny.empty()) u::out("Bloqueados:\n");
         for (auto &h : r.deny) u::out("  - %s\n", h.c_str());
@@ -454,7 +454,7 @@ int cmd_perms(int argc, char **argv) {
     if (sub == "list") {
         std::vector<kdirent_t> ents;
         u::list_dir("/var/lib/spi/installed", ents);
-        u::out("%-18s %-28s %s\n", "PACOTE", "PEDIDAS", "CONCEDIDAS");
+        u::out("%-18s %-28s %s\n", u::tr("PACOTE"), "PEDIDAS", u::tr("CONCEDIDAS"));
         for (auto &e : ents) {
             std::string n = e.name;
             if (!u::ends_with(n, ".manifest")) continue;
@@ -507,7 +507,7 @@ int cmd_perms(int argc, char **argv) {
             return 1;
         }
         sys_audit(("perms." + sub).c_str(), ("pkg=" + pkg + " perm=" + perm).c_str());
-        u::out("perms: %s %s '%s'\n", pkg.c_str(), sub == "grant" ? "recebeu" : "perdeu", perm.c_str());
+        u::out("perms: %s %s '%s'\n", pkg.c_str(), sub == "grant" ? u::tr("recebeu") : "perdeu", perm.c_str());
         return 0;
     }
     u::err("uso: perms [list | grant PACOTE PERMISSAO | revoke PACOTE PERMISSAO]\n");
@@ -527,7 +527,7 @@ int cmd_privacy(int argc, char **argv) {
             size_t eq = ln.find('=');
             if (eq == std::string::npos) continue;
             bool on = ln.substr(eq + 1) == "on";
-            u::out("  %-10s %s\n", ln.substr(0, eq).c_str(), on ? C_YELLOW "LIGADO" C_RESET : C_GREEN "desligado" C_RESET);
+            u::out("  %-10s %s\n", ln.substr(0, eq).c_str(), on ? u::tr(C_YELLOW "LIGADO" C_RESET) : C_GREEN "desligado" C_RESET);
         }
         u::out("\nUso: sudo privacy <location|sensors|net|vibrator> <on|off>\n");
         return 0;
@@ -558,7 +558,7 @@ int cmd_privacy(int argc, char **argv) {
         return 1;
     }
     sys_audit("privacy.change", (key + "=" + val).c_str());
-    u::out("privacy: %s agora esta %s\n", key.c_str(), val == "on" ? "LIGADO" : "desligado");
+    u::out("privacy: %s agora esta %s\n", key.c_str(), val == "on" ? u::tr("LIGADO") : "desligado");
     return 0;
 }
 

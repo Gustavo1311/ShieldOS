@@ -18,6 +18,7 @@ void write_str(int fd, const std::string &s) {
 }
 
 static std::string vfmt(const char *f, va_list ap) {
+    f = tr(f);
     char buf[1024];
     va_list ap2;
     va_copy(ap2, ap);
@@ -69,33 +70,34 @@ std::string fmt(const char *f, ...) {
 std::string strerr(int e) {
     if (e < 0) e = -e;
     switch (e) {
-    case ENOENT: return "arquivo ou diretorio inexistente";
-    case EACCES: return "permissao negada";
-    case EPERM: return "operacao nao permitida";
-    case EEXIST: return "ja existe";
-    case ENOTDIR: return "nao e um diretorio";
-    case EISDIR: return "e um diretorio";
-    case ENOTEMPTY: return "diretorio nao esta vazio";
-    case EINVAL: return "argumento invalido";
-    case ENOSPC: return "sem espaco";
-    case ENOMEM: return "sem memoria";
-    case EBADF: return "descritor invalido";
-    case EBUSY: return "recurso ocupado";
-    case EXDEV: return "operacao entre sistemas de arquivos diferentes";
-    case EROFS: return "sistema de arquivos somente leitura";
-    case ENAMETOOLONG: return "nome muito longo";
-    case ENOEXEC: return "formato executavel invalido";
-    case ECHILD: return "nenhum processo filho";
-    case ESRCH: return "processo inexistente";
+    case ENOENT: return u::tr("arquivo ou diretorio inexistente");
+    case EACCES: return u::tr("permissao negada");
+    case EPERM: return u::tr("operacao nao permitida");
+    case EEXIST: return u::tr("ja existe");
+    case ENOTDIR: return u::tr("nao e um diretorio");
+    case EISDIR: return u::tr("e um diretorio");
+    case ENOTEMPTY: return u::tr("diretorio nao esta vazio");
+    case EINVAL: return u::tr("argumento invalido");
+    case ENOSPC: return u::tr("sem espaco");
+    case ENOMEM: return u::tr("sem memoria");
+    case EBADF: return u::tr("descritor invalido");
+    case EBUSY: return u::tr("recurso ocupado");
+    case EXDEV: return u::tr("operacao entre sistemas de arquivos diferentes");
+    case EROFS: return u::tr("sistema de arquivos somente leitura");
+    case ENAMETOOLONG: return u::tr("nome muito longo");
+    case ENOEXEC: return u::tr("formato executavel invalido");
+    case ECHILD: return u::tr("nenhum processo filho");
+    case ESRCH: return u::tr("processo inexistente");
     case EINTR: return "interrompido";
-    case EPIPE: return "pipe quebrado";
-    case ENODEV: return "dispositivo indisponivel";
-    case ENOSYS: return "funcao nao suportada";
-    case EHOSTUNREACH: return "bloqueado pelo firewall";
-    case ENOTTY: return "nao e um terminal";
-    case EAGAIN: return "recurso temporariamente indisponivel";
-    case EFBIG: return "arquivo muito grande";
-    case EIO: return "erro de entrada/saida";
+    case EPIPE: return u::tr("pipe quebrado");
+    case ENODEV: return u::tr("dispositivo indisponivel");
+    case ENOSYS: return u::tr("funcao nao suportada");
+    case EHOSTUNREACH: return u::tr("bloqueado pelo firewall");
+    case ENOTTY: return u::tr("nao e um terminal");
+    case EAGAIN: return u::tr("recurso temporariamente indisponivel");
+    case EFBIG: return u::tr("arquivo muito grande");
+    case EKEYREJECTED: return u::tr("recusado: o arquivo foi alterado depois de instalado");
+    case EIO: return u::tr("erro de entrada/saida");
     default: return fmt("erro %d", e);
     }
 }
@@ -149,7 +151,7 @@ bool read_line(int fd, std::string &line) {
 
 std::string read_password(const std::string &prompt) {
     int off = 0, on = 1;
-    write_str(1, prompt);
+    write_str(1, tr(prompt.c_str()));
     sys_ioctl(0, K_IOC_ECHO, &off);
     std::string s;
     read_line(0, s);
@@ -160,7 +162,7 @@ std::string read_password(const std::string &prompt) {
 }
 
 std::string ask(const std::string &prompt) {
-    write_str(1, prompt);
+    write_str(1, tr(prompt.c_str()));
     std::string s;
     read_line(0, s);
     if (!s.empty() && s.back() == '\r') s.pop_back();

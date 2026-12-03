@@ -21,6 +21,7 @@ int cmd_init(int, char **) {
         return 1;
     }
     sys_signal_ignore(K_SIGINT, 1);
+    u::load_locale();
     u::out("\033[2J\033[H");
     u::out(C_BOLD C_CYAN
            "   _____ _     _      _     _    ____   _____ \n"
@@ -81,7 +82,7 @@ static bool has_normal_user() {
 
 // le uma linha; false = fim de arquivo
 static bool prompt(const std::string &p, std::string &out) {
-    u::write_str(1, p);
+    u::write_str(1, u::tr(p.c_str()));
     std::string s;
     if (!u::read_line(0, s) && s.empty()) return false;
     if (!s.empty() && s.back() == '\r') s.pop_back();

@@ -1,0 +1,22 @@
+SECURITY AND PRIVACY IN SHIELD OS
+
+  Kernel (shieldk)
+    - Path jail: no process leaves the system root.
+    - Unix permissions (owner/group/others, rwx, sticky bit) checked by the kernel.
+    - PBKDF2-SHA256 passwords (100,000 iterations) and a delay against brute force.
+    - Locked root account; administration through sudo (wheel group).
+    - Audit log /var/log/audit.log that no program can change.
+
+  Data
+    - Personal vault: ChaCha20-Poly1305, key tied to the Android Keystore.
+    - /tmp and /run only exist in RAM.
+    - Shell history is never written to disk.
+
+  Network and hardware
+    - The outgoing firewall blocks everything by default and requires HTTPS.
+    - Privacy switches (privacy): location starts off.
+    - Package programs only use network/sensors/GPS/vibration with permission (perms).
+
+  Packages (.spi)
+    - SHA-256 hash and Ed25519 signature checked before installing.
+    - A package program changed after installation does not run.

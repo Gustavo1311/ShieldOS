@@ -4,3 +4,6 @@ title=Calculadora
 author=Equipe Shield OS
 license=MIT
 description=Contas com precedência e parênteses
+relocatable=yes
+title.en=Calculator
+description.en=Math with precedence and parentheses

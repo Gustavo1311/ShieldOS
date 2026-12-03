@@ -48,6 +48,13 @@ static int append_only(const char *abs) {
     return strcmp(abs, "/var/log/audit.log") == 0 || strcmp(abs, "/var/log/boot.log") == 0;
 }
 
+/* programas de pacotes nao podem alterar o que o shell da pessoa executa ao abrir:
+ * esses comandos rodariam depois sem as restricoes do pacote */
+static int startup_denied(kproc_t *p, const char *abs) {
+    size_t l = strlen(abs);
+    return p->pkg[0] && l > 6 && strcmp(abs + l - 6, "/.shrc") == 0;
+}
+
 static int traverse(kproc_t *p, const char *abs) {
     char tmp[KPATH];
     size_t i, l = strlen(abs);
@@ -139,6 +146,7 @@ int sys_open(const char *path, int flags, uint32_t mode) {
 
     if ((r = resolve(path, abs)) < 0) return r;
     if ((r = check_hard(abs)) < 0) return r;
+    if ((acc != K_O_RDONLY || (flags & (K_O_CREAT | K_O_TRUNC))) && startup_denied(p, abs)) return -EACCES;
     if ((r = traverse(p, abs)) < 0) return r;
     r = vfs_stat(abs, &st);
     exists = r == 0;
@@ -396,7 +404,7 @@ int sys_rename(const char *from, const char *to) {
     size_t la;
     if ((r = resolve(from, a)) < 0) return r;
     if ((r = resolve(to, b)) < 0) return r;
-    if (check_hard(a) < 0 || check_hard(b) < 0 || append_only(a) || append_only(b)) return -EACCES;
+    if (check_hard(a) < 0 || check_hard(b) < 0 || append_only(a) || append_only(b) || startup_denied(p, b)) return -EACCES;
     if ((r = traverse(p, a)) < 0) return r;
     if ((r = traverse(p, b)) < 0) return r;
     if ((r = vfs_stat(a, &sa)) < 0) return r;
@@ -634,7 +642,13 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
     }
 
     label[0] = 0;
-    if (security_pkg_owner(abs, label, sizeof label) < 0) label[0] = 0;
+    r = security_pkg_owner(abs, label, sizeof label);
+    if (r == -EKEYREJECTED) {
+        audit_log("exec.reject", "file=%s reason=modified", abs);
+        free(nargv);
+        return r;
+    }
+    if (r < 0) label[0] = 0;
     r = proc_spawn(parent, o, entry, argc, argv, label[0] ? label : NULL);
     free(nargv);
     return r;

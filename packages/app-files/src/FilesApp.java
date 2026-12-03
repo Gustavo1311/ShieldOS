@@ -1,59 +1,130 @@
 package com.shield.app.ui.apps;
 
+import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.shield.app.R;
 import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
+import com.shield.app.ui.T;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
 import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 public final class FilesApp extends ShellApp {
-    private String dir, base, clip;
+    // nomes no disco; a tela mostra no idioma escolhido
+    private static final String[] MAIN = {"Download", "Midia", "Documentos"};
+    private static final List<String> MEDIA = Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "webm", "mov", "mp3", "ogg", "wav", "m4a", "flac", "opus");
+    private static final List<String> DOCS = Arrays.asList("txt", "md", "pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "rtf", "epub");
+    private static final List<String> NO_APP = Arrays.asList("pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "apk");
+
+    private String dir, base;
+    private Page list, root;
+    private final List<String> clip = new ArrayList<>();
     private boolean cut;
-    private Page list;
+    private final Set<String> picked = new LinkedHashSet<>();
+    private List<String[]> rows = new ArrayList<>();
 
     public FilesApp(Shell s) { super(s); }
 
+    private static String mainLabel(int i) { return new String[] {T.t("Download"), T.t("Mídia"), T.t("Documentos")}[i]; }
+
     @Override
     public void start() {
-        Page p = page("Locais");
-        String h = shell.home();
-        push(p.body(Ui.page(c,
-                new Ui.Group(c, null, null)
-                        .add(Ui.nextRow(c, R.drawable.ic_home, "Pasta pessoal", h, v -> place(h)))
-                        .add(Ui.nextRow(c, R.drawable.ic_lock, "Cofre", "Visível quando está aberto", v -> place(h + "/Vault")))
-                        .add(Ui.nextRow(c, R.drawable.ic_restart, "Temporários", "Apagados ao desligar", v -> place("/tmp"))),
-                new Ui.Group(c, null, null)
-                        .add(Ui.nextRow(c, R.drawable.ic_shield, "Sistema", "/", v -> place("/"))))));
-        if (dir == null) place(h);
-        else {
+        root = page(T.t("Arquivos"));
+        root.action(R.drawable.ic_download, T.t("Importar do Android"), v -> importFile(null));
+        push(root);
+        Object[] mk = new Object[5 + MAIN.length];
+        System.arraycopy(new Object[] {"run", "", "mkdir", "-p", "--"}, 0, mk, 0, 5);
+        for (int i = 0; i < MAIN.length; i++) mk[5 + i] = shell.home() + "/" + MAIN[i];
+        Session.call(r -> home(), mk);
+        if (dir != null) {
             String d = dir;
             place(base);
             go(d);
         }
     }
 
+    /** Pagina inicial: pastas principais em destaque, depois as outras. */
+    private void home() {
+        String h = shell.home();
+        Session.call(r -> {
+            LinearLayout tiles = new LinearLayout(c);
+            int[] icons = {R.drawable.ic_download, R.drawable.ic_media, R.drawable.ic_text};
+            int[] colors = {0xFF3584E4, 0xFF9141AC, 0xFFC88800};
+            for (int i = 0; i < MAIN.length; i++) {
+                String path = h + "/" + MAIN[i];
+                LinearLayout t = Ui.column(c);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(0, Theme.dp(16), 0, Theme.dp(14));
+                t.setBackground(Ui.press(Ui.round(Theme.card(), 14), 14, Theme.fg()));
+                FrameLayout disc = new FrameLayout(c);
+                disc.setBackground(Ui.round(colors[i], 26));
+                disc.addView(Ui.icon(c, icons[i], 0xFFFFFFFF, 24), new FrameLayout.LayoutParams(Theme.dp(24), Theme.dp(24), Gravity.CENTER));
+                t.addView(disc, new LinearLayout.LayoutParams(Theme.dp(52), Theme.dp(52)));
+                TextView n = Ui.text(c, mainLabel(i), 14, Theme.fg());
+                n.setGravity(Gravity.CENTER);
+                n.setSingleLine(true);
+                t.addView(n, Ui.wide(8));
+                t.setContentDescription(mainLabel(i));
+                t.setOnClickListener(v -> place(path));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(i == 0 ? 0 : Theme.dp(5), 0, i == 2 ? 0 : Theme.dp(5), 0);
+                tiles.addView(t, lp);
+            }
+            Ui.Group mine = new Ui.Group(c, T.t("Suas pastas"), null);
+            List<String[]> all = r.rows(5);
+            all.sort((a, b) -> a[0].compareToIgnoreCase(b[0]));
+            for (String[] x : all)
+                if (x[1].equals("d") && !x[0].startsWith(".") && !x[0].equals("Vault") && !Arrays.asList(MAIN).contains(x[0]))
+                    mine.add(Ui.nextRow(c, R.drawable.ic_folder, x[0], null, v -> place(h + "/" + x[0])));
+            mine.add(Ui.nextRow(c, R.drawable.ic_home, T.t("Pasta pessoal"), h, v -> place(h)));
+            Ui.Group places = new Ui.Group(c, T.t("Locais"), null)
+                    .add(Ui.nextRow(c, R.drawable.ic_lock, T.t("Cofre"), T.t("Visível quando está aberto"), v -> place(h + "/Vault")))
+                    .add(Ui.nextRow(c, R.drawable.ic_restart, T.t("Temporários"), T.t("Apagados ao desligar"), v -> place("/tmp")))
+                    .add(Ui.nextRow(c, R.drawable.ic_shield, T.t("Sistema"), "/", v -> place("/")));
+            root.body(Ui.page(c, tiles, mine, places));
+        }, "ls", h);
+    }
+
     @Override
     public void open(Object arg) { place((String) arg); }
 
-    private void place(String root) {
-        base = root;
+    private void place(String at) {
+        base = at;
+        picked.clear();
         list = page("");
-        list.action(R.drawable.ic_plus, "Adicionar", v -> addMenu());
+        list.action(R.drawable.ic_folder_new, T.t("Nova pasta"), v -> newFolder());
+        list.action(R.drawable.ic_plus, T.t("Adicionar"), v -> addMenu());
         list.onBack = () -> {
-            if (dir.equals(base)) return false;
+            if (!picked.isEmpty()) {
+                picked.clear();
+                fill();
+                return true;
+            }
+            if (dir.equals(base)) {
+                dir = null;
+                home();
+                return false;
+            }
             go(parent(dir));
             return true;
         };
         detail(list);
-        go(root);
+        go(at);
     }
 
     private static String parent(String p) {
@@ -61,133 +132,267 @@ public final class FilesApp extends ShellApp {
         return i <= 0 ? "/" : p.substring(0, i);
     }
 
+    private static String name(String p) { return p.substring(p.lastIndexOf('/') + 1); }
+
+    private static String ext(String n) { return n.substring(n.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT); }
+
+    private static boolean isArchive(String n) { return n.toLowerCase(Locale.ROOT).matches(".*\\.(zip|tar|tar\\.gz|tgz|gz)"); }
+
     private String child(String n) { return dir.equals("/") ? "/" + n : dir + "/" + n; }
 
     private void go(String d) {
+        if (!d.equals(dir)) picked.clear();
         dir = d;
-        String n = d.equals("/") ? "Sistema" : d.equals(shell.home()) ? "Pasta pessoal" : d.substring(d.lastIndexOf('/') + 1);
+        String n = d.equals("/") ? T.t("Sistema") : d.equals(shell.home()) ? T.t("Pasta pessoal") : name(d);
+        for (int i = 0; i < MAIN.length; i++) if (d.equals(shell.home() + "/" + MAIN[i])) n = mainLabel(i);
         list.title(n, d);
         Session.call(r -> {
-            if (d.equals(dir)) fill(r);
+            if (!d.equals(dir)) return;
+            if (!r.ok()) {
+                list.body(Ui.status(c, R.drawable.ic_lock, r.status == Session.ENOENT ? T.t("Pasta indisponível") : T.t("Sem acesso"), r.error()));
+                return;
+            }
+            rows = r.rows(5);
+            rows.removeIf(x -> x[0].startsWith("."));
+            rows.sort((a, b) -> a[1].equals("d") != b[1].equals("d") ? (a[1].equals("d") ? -1 : 1) : a[0].compareToIgnoreCase(b[0]));
+            fill();
         }, "ls", d);
     }
 
-    private void fill(Session.Result r) {
-        if (!r.ok()) {
-            list.body(Ui.status(c, R.drawable.ic_lock, r.status == Session.ENOENT ? "Pasta indisponível" : "Sem acesso", r.error()));
-            return;
-        }
-        List<String[]> rows = r.rows(5);
-        rows.removeIf(x -> x[0].startsWith("."));
-        rows.sort((a, b) -> a[1].equals("d") != b[1].equals("d") ? (a[1].equals("d") ? -1 : 1) : a[0].compareToIgnoreCase(b[0]));
+    private int iconOf(String[] x) {
+        return x[1].equals("d") ? R.drawable.ic_folder : x[0].endsWith(".spi") ? R.drawable.ic_package : isArchive(x[0]) ? R.drawable.ic_archive
+                : MEDIA.contains(ext(x[0])) ? R.drawable.ic_media : R.drawable.ic_file;
+    }
+
+    private void fill() {
+        LinearLayout col = Ui.column(c);
+        View content;
         if (rows.isEmpty()) {
-            list.body(Ui.status(c, R.drawable.ic_folder, "Pasta vazia", "Use + para criar ou importar arquivos."));
+            content = Ui.status(c, R.drawable.ic_folder, T.t("Pasta vazia"), T.t("Use os botões acima para criar pastas ou importar arquivos."));
+        } else {
+            Ui.Group g = new Ui.Group(c, null, null);
+            for (String[] x : rows) {
+                boolean d = x[1].equals("d"), sel = picked.contains(x[0]);
+                String when = DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(Long.parseLong(x[3]) * 1000));
+                View end = picked.isEmpty() ? Ui.iconButton(c, R.drawable.ic_more, T.t("Opções de %s", x[0]), Theme.dim(), v -> itemMenu(x))
+                        : sel ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 22) : null;
+                View row = Ui.row(c, iconOf(x), x[0], d ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, end, v -> {
+                    if (picked.isEmpty()) openItem(x);
+                    else toggle(x[0]);
+                });
+                row.setOnLongClickListener(v -> {
+                    toggle(x[0]);
+                    return true;
+                });
+                g.add(row);
+            }
+            ScrollView old = list.body.findViewWithTag("files");
+            int at = old == null ? 0 : old.getScrollY();
+            ScrollView sc = Ui.page(c, g);
+            sc.setTag("files");
+            sc.post(() -> sc.scrollTo(0, at));
+            content = sc;
+        }
+        col.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (!picked.isEmpty()) col.addView(selectionBar());
+        else if (!clip.isEmpty()) col.addView(pasteBar());
+        list.body(col);
+    }
+
+    private void toggle(String n) {
+        if (!picked.remove(n)) picked.add(n);
+        fill();
+    }
+
+    private LinearLayout bar(String label) {
+        LinearLayout b = new LinearLayout(c);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setBackgroundColor(Theme.sidebar());
+        b.setPadding(Theme.dp(16), Theme.dp(4), Theme.dp(4), Theme.dp(4));
+        TextView t = Ui.text(c, label, 14, Theme.fg());
+        t.setSingleLine(true);
+        b.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        return b;
+    }
+
+    private View selectionBar() {
+        LinearLayout b = bar(T.t("%s selecionados", picked.size()));
+        b.addView(Ui.iconButton(c, R.drawable.ic_copy, T.t("Copiar"), Theme.fg(), v -> take(false, picked)));
+        b.addView(Ui.iconButton(c, R.drawable.ic_move, T.t("Recortar"), Theme.fg(), v -> take(true, picked)));
+        b.addView(Ui.iconButton(c, R.drawable.ic_archive, T.t("Compactar"), Theme.fg(), v -> compress(new ArrayList<>(picked))));
+        b.addView(Ui.iconButton(c, R.drawable.ic_trash, T.t("Apagar"), Theme.danger(), v -> delete(new ArrayList<>(picked))));
+        b.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar seleção"), Theme.fg(), v -> {
+            picked.clear();
+            fill();
+        }));
+        return b;
+    }
+
+    private View pasteBar() {
+        LinearLayout b = bar(T.t("%s para colar", clip.size()));
+        b.addView(Ui.button(c, T.t("Colar aqui"), Ui.SUGGESTED, v -> paste(new ArrayList<>(clip), dir)));
+        b.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar"), Theme.fg(), v -> {
+            clip.clear();
+            fill();
+        }));
+        return b;
+    }
+
+    private void take(boolean move, Iterable<String> names) {
+        clip.clear();
+        for (String n : names) clip.add(child(n));
+        cut = move;
+        picked.clear();
+        fill();
+    }
+
+    /** Um item por vez, sempre com nome livre: nada e sobrescrito. */
+    private void paste(List<String> items, String to) {
+        if (items.isEmpty()) {
+            if (cut) clip.clear();
+            go(dir);
             return;
         }
-        Ui.Group g = new Ui.Group(c, null, null);
-        for (String[] x : rows) {
-            boolean isDir = x[1].equals("d");
-            String when = DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(Long.parseLong(x[3]) * 1000));
-            View more = Ui.iconButton(c, R.drawable.ic_more, "Opções de " + x[0], Theme.dim(), v -> itemMenu(x));
-            g.add(Ui.row(c, isDir ? R.drawable.ic_folder : x[0].endsWith(".spi") ? R.drawable.ic_package : R.drawable.ic_file,
-                    x[0], isDir ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, more, v -> openItem(x)));
+        String src = items.remove(0);
+        if ((to + "/").startsWith(src + "/")) {
+            shell.toast(T.t("Não dá para colar uma pasta dentro dela mesma"));
+            paste(items, to);
+            return;
         }
-        list.body(Ui.page(c, g));
+        unused(to, name(src), 0, p -> {
+            Session.Callback next = r -> {
+                if (!r.ok()) shell.toast(r.error());
+                paste(items, to);
+            };
+            if (cut) Session.call(next, "run", "", "mv", "--", src, p);
+            else Session.call(next, "run", "", "cp", "-r", "--", src, p);
+        });
     }
 
     private void openItem(String[] x) {
-        String p = child(x[0]);
+        String p = child(x[0]), e = ext(x[0]);
         if (x[1].equals("d")) go(p);
         else if (dir.equals("/usr/share/applications") && x[0].endsWith(".app")) shell.launch(x[0].substring(0, x[0].length() - 4), null);
-        else if (x[0].endsWith(".spi")) shell.launch("software", p);
+        else if (x[0].endsWith(".spi")) shell.launch("installer", p);
+        else if (isArchive(x[0])) shell.dialog(T.t("Extrair “%s”?", x[0]), T.t("O conteúdo vai para uma pasta nova aqui mesmo."), null)
+                .button(T.t("Extrair"), Ui.SUGGESTED, () -> extract(p)).button(T.t("Cancelar"), Ui.FLAT, null);
+        else if (MEDIA.contains(e) || NO_APP.contains(e)) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), x[0], null).button(T.t("Fechar"), Ui.FLAT, null);
         else shell.launch("editor", p);
     }
 
-    private void run(String... argv) {
-        Object[] a = new Object[argv.length + 2];
-        a[0] = "run";
-        a[1] = "";
-        System.arraycopy(argv, 0, a, 2, argv.length);
+    private void extract(String p) {
+        shell.toast(T.t("Extraindo…"));
         Session.call(r -> {
-            if (!r.ok()) shell.toast(r.error());
+            shell.toast(r.ok() ? T.t("Extraído em “%s”", name(r.text().trim())) : r.error());
             go(dir);
-        }, a);
+        }, "run", "", "extract", "--", p);
+    }
+
+    private void compress(List<String> names) {
+        String first = names.get(0);
+        shell.ask(T.t("Compactar"), null, T.t("Nome do arquivo"), (names.size() == 1 ? first : name(dir)) + ".zip", false, T.t("Compactar"), n -> {
+            if (badName(n)) return;
+            unused(dir, n.endsWith(".zip") ? n : n + ".zip", 0, out -> {
+                Object[] a = new Object[5 + names.size()];
+                System.arraycopy(new Object[] {"run", "", "zip", "--", out}, 0, a, 0, 5);
+                for (int i = 0; i < names.size(); i++) a[5 + i] = child(names.get(i));
+                Session.call(this::finish, a);
+            });
+        });
+    }
+
+    private void delete(List<String> names) {
+        shell.dialog(names.size() == 1 ? T.t("Apagar “%s”?", names.get(0)) : T.t("Apagar %s itens?", names.size()), T.t("Não é possível desfazer."), null)
+                .button(T.t("Apagar"), Ui.DESTRUCTIVE, () -> {
+                    Object[] a = new Object[5 + names.size()];
+                    System.arraycopy(new Object[] {"run", "", "rm", "-r", "--"}, 0, a, 0, 5);
+                    for (int i = 0; i < names.size(); i++) a[5 + i] = child(names.get(i));
+                    Session.call(this::finish, a);
+                }).button(T.t("Cancelar"), Ui.FLAT, null);
+    }
+
+    private void finish(Session.Result r) {
+        if (!r.ok()) shell.toast(r.error());
+        picked.clear();
+        go(dir);
     }
 
     private boolean badName(String n) {
         if (!n.contains("/") && !n.equals(".") && !n.equals("..")) return false;
-        shell.toast("Nome inválido");
+        shell.toast(T.t("Nome inválido"));
         return true;
     }
 
-    private void addMenu() {
-        boolean paste = clip != null;
-        String[] l = paste ? new String[] {"Colar aqui", "Nova pasta", "Importar do Android"} : new String[] {"Nova pasta", "Importar do Android"};
-        int[] i = paste ? new int[] {R.drawable.ic_paste, R.drawable.ic_folder, R.drawable.ic_download} : new int[] {R.drawable.ic_folder, R.drawable.ic_download};
-        Runnable folder = () -> shell.ask("Nova pasta", null, "Nome da pasta", null, false, "Criar", n -> {
-            if (!badName(n)) run("mkdir", "--", child(n));
+    private void newFolder() {
+        shell.ask(T.t("Nova pasta"), null, T.t("Nome da pasta"), null, false, T.t("Criar"), n -> {
+            if (!badName(n)) Session.call(this::finish, "run", "", "mkdir", "--", child(n));
         });
-        Runnable imp = () -> shell.platform.pickFile((n, data) -> unused(n, 0, name -> Session.call(r -> {
-            shell.toast(r.ok() ? name + " importado" : r.error());
-            go(dir);
-        }, "write", child(name), data)));
-        Runnable pst = () -> {
-            String src = clip;
-            unused(src.substring(src.lastIndexOf('/') + 1), 0, name -> {
-                if (cut) {
-                    clip = null;
-                    run("mv", "--", src, child(name));
-                } else {
-                    run("cp", "-r", "--", src, child(name));
-                }
-            });
-        };
-        shell.menu("Adicionar", l, i, paste ? new Runnable[] {pst, folder, imp} : new Runnable[] {folder, imp});
     }
 
-    /** Nunca sobrescreve: acha um nome livre na pasta atual. */
-    private void unused(String name, int n, java.util.function.Consumer<String> cb) {
-        int dot = name.lastIndexOf('.');
-        String stem = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : "";
-        String t = n == 0 ? name : stem + " (" + n + ")" + ext;
+    private void addMenu() {
+        shell.menu(T.t("Adicionar"), new String[] {T.t("Novo arquivo de texto"), T.t("Importar do Android")}, new int[] {R.drawable.ic_text, R.drawable.ic_download}, new Runnable[] {
+                () -> shell.ask(T.t("Novo arquivo de texto"), null, T.t("Nome do arquivo"), T.t("documento.txt"), false, T.t("Criar"), n -> {
+                    if (!badName(n)) unused(dir, n, 0, p -> Session.call(r -> {
+                        if (r.ok()) shell.launch("editor", p);
+                        else finish(r);
+                    }, "write", p, ""));
+                }),
+                () -> importFile(dir)});
+    }
+
+    /** Sem pasta definida, o arquivo vai para a pasta do tipo dele. */
+    private void importFile(String to) {
+        shell.platform.pickFile((n, data) -> {
+            String e = ext(n), d = to != null ? to : shell.home() + "/" + MAIN[MEDIA.contains(e) ? 1 : DOCS.contains(e) ? 2 : 0];
+            unused(d, n, 0, p -> Session.call(r -> {
+                shell.toast(r.ok() ? T.t("%s importado", name(p)) : r.error());
+                if (dir != null) go(dir);
+                else if (r.ok()) place(d);
+            }, "write", p, data));
+        });
+    }
+
+    private void unused(String d, String n, int i, java.util.function.Consumer<String> cb) {
+        int dot = n.lastIndexOf('.');
+        String stem = dot > 0 ? n.substring(0, dot) : n, e = dot > 0 ? n.substring(dot) : "";
+        String p = (d.equals("/") ? "" : d) + "/" + (i == 0 ? n : stem + " (" + i + ")" + e);
         Session.call(r -> {
-            if (r.ok()) unused(name, n + 1, cb);
-            else cb.accept(t);
-        }, "exists", child(t));
+            if (r.ok()) unused(d, n, i + 1, cb);
+            else cb.accept(p);
+        }, "exists", p);
     }
 
     private void itemMenu(String[] x) {
         String p = child(x[0]);
-        shell.menu(x[0], new String[] {"Renomear", "Copiar", "Recortar", "Detalhes", "Apagar"},
-                new int[] {R.drawable.ic_edit, R.drawable.ic_copy, R.drawable.ic_move, R.drawable.ic_info, R.drawable.ic_trash}, new Runnable[] {
-                        () -> shell.ask("Renomear", null, "Novo nome", x[0], false, "Renomear", n -> {
+        List<String> one = new ArrayList<>(Arrays.asList(x[0]));
+        boolean arc = !x[1].equals("d") && isArchive(x[0]);
+        shell.menu(x[0], new String[] {T.t("Selecionar"), arc ? T.t("Extrair") : T.t("Compactar"), T.t("Renomear"), T.t("Copiar"), T.t("Recortar"), T.t("Detalhes"), T.t("Apagar")},
+                new int[] {R.drawable.ic_check, R.drawable.ic_archive, R.drawable.ic_edit, R.drawable.ic_copy, R.drawable.ic_move, R.drawable.ic_info, R.drawable.ic_trash}, new Runnable[] {
+                        () -> toggle(x[0]),
+                        () -> {
+                            if (arc) extract(p);
+                            else compress(one);
+                        },
+                        () -> shell.ask(T.t("Renomear"), null, T.t("Novo nome"), x[0], false, T.t("Renomear"), n -> {
                             if (badName(n) || n.equals(x[0])) return;
                             Session.call(r -> {
-                                if (r.ok()) shell.toast("Já existe um item com esse nome");
-                                else run("mv", "--", p, child(n));
+                                if (r.ok()) shell.toast(T.t("Já existe um item com esse nome"));
+                                else Session.call(this::finish, "run", "", "mv", "--", p, child(n));
                             }, "exists", child(n));
                         }),
-                        () -> {
-                            clip = p;
-                            cut = false;
-                            shell.toast("Copiado. Use + para colar.");
-                        },
-                        () -> {
-                            clip = p;
-                            cut = true;
-                            shell.toast("Recortado. Use + para colar.");
-                        },
+                        () -> take(false, one),
+                        () -> take(true, one),
                         () -> {
                             TextView t = Ui.text(c, p + "\n\n" + x[4] + "\n" + Ui.size(Long.parseLong(x[2])), 15, Theme.fg());
                             t.setTextIsSelectable(true);
-                            shell.dialog(x[0], null, t).button("Fechar", Ui.FLAT, null);
+                            shell.dialog(x[0], null, t).button(T.t("Fechar"), Ui.FLAT, null);
                         },
-                        () -> shell.dialog("Apagar “" + x[0] + "”?", "Não é possível desfazer.", null)
-                                .button("Apagar", Ui.DESTRUCTIVE, () -> run("rm", "-r", "--", p)).button("Cancelar", Ui.FLAT, null)});
+                        () -> delete(one)});
     }
 
     @Override
     public void resumed() {
         if (dir != null) go(dir);
+        else if (root != null) home();
     }
 }

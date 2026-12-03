@@ -1,0 +1,5 @@
+PERMS - PACKAGE PERMISSIONS
+
+  perms                          lists requested and granted permissions
+  sudo perms grant package perm  grants (net, location, sensors, vibrator)
+  sudo perms revoke package perm revokes

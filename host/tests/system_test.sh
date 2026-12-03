@@ -25,12 +25,12 @@ echo "R:whoami=$(whoami)"
 cat /etc/shadow; echo "R:shadow=$?"
 sudo cat /etc/shadow | grep -c pbkdf2-sha256
 segredo1
-cd /../../..; echo "R:jail=$(pwd)"
+cd /../../..; echo "R:jail=$(pwd)"; cd ~
 cat /var/lib/meta.db; echo "R:meta=$?"
 sudo sh -c "echo x >> /var/log/audit.log"; echo "R:audit_write=$?"
 echo "R:pkgs=$(spi list | wc -l)"
 hello-shield | grep -q Ed25519 && echo "R:hello=ok"
-motion | grep -q "permissao negada" && echo "R:cap_denied=ok"
+motion 2>&1 | grep -q "permissao negada" && echo "R:cap_denied=ok"
 location; echo "R:location=$?"
 fetch https://example.com; echo "R:fw=$?"
 vault init
@@ -57,6 +57,23 @@ spi keygen > /dev/null && spi build p > /dev/null && sudo spi trust ~/.spi/signi
 sudo spi install t-app-1.0.spi > /dev/null; t-app
 spi verify --all --quiet; echo "R:verify=$?"
 sudo spi remove hello-shield > /dev/null
+H=/var/cache/spi/hello-shield-1.0.0.spi
+sudo spi install --prefix /opt/hello $H > /dev/null; /opt/hello/bin/hello-shield | grep -q Ed25519 && echo "R:opt=ok"
+sudo spi remove hello-shield > /dev/null; ls /opt | grep -q hello; echo "R:optgone=$?"
+sudo spi install --prefix "/home/teste/Meus Programas/hello" $H > /dev/null
+"/home/teste/Meus Programas/hello/bin/hello-shield" | grep -q Ed25519 && echo "R:homepkg=ok"
+mv "Meus Programas" velho; mkdir -p "Meus Programas/hello/bin"; echo 'echo INVADIDO' > "Meus Programas/hello/bin/hello-shield"; chmod 755 "Meus Programas/hello/bin/hello-shield"
+"/home/teste/Meus Programas/hello/bin/hello-shield"; echo "R:swap=$?"
+sudo spi install --reinstall --prefix /etc/x $H; echo "R:badprefix=$?"
+mkdir -p z/sub; echo "conteudo um" > z/a.txt; seq 1 5000 > z/sub/b.txt
+zip z.zip z > /dev/null; extract z.zip > /dev/null; cat "z (1)/z/a.txt"
+[ "$(sha256sum < z/sub/b.txt)" = "$(sha256sum < "z (1)/z/sub/b.txt")" ] && echo "R:zip=ok"
+cp -r ext meu
+sudo locale en; cat /nada; man fw | head -1; sudo locale pt; cat /nada
+for f in t.tar.gz py.zip; do extract meu/$f > /dev/null; done; cat meu/t/d/oi.txt meu/py/d/oi.txt
+for f in slip.zip slip.tar bomba.zip corta.zip mente.zip; do extract meu/$f; echo "R:$f=$?"; done
+ls / | grep -q invadiu; echo "R:slip=$?"
+sudo spi remove hello-shield > /dev/null
 exit
 IN
 cat > "$WORK/boot3.txt" <<'IN'
@@ -67,6 +84,25 @@ echo "R:calc=$(spi info app-calculator | grep 1.0.9)"
 exit
 IN
 run "$WORK/boot1.txt" > "$WORK/out1.txt"
+python3 - "$WORK/data/rootfs/home/teste/ext" <<'PY'
+# arquivos normais e maliciosos para o comando extract
+import io, os, sys, tarfile, zipfile
+d = sys.argv[1]; os.makedirs(d)
+def z(name, items, **k):
+    with zipfile.ZipFile(f"{d}/{name}", "w", zipfile.ZIP_DEFLATED) as f:
+        for n, b in items: f.writestr(n, b)
+def t(name, items, mode):
+    with tarfile.open(f"{d}/{name}", mode) as f:
+        for n, b in items:
+            i = tarfile.TarInfo(n); i.size = len(b); f.addfile(i, io.BytesIO(b))
+z("py.zip", [("d/oi.txt", b"oi-zip\n")]); t("t.tar.gz", [("./d/oi.txt", b"oi-tar\n")], "w:gz")
+z("slip.zip", [("ok.txt", b"x"), ("../../../invadiu", b"x")]); t("slip.tar", [("../../../invadiu", b"x")], "w")
+with zipfile.ZipFile(f"{d}/bomba.zip", "w", zipfile.ZIP_DEFLATED) as f:
+    for i in range(6): f.writestr(f"{i}", b"\0" * (100 << 20))
+good = open(f"{d}/py.zip", "rb").read(); open(f"{d}/corta.zip", "wb").write(good[:60])
+z("mente.zip", [("g", b"A" * 100000)]); b = bytearray(open(f"{d}/mente.zip", "rb").read())
+p = b.rfind(b"PK\x01\x02"); b[p + 24:p + 28] = (10).to_bytes(4, "little"); open(f"{d}/mente.zip", "wb").write(b)
+PY
 run "$WORK/boot2.txt" > "$WORK/out2.txt"
 # simula a atualizacao do sistema: chega uma versao nova de um aplicativo
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/novo.zip" "$WORK/keys" "$WORK/dex" 9 2>/dev/null
@@ -75,7 +111,9 @@ run "$WORK/boot3.txt" > "$WORK/out3.txt"
 
 fail=0
 expect() {
-  if grep -q -- "$2" "$WORK/$1"; then echo "ok     $3"; else echo "FALHOU $3 (esperado: $2)"; fail=1; fi
+  # resultados comecam na coluna zero: sem isso o padrao casaria com o eco do comando
+  local pat="$2"; case "$pat" in R:*) pat="^$pat";; esac
+  if grep -q -- "$pat" "$WORK/$1"; then echo "ok     $3"; else echo "FALHOU $3 (esperado: $2)"; fail=1; fi
 }
 expect out1.txt "Conta 'teste' criada" "assistente de primeiro boot cria o usuario"
 expect out1.txt "pre-instalado hello-shield" "pacotes base pre-instalados no boot"
@@ -101,6 +139,24 @@ expect out2.txt "R:unsigned=1" "pacote nao assinado recusado"
 expect out2.txt "R:tapp=ok" "pacote assinado e confiavel instalado"
 expect out2.txt "R:verify=0" "integridade dos pacotes"
 expect out2.txt "Shield OS desligado" "desligamento limpo"
+expect out2.txt "R:opt=ok" "pacote instalado em /opt funciona"
+expect out2.txt "R:optgone=1" "remover limpa a pasta escolhida"
+expect out2.txt "R:homepkg=ok" "pacote instalado na pasta pessoal funciona"
+expect out2.txt "R:swap=12[67]" "programa trocado na pasta pessoal nao roda"
+expect out2.txt "R:badprefix=1" "pasta do sistema recusada"
+expect out2.txt "^conteudo um" "zip e extract"
+expect out2.txt "R:zip=ok" "conteudo identico depois de compactar e extrair"
+expect out2.txt "^oi-zip" "extrai zip de outro programa"
+expect out2.txt "^oi-tar" "extrai tar.gz"
+expect out2.txt "extract: slip.zip: recusado" "zip que sai da pasta e recusado"
+expect out2.txt "extract: slip.tar: recusado" "tar que sai da pasta e recusado"
+expect out2.txt "extract: bomba.zip: arquivo grande demais" "bomba de compactacao recusada"
+expect out2.txt "extract: corta.zip: arquivo corrompido" "zip cortado recusado"
+expect out2.txt "R:mente.zip=1" "zip com tamanho falso recusado"
+expect out2.txt "R:slip=1" "nada gravado fora da pasta"
+expect out2.txt "cat: /nada: no such file or directory" "comandos em ingles"
+expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "comandos em portugues"
+expect out2.txt "OUTGOING FIREWALL" "manual em ingles"
 expect out3.txt "R:gone=1" "pacote removido nao volta no boot seguinte"
 expect out3.txt "R:calc=.*1.0.9" "pacote base e atualizado"
 if [ $fail -ne 0 ]; then echo "--- saida ---"; tail -80 "$WORK/out2.txt"; fi

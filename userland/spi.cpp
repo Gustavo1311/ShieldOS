@@ -130,14 +130,16 @@ std::string check_trust(const spi::Package &pkg) {
     std::string allow_unsigned = u::config_get("/etc/spi/spi.conf", "allow_unsigned", "no");
     if (!pkg.is_signed) return allow_unsigned == "yes" ? "NAO ASSINADO (permitido em spi.conf)" : "";
     for (auto &k : trusted_keys())
-        if (memcmp(k.data(), pkg.pubkey, 32) == 0) return "assinatura Ed25519 confiavel";
+        if (memcmp(k.data(), pkg.pubkey, 32) == 0) return u::tr("assinatura Ed25519 confiavel");
     std::string allow_untrusted = u::config_get("/etc/spi/spi.conf", "allow_untrusted", "no");
     return allow_untrusted == "yes" ? "assinado por chave desconhecida (permitido em spi.conf)" : "";
 }
 
-int run_script(const std::string &pkg, const std::string &path) {
+std::string place(const std::string &rel, const std::string &prefix);
+
+int run_script(const std::string &pkg, const std::string &path, const std::string &prefix) {
     if (path.empty()) return 0;
-    std::string abs = "/" + path;
+    std::string abs = place(path, prefix);
     if (!u::exists(abs)) return 0;
     int st = u::run({"sh", abs}, -1, -1, -1, -1);
     if (st != 0) u::err("spi: aviso: script %s de %s terminou com codigo %d\n", path.c_str(), pkg.c_str(), st);
@@ -146,7 +148,50 @@ int run_script(const std::string &pkg, const std::string &path) {
 
 int do_remove(const std::string &name, bool quiet, bool upgrading);
 
-int do_install(const std::string &file, bool quiet, bool reinstall) {
+std::string prefix_of(const std::string &name) {
+    std::string p;
+    u::read_file(u::fmt("%s/%s.prefix", DB, name.c_str()), p);
+    p = u::trim(p);
+    return p.empty() ? "/usr" : p;
+}
+
+// so a parte "usr/" muda de lugar; os atalhos ficam no sistema para a interface acha-los
+std::string place(const std::string &rel, const std::string &prefix) {
+    if (prefix == "/usr" || u::starts_with(rel + "/", "usr/share/applications/")) return "/" + rel;
+    if (rel == "usr") return prefix;
+    return u::starts_with(rel, "usr/") ? prefix + rel.substr(3) : "/" + rel;
+}
+
+// motivo para recusar uma pasta de instalacao, ou nullptr
+const char *bad_prefix(std::string &prefix) {
+    char abs[SHIELD_PATH_MAX];
+    if (prefix.empty() || prefix[0] != '/' || sys_realpath(prefix.c_str(), abs, sizeof abs) < 0) return u::tr("pasta invalida");
+    prefix = abs;
+    if (prefix == "/usr") return nullptr;
+    for (char ch : prefix)
+        if ((unsigned char)ch < 0x20 || strchr("\"'`$:\\", ch)) return u::tr("pasta invalida");
+    auto parts = u::split(prefix, '/');
+    bool ok = (parts[0] == "opt" || parts[0] == "usr" || parts[0] == "mnt") ? parts.size() >= 2 : parts[0] == "home" && parts.size() >= 3;
+    if (!ok) return u::tr("escolha uma pasta dentro de /opt, /usr, /mnt ou da pasta pessoal");
+    mount_info_t mi[32];
+    int n = sys_getmounts(mi, 32);
+    for (int i = 0; i < n; i++)
+        if (strcmp(mi[i].path, "/") && u::starts_with(prefix + "/", std::string(mi[i].path) + "/")) return u::tr("essa pasta so existe na memoria");
+    if (u::exists(prefix) && !u::is_dir(prefix)) return u::tr("pasta invalida");
+    return nullptr;
+}
+
+// o Terminal acha os comandos instalados em outras pastas por este arquivo (lido por /etc/profile)
+void save_paths() {
+    std::set<std::string> dirs;
+    for (auto &n : installed_list())
+        if (prefix_of(n) != "/usr" && u::is_dir(prefix_of(n) + "/bin")) dirs.insert(prefix_of(n) + "/bin");
+    std::string s = "# gerado pelo spi\n";
+    for (auto &d : dirs) s += "export PATH=\"$PATH:" + d + "\"\n";
+    u::write_file("/etc/spi/paths", s, false, 0644);
+}
+
+int do_install(const std::string &file, bool quiet, bool reinstall, std::string prefix = "") {
     spi::Package pkg;
     if (load_package(file, pkg, quiet)) return 1;
     std::string name = pkg.manifest.get("name"), ver = pkg.manifest.get("version");
@@ -172,6 +217,15 @@ int do_install(const std::string &file, bool quiet, bool reinstall) {
             return 1;
         }
     }
+    if (prefix.empty()) prefix = prefix_of(name);  // atualizacoes continuam na mesma pasta
+    if (const char *why = bad_prefix(prefix)) {
+        u::err("spi: %s: %s\n", prefix.c_str(), u::tr(why));
+        return 1;
+    }
+    if (prefix != "/usr" && pkg.manifest.get("relocatable") != "yes") {
+        u::err("spi: %s so funciona na pasta padrao do sistema\n", name.c_str());
+        return 1;
+    }
     for (auto &dep : pkg.manifest.list("depends")) {
         if (!installed(dep)) {
             u::err("spi: %s depende de '%s', que nao esta instalado\n", name.c_str(), dep.c_str());
@@ -192,14 +246,14 @@ int do_install(const std::string &file, bool quiet, bool reinstall) {
             return 1;
         }
         if (e.type != 'f') continue;
-        std::string abs = "/" + e.path;
+        std::string abs = place(e.path, prefix);
         auto it = owners.find(abs);
         if (it != owners.end() && it->second != name) {
-            u::err("spi: conflito: /%s pertence ao pacote %s\n", e.path.c_str(), it->second.c_str());
+            u::err("spi: conflito: %s pertence ao pacote %s\n", abs.c_str(), it->second.c_str());
             return 1;
         }
         if (it == owners.end() && u::exists(abs)) {
-            u::err("spi: conflito: /%s ja existe e pertence ao sistema\n", e.path.c_str());
+            u::err("spi: conflito: %s ja existe\n", abs.c_str());
             return 1;
         }
     }
@@ -212,29 +266,20 @@ int do_install(const std::string &file, bool quiet, bool reinstall) {
     if (!quiet) u::out("spi: instalando " C_BOLD "%s %s" C_RESET " (%s)\n", name.c_str(), ver.c_str(), trust.c_str());
     std::string files;
     for (auto &e : entries) {
-        std::string abs = "/" + e.path;
-        if (e.type == 'd') {
-            if (!u::is_dir(abs)) {
-                int r = u::mkdir_p(abs, 0755);
-                if (r < 0) {
-                    u::err("spi: %s: %s\n", abs.c_str(), u::strerr(r).c_str());
-                    return 1;
-                }
-                files += u::fmt("dir %04o %s\n", 0755, abs.c_str());
+        std::string abs = place(e.path, prefix);
+        // registra todos os diretorios criados para remove-los depois
+        std::vector<std::string> chain;
+        for (std::string p = e.type == 'd' ? abs : u::dirname(abs); p != "/" && !u::is_dir(p); p = u::dirname(p)) chain.push_back(p);
+        std::reverse(chain.begin(), chain.end());
+        for (auto &p : chain) {
+            int r = sys_mkdir(p.c_str(), 0755);
+            if (r < 0) {
+                u::err("spi: %s: %s\n", p.c_str(), u::strerr(r).c_str());
+                return 1;
             }
-            continue;
+            files += u::fmt("dir %04o %s\n", 0755, p.c_str());
         }
-        std::string parent = u::dirname(abs);
-        if (!u::is_dir(parent)) {
-            // registra diretorios criados implicitamente para remove-los depois
-            std::vector<std::string> chain;
-            for (std::string p = parent; p != "/" && !u::is_dir(p); p = u::dirname(p)) chain.push_back(p);
-            std::reverse(chain.begin(), chain.end());
-            for (auto &p : chain) {
-                sys_mkdir(p.c_str(), 0755);
-                files += u::fmt("dir %04o %s\n", 0755, p.c_str());
-            }
-        }
+        if (e.type == 'd') continue;
         uint32_t mode = (e.mode & 0111) ? 0755 : 0644;
         int r = u::write_file(abs, e.data, false, mode);
         if (r == 0) r = sys_chmod(abs.c_str(), mode);
@@ -247,7 +292,9 @@ int do_install(const std::string &file, bool quiet, bool reinstall) {
     }
     u::write_file(u::fmt("%s/%s.manifest", DB, name.c_str()), pkg.manifest_raw, false, 0644);
     u::write_file(u::fmt("%s/%s.files", DB, name.c_str()), files, false, 0644);
+    u::write_file(u::fmt("%s/%s.prefix", DB, name.c_str()), prefix + "\n", false, 0644);
     save_owners(owners);
+    save_paths();
 
     auto perms = pkg.manifest.list("permissions");
     if (!perms.empty() && !quiet) {
@@ -255,7 +302,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall) {
         for (auto &p : perms) u::out("%s ", p.c_str());
         u::out(C_RESET "\n     Elas NAO foram concedidas. Para liberar: sudo perms grant %s <permissao>\n", name.c_str());
     }
-    run_script(name, pkg.manifest.get("postinstall"));
+    run_script(name, pkg.manifest.get("postinstall"), prefix);
     sys_audit("spi.install", ("pkg=" + name + " version=" + ver).c_str());
     if (!quiet) u::out("spi: %s instalado com sucesso\n", name.c_str());
     return 0;
@@ -279,7 +326,7 @@ int do_remove(const std::string &name, bool quiet, bool upgrading) {
     }
     spi::Manifest m;
     load_installed_manifest(name, m);
-    if (!upgrading) run_script(name, m.get("preremove"));
+    if (!upgrading) run_script(name, m.get("preremove"), prefix_of(name));
     auto files = load_files(name);
     auto owners = load_owners();
     for (auto &f : files) {
@@ -292,6 +339,8 @@ int do_remove(const std::string &name, bool quiet, bool upgrading) {
     save_owners(owners);
     sys_unlink(u::fmt("%s/%s.manifest", DB, name.c_str()).c_str());
     sys_unlink(u::fmt("%s/%s.files", DB, name.c_str()).c_str());
+    sys_unlink(u::fmt("%s/%s.prefix", DB, name.c_str()).c_str());
+    if (!upgrading) save_paths();
     if (!upgrading) {
         sys_unlink(("/etc/spi/perms/" + name).c_str());
         sys_audit("spi.remove", ("pkg=" + name).c_str());
@@ -319,7 +368,7 @@ int do_verify(const std::string &name, bool quiet) {
             bad++;
         }
     }
-    if (!quiet || bad) u::out("%s: %s\n", name.c_str(), bad ? C_RED "FALHOU" C_RESET : C_GREEN "integro" C_RESET);
+    if (!quiet || bad) u::out("%s: %s\n", name.c_str(), bad ? u::tr(C_RED "FALHOU" C_RESET) : C_GREEN "integro" C_RESET);
     if (bad) sys_audit("spi.verify.fail", ("pkg=" + name).c_str());
     return bad ? 1 : 0;
 }
@@ -382,7 +431,7 @@ int do_build(const std::vector<std::string> &args, bool unsigned_pkg) {
         return 1;
     }
     u::out("spi: criado %s (%zu arquivos, %s, %s)\n", out.c_str(), entries.size(), u::human_size(blob.size()).c_str(),
-           skp ? "assinado" : "NAO assinado");
+           skp ? u::tr("assinado") : "NAO assinado");
     return 0;
 }
 
@@ -418,7 +467,7 @@ int print_info(const spi::Manifest &m, const std::string &extra) {
     u::out("  autor:       %s\n", m.get("author", "-").c_str());
     u::out("  licenca:     %s\n", m.get("license", "-").c_str());
     u::out("  depende de:  %s\n", m.get("depends", "-").c_str());
-    u::out("  permissoes:  %s\n", m.get("permissions", "nenhuma").c_str());
+    u::out("  permissoes:  %s\n", m.get("permissions", u::tr("nenhuma")).c_str());
     if (!extra.empty()) u::out("%s", extra.c_str());
     return 0;
 }
@@ -448,11 +497,18 @@ int need_root() {
 
 }  // namespace
 
+int spi_trust_level(const spi::Package &pkg) {
+    if (!pkg.is_signed) return -1;
+    for (auto &k : trusted_keys())
+        if (memcmp(k.data(), pkg.pubkey, 32) == 0) return 1;
+    return 0;
+}
+
 int cmd_spi(int argc, char **argv) {
     sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
     if (argc < 2) {
         u::out("Shield Package Installer (spi) - pacotes .spi assinados com Ed25519\n\n"
-               "  spi install <arquivo.spi>    instalar\n"
+               "  spi install <arquivo.spi>    instalar (--prefix <pasta> escolhe onde)\n"
                "  spi remove <pacote>          remover\n"
                "  spi list                     instalados\n"
                "  spi search [termo]           disponiveis em /var/cache/spi\n"
@@ -466,6 +522,7 @@ int cmd_spi(int argc, char **argv) {
     }
     std::string sub = argv[1];
     std::vector<std::string> args;
+    std::string prefix;
     bool quiet = false, unsigned_pkg = false, all = false, reinstall = false;
     for (int i = 2; i < argc; i++) {
         std::string a = argv[i];
@@ -473,6 +530,7 @@ int cmd_spi(int argc, char **argv) {
         else if (a == "--unsigned") unsigned_pkg = true;
         else if (a == "--all" || a == "-a") all = true;
         else if (a == "--reinstall") reinstall = true;
+        else if (a == "--prefix" && i + 1 < argc) prefix = argv[++i];
         else args.push_back(a);
     }
     if (sub == "install") {
@@ -490,7 +548,7 @@ int cmd_spi(int argc, char **argv) {
                 st = 1;
                 continue;
             }
-            st |= do_install(file, quiet, reinstall);
+            st |= do_install(file, quiet, reinstall, prefix);
         }
         sys_sync();
         return st;
@@ -522,7 +580,7 @@ int cmd_spi(int argc, char **argv) {
             std::string n = pkg.manifest.get("name"), d = pkg.manifest.get("description");
             if (!args.empty() && n.find(args[0]) == std::string::npos && u::lower(d).find(u::lower(args[0])) == std::string::npos) continue;
             u::out("%s%-18s" C_RESET " %-10s %s%s\n", installed(n) ? C_GREEN : "", n.c_str(), pkg.manifest.get("version").c_str(),
-                   d.c_str(), installed(n) ? " [instalado]" : "");
+                   d.c_str(), installed(n) ? u::tr(" [instalado]") : "");
         }
         return 0;
     }
@@ -536,8 +594,8 @@ int cmd_spi(int argc, char **argv) {
             std::string err;
             spi::archive_unpack(pkg.payload, ents, err);
             return print_info(pkg.manifest, u::fmt("  assinatura:  %s\n  chave:       %s\n  arquivos:    %zu\n  sha256:      %s\n",
-                                                   pkg.is_signed ? "Ed25519 valida" : "nenhuma",
-                                                   pkg.is_signed ? (spi::to_hex(pkg.pubkey, 8) + "... " + (t.empty() ? "(NAO confiavel)" : "(confiavel)")).c_str() : "-",
+                                                   pkg.is_signed ? u::tr("Ed25519 valida") : "nenhuma",
+                                                   pkg.is_signed ? (spi::to_hex(pkg.pubkey, 8) + "... " + (t.empty() ? u::tr("(NAO confiavel)") : "(confiavel)")).c_str() : "-",
                                                    ents.size(), spi::to_hex(pkg.digest, 32).c_str()));
         }
         spi::Manifest m;
@@ -549,7 +607,7 @@ int cmd_spi(int argc, char **argv) {
         u::read_file("/etc/spi/perms/" + args[0], granted);
         std::string g;
         for (auto &p : u::split_ws(granted)) g += p + " ";
-        return print_info(m, u::fmt("  concedidas:  %s\n  estado:      instalado\n", g.empty() ? "nenhuma" : g.c_str()));
+        return print_info(m, u::fmt("  concedidas:  %s\n  estado:      instalado\n", g.empty() ? u::tr("nenhuma") : g.c_str()));
     }
     if (sub == "files") {
         if (args.empty()) return 2;

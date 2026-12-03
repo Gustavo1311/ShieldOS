@@ -1,3 +1,5 @@
 #!shsh
-[ -z "$1" ] && echo "uso: man <assunto>   assuntos disponiveis:" && ls /usr/share/man && exit 1
-[ -f /usr/share/man/$1.txt ] && cat /usr/share/man/$1.txt || echo "nenhum manual para '$1' (veja: man)"
+DIR="$(dirname "$(dirname "$0")")/share/man"
+[ "$(locale)" = en ] && DIR="$DIR/en"
+[ -z "$1" ] && echo "uso / usage: man <nome>" && ls "$DIR" | grep txt && exit 1
+[ -f "$DIR/$1.txt" ] && cat "$DIR/$1.txt" || echo "man: $1 ?"

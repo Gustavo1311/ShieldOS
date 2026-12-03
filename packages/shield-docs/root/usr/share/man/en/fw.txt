@@ -1,0 +1,8 @@
+FW - OUTGOING FIREWALL
+
+  fw                       shows the rules
+  sudo fw allow host       allows (accepts *.domain.com)
+  sudo fw deny host        blocks
+  sudo fw remove host      deletes the rule
+  sudo fw default allow|deny
+  sudo fw https-only on|off

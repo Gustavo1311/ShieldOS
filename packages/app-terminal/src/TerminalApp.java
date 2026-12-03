@@ -12,6 +12,7 @@ import com.shield.app.TerminalView;
 import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
+import com.shield.app.ui.T;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -33,7 +34,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
     @Override
     public void start() {
         Page p = page("Terminal");
-        p.action(R.drawable.ic_more, "Opções do terminal", v -> onLongPressMenu());
+        p.action(R.drawable.ic_more, T.t("Opções do terminal"), v -> onLongPressMenu());
         LinearLayout col = Ui.column(c);
         term = new TerminalView(c);
         term.setCallbacks(this);
@@ -47,7 +48,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
         ShieldNative.emulator().append("\033[0m\033[3J\033[H".getBytes(StandardCharsets.UTF_8));
         Session.call(r -> {
             if (!r.ok()) {
-                shell.toast("O terminal não abriu: " + r.error());
+                shell.toast(T.t("O terminal não abriu: %s", r.error()));
                 return;
             }
             if (pending != null) type(pending);
@@ -134,7 +135,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
     @Override
     public void onLongPressMenu() {
         android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-        shell.menu("Terminal", new String[] {"Colar", "Copiar todo o texto", "Fonte maior", "Fonte menor"},
+        shell.menu("Terminal", new String[] {T.t("Colar"), T.t("Copiar todo o texto"), T.t("Fonte maior"), T.t("Fonte menor")},
                 new int[] {R.drawable.ic_paste, R.drawable.ic_copy, R.drawable.ic_plus, R.drawable.ic_text}, new Runnable[] {
                         () -> {
                             if (cm.getPrimaryClip() == null) return;

@@ -4,3 +4,6 @@ title=Cofre
 author=Equipe Shield OS
 license=MIT
 description=Guarda arquivos cifrados
+relocatable=yes
+title.en=Vault
+description.en=Keeps files encrypted

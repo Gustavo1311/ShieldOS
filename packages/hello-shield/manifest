@@ -3,3 +3,5 @@ version=1.0.0
 author=Equipe Shield OS
 license=MIT
 description=Programa de exemplo instalado via pacote .spi
+relocatable=yes
+description.en=Sample program installed from a .spi package

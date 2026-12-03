@@ -101,7 +101,7 @@ public:
             else s += C_GRAY "~" C_RESET;
             s += "\033[K\r\n";
         }
-        std::string left = u::fmt(" edit: %s%s ", filename.c_str(), dirty ? " [modificado]" : "");
+        std::string left = u::fmt(" edit: %s%s ", filename.c_str(), dirty ? u::tr(" [modificado]") : "");
         std::string right = u::fmt(" lin %zu/%zu col %zu ", cy + 1, lines.size(), rx_of(lines[cy], cx) + 1);
         std::string bar = left;
         if ((int)(left.size() + right.size()) < cols) bar += std::string((size_t)cols - left.size() - right.size(), ' ');
@@ -117,7 +117,7 @@ public:
     std::string prompt(const std::string &p) {
         std::string in;
         for (;;) {
-            status = p + in;
+            status = u::tr(p.c_str()) + in;
             draw();
             char c;
             if (sys_read(0, &c, 1) <= 0) return "";

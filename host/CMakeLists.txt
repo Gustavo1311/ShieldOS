@@ -17,7 +17,7 @@ find_package(Threads REQUIRED)
 
 add_library(shieldos STATIC ${KERNEL_SRC} ${USER_SRC})
 target_include_directories(shieldos PUBLIC ${SHIELD_CPP}/kernel/include ${SHIELD_CPP}/kernel ${SHIELD_CPP}/userland)
-target_link_libraries(shieldos Threads::Threads)
+target_link_libraries(shieldos Threads::Threads z)
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../tools ${CMAKE_BINARY_DIR}/tools)
 
@@ -45,3 +45,5 @@ set_tests_properties(system PROPERTIES TIMEOUT 300)
 add_test(NAME session COMMAND test_session ${CMAKE_BINARY_DIR}/systest/shieldos.zip ${CMAKE_BINARY_DIR}/sessiontest)
 set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
 set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)
+add_test(NAME traducao_comandos COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_native.py)
+add_test(NAME traducao_interface COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_ui.py)
