@@ -1,6 +1,6 @@
 name=hello-shield
 version=1.0.0
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Programa de exemplo instalado via pacote .spi
 relocatable=yes

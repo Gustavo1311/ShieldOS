@@ -1,4 +1,4 @@
-// Shield OS - implementacao da biblioteca base do userland.
+// Shield OS - implementation of the userland base library.
 #include "ulib.h"
 #include <cstdio>
 #include <cstring>

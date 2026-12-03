@@ -1,8 +1,8 @@
 // Shield OS - Shield Shell (shsh).
-// Recursos: pipes |, redirecionamento > >> < 2> 2>&1, &&, ||, ;, &, variaveis
-// ($VAR ${VAR} $? $$ $# $@ $0-$9), $(comando), aspas, ~, curingas * ?,
-// aliases, scripts, edicao de linha com historico (setas) e autocompletar (Tab).
-// Privacidade: o historico fica so na memoria e nunca e gravado em disco.
+// Features: pipes |, redirections > >> < 2> 2>&1, &&, ||, ;, &, variables
+// ($VAR ${VAR} $? $$ $# $@ $0-$9), $(command), quotes, ~, wildcards * ?,
+// aliases, scripts, line editing with history (arrows) and completion (Tab).
+// Privacy: the history stays in memory only and is never written to disk.
 #include "ulib.h"
 #include <cstring>
 #include <cstdlib>
@@ -19,7 +19,7 @@ struct Token {
 
 struct Redir {
     int fd;
-    int kind;  // 0 '>', 1 '>>', 2 '<', 3 dup para stdout
+    int kind;  // 0 '>', 1 '>>', 2 '<', 3 dup to stdout
     std::string target;
 };
 
@@ -111,7 +111,7 @@ public:
     int exit_code = 0;
     int my_pgid = 0;
 
-    // ---------- expansao ----------
+    // ---------- expansion ----------
 
     std::string var_value(const std::string &name) {
         if (name == "?") return std::to_string(last_status);
@@ -133,7 +133,7 @@ public:
         int pfd[2];
         if (sys_pipe(pfd) < 0) return "";
         std::vector<std::string> av = {"sh", "-c", cmd};
-        av.insert(av.end(), positional.begin(), positional.end());  // $0, $1... valem dentro de $( )
+        av.insert(av.end(), positional.begin(), positional.end());  // $0, $1... work inside $( )
         int pid = u::spawn(av, -1, -1, pfd[1], -1, -1, "/bin/sh");
         sys_close(pfd[1]);
         std::string out;
@@ -147,7 +147,7 @@ public:
         return out;
     }
 
-    // expande $... a partir de line[i] (que aponta para '$'); avanca i
+    // expands $... starting at line[i] (which points to '$'); advances i
     void expand_dollar(const std::string &line, size_t &i, std::string &out) {
         size_t n = line.size();
         i++;
@@ -415,7 +415,7 @@ public:
     }
 
 
-    // ---------- aritmetica $(( )) ----------
+    // ---------- arithmetic $(( )) ----------
     struct Arith {
         Shell *sh;
         std::string e;
@@ -504,7 +504,7 @@ public:
         return std::to_string(v);
     }
 
-    // ---------- controle de fluxo (if / while / for) ----------
+    // ---------- flow control (if / while / for) ----------
     struct Block {
         int kind = 0;  // 0 simples, 1 if, 2 while, 3 for
         std::string text;
@@ -522,7 +522,7 @@ public:
         return e == std::string::npos ? "" : u::trim(s.substr(e));
     }
 
-    // divide em comandos por quebra de linha e ';' (fora de aspas e de $( ))
+    // splits into commands at line breaks and ';' (outside quotes and $( ))
     std::vector<std::string> segments(const std::string &text) {
         std::vector<std::string> out;
         std::string cur;
@@ -704,7 +704,7 @@ public:
         }
     }
 
-    // executa um texto completo; retorna false se faltar fechar if/while/for
+    // runs a complete text; returns false if an if/while/for was not closed
     bool run_text(const std::string &text, bool allow_incomplete) {
         auto seg = segments(text);
         std::vector<Block> blocks;
@@ -720,7 +720,7 @@ public:
         return true;
     }
 
-    // ---------- execucao ----------
+    // ---------- execution ----------
 
     int open_redir(const Redir &r) {
         if (r.kind == 2) return sys_open(r.target.c_str(), K_O_RDONLY, 0);
@@ -1054,7 +1054,7 @@ public:
         }
     }
 
-    // ---------- edicao de linha ----------
+    // ---------- line editing ----------
 
     std::string prompt() {
         uint32_t uid = sys_getuid();
@@ -1075,7 +1075,7 @@ public:
         return n;
     }
 
-    size_t row_ = 0;  // linha da tela em que o cursor esta, contada a partir do prompt
+    size_t row_ = 0;  // screen row of the cursor, counted from the prompt
 
     static size_t visible(const std::string &t) {
         size_t n = 0;
@@ -1089,7 +1089,7 @@ public:
         return n;
     }
 
-    // comandos maiores que a tela ocupam varias linhas: volta ao prompt, limpa e reescreve tudo
+    // commands larger than the screen take several rows: goes back to the prompt, clears and rewrites everything
     void redraw(const std::string &pr, const std::string &buf, size_t cur) {
         int wsz[2] = {80, 24};
         sys_ioctl(1, K_IOC_WINSZ, wsz);
@@ -1097,7 +1097,7 @@ public:
         std::string s;
         if (row_) s += u::fmt("\033[%zuA", row_);
         s += "\r\033[J" + pr + buf;
-        if (total && total % w == 0) s += "\n";  // fim exato da linha: o cursor precisa descer
+        if (total && total % w == 0) s += "\n";  // exactly at the end of the row: the cursor has to move down
         if (total / w > at / w) s += u::fmt("\033[%zuA", total / w - at / w);
         s += "\r";
         if (at % w) s += u::fmt("\033[%zuC", at % w);
@@ -1195,8 +1195,8 @@ public:
         std::string escbuf;
         bool done = false, eof = false;
         while (!done) {
-            // le um byte por vez: o que vier depois do Enter fica no console
-            // para o proximo programa (nada e consumido a mais)
+            // reads one byte at a time: whatever comes after Enter stays in the console
+            // for the next program (nothing extra is consumed)
             char chunk[1];
             ssize_t r = sys_read(0, chunk, 1);
             if (r <= 0) {
@@ -1259,7 +1259,7 @@ public:
                 case 0x1b: esc = 1; break;
                 case '\r':
                 case '\n':
-                    redraw(pr, buf, buf.size());  // desce ate o fim do comando
+                    redraw(pr, buf, buf.size());  // moves down to the end of the command
                     u::write_str(1, "\n");
                     done = true;
                     break;
@@ -1304,7 +1304,7 @@ public:
                     if (c >= 0x20 || c >= 0x80) {
                         buf.insert(cur, 1, (char)c);
                         cur++;
-                        // redesenha so quando o caractere UTF-8 estiver completo
+                        // redraws only when the UTF-8 character is complete
                         size_t st = cur - 1;
                         while (st > 0 && ((unsigned char)buf[st] & 0xc0) == 0x80) st--;
                         unsigned char lead = (unsigned char)buf[st];
@@ -1394,7 +1394,7 @@ int cmd_sh(int argc, char **argv) {
         return sh.should_exit ? sh.exit_code : sh.last_status;
     }
     if (sys_ioctl(0, K_IOC_ISATTY, nullptr) == 1) return sh.interactive_loop();
-    // entrada nao interativa: le comandos do stdin
+    // non-interactive input: reads commands from stdin
     std::string data;
     u::read_fd_all(0, data);
     sh.run_text(data, false);

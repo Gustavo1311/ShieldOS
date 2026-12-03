@@ -1,8 +1,8 @@
-// Shield OS - pedidos da interface grafica ao sistema.
+// Shield OS - requests from the graphical interface to the system.
 #pragma once
 #include <string>
 #include <vector>
 
-// Executa um pedido na thread da sessao. Retorna 0, o codigo de saida do comando
-// ou um erro negativo (-errno). Em "out", registros usam campos terminados em '\0'.
+// Runs a request on the session thread. Returns 0, the exit code of the command
+// or a negative error (-errno). In "out", records use fields ended by '\0'.
 int session_call(const std::vector<std::string> &args, std::string &out);

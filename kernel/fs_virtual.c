@@ -1,8 +1,8 @@
 /*
- * Shield OS - devfs (/dev) e sysfs (/sys).
- * Cada entrada e um no virtual ligado a uma funcao do nucleo ou da HAL.
- * Dispositivos sensiveis exigem uma "capacidade" (location, sensors, vibrator, camera, microphone)
- * e passam pelos interruptores de privacidade.
+ * Shield OS - devfs (/dev) and sysfs (/sys).
+ * Each entry is a virtual node tied to a kernel or HAL function.
+ * Sensitive devices require a "capability" (location, sensors, vibrator, camera, microphone)
+ * and go through the privacy switches.
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -14,14 +14,14 @@ typedef struct vent {
     const char *path;
     int type;
     uint32_t mode;
-    int (*gen)(kfile_t *f);                               /* conteudo gerado na abertura */
-    ssize_t (*sread)(kfile_t *f, void *buf, size_t n);    /* leitura continua */
+    int (*gen)(kfile_t *f);                               /* content generated when opened */
+    ssize_t (*sread)(kfile_t *f, void *buf, size_t n);    /* continuous reading */
     ssize_t (*swrite)(kfile_t *f, const void *buf, size_t n);
     const char *cap;
     int console;
 } vent_t;
 
-/* ---------- geradores ---------- */
+/* ---------- generators ---------- */
 
 static int setf(kfile_t *f, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static int setf(kfile_t *f, const char *fmt, ...) {
@@ -134,7 +134,7 @@ static const vent_t dev_table[] = {
     {"/console", KT_CHR, 0620, NULL, NULL, NULL, NULL, 1},
     {"/vibrator", KT_CHR, 0222, NULL, NULL, vibrator_write, "vibrator", 0},
     {"/location", KT_CHR, 0444, gen_location, NULL, NULL, "location", 0},
-    /* a imagem e o som vem do Android; abrir aqui confere os interruptores e registra o uso */
+    /* image and sound come from Android; opening here checks the switches and records the use */
     {"/camera", KT_CHR, 0444, NULL, null_read, NULL, "camera", 0},
     {"/microphone", KT_CHR, 0444, NULL, null_read, NULL, "microphone", 0},
     {"/sensors/accel", KT_CHR, 0444, gen_accel, NULL, NULL, "sensors", 0},
@@ -156,7 +156,7 @@ static const vent_t sys_table[] = {
     {NULL, 0, 0, NULL, NULL, NULL, NULL, 0},
 };
 
-/* ---------- operacoes genericas ---------- */
+/* ---------- generic operations ---------- */
 
 static const vent_t *vfind(const vent_t *tab, const char *rel) {
     int i;

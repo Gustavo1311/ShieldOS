@@ -15,7 +15,7 @@ import com.shield.app.ui.Theme;
 
 import java.util.function.IntConsumer;
 
-/** Imagem com zoom de dois dedos; sem zoom, arrastar para o lado troca a foto. */
+/** Image with two-finger zoom; without zoom, dragging sideways changes the photo. */
 final class PhotoView extends View {
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final GestureDetector taps;

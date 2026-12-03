@@ -1,7 +1,7 @@
 /*
- * Shield OS - banco de metadados de permissao (dono, grupo, modo) do rootfs.
- * O Android nao permite chown real dentro do app, entao o nucleo guarda
- * uid/gid/modo em /var/lib/meta.db. Linhas: "<modo octal> <uid> <gid> <caminho>".
+ * Shield OS - permission metadata database (owner, group, mode) of the rootfs.
+ * Android does not allow a real chown inside the app, so the kernel keeps
+ * uid/gid/mode in /var/lib/meta.db. Lines: "<octal mode> <uid> <gid> <path>".
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -118,7 +118,7 @@ void perm_rename(const char *from, const char *to) {
     int i;
     pent_t *moved = NULL, *e, *next;
     pthread_mutex_lock(&plock);
-    /* coleta a entrada e todas as filhas */
+    /* collects the entry and all its children */
     for (i = 0; i < PBUCKETS; i++) {
         pent_t **pp = &tab[i];
         while ((e = *pp)) {

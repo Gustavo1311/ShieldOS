@@ -1,5 +1,5 @@
 /*
- * Shield OS - API do nucleo usada pelos "frontends" (app Android e versao host).
+ * Shield OS - kernel API used by the "frontends" (Android app and host version).
  */
 #ifndef SHIELD_KERNEL_H
 #define SHIELD_KERNEL_H
@@ -18,16 +18,16 @@ extern "C" {
 typedef int (*prog_main_t)(int argc, char **argv);
 typedef prog_main_t (*prog_resolver_t)(const char *name);
 
-/* o userland registra como achar programas nativos ("#!native nome") */
+/* the userland registers how to find native programs ("#!native name") */
 void kernel_set_program_resolver(prog_resolver_t r);
-/* chamado como root antes do desligamento (ex.: trancar cofres) */
+/* called as root before shutdown (e.g. to lock vaults) */
 void kernel_set_shutdown_hook(void (*hook)(void));
 
-/* inicia o nucleo; rootfs_dir = arvore extraida do zip, data_dir = dados privados */
+/* starts the kernel; rootfs_dir = tree extracted from the zip, data_dir = private data */
 int kernel_boot(const char *rootfs_dir, const char *data_dir);
-/* bloqueia ate o sistema desligar; retorna K_POWER_HALT ou K_POWER_REBOOT */
+/* blocks until the system shuts down; returns K_POWER_HALT or K_POWER_REBOOT */
 int kernel_wait(void);
-/* pedido de desligamento vindo de fora (ex.: app fechado) */
+/* shutdown request from outside (e.g. app closed) */
 void kernel_shutdown(int mode);
 
 /* terminal */
@@ -35,7 +35,7 @@ void console_input(const char *data, size_t n);
 void console_set_size(int cols, int rows);
 void console_hangup(void);
 
-/* implementado pelo userland */
+/* implemented by the userland */
 void userland_init(void);
 
 #ifdef __cplusplus

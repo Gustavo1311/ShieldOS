@@ -1,8 +1,8 @@
 /*
- * Shield OS - implementacao das chamadas de sistema.
- * Aqui ficam as regras de permissao: dono/grupo/outros (rwx), travessia de
- * diretorios, sticky bit, caminhos protegidos, troca de usuario (sudo/su)
- * e rotulos de capacidade de pacotes.
+ * Shield OS - implementation of the system calls.
+ * The permission rules live here: owner/group/others (rwx), directory
+ * traversal, sticky bit, protected paths, user switching (sudo/su)
+ * and package capability labels.
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* ---------- auxiliares de permissao ---------- */
+/* ---------- permission helpers ---------- */
 
 static int in_groups(kproc_t *p, uint32_t gid) {
     int i;
@@ -37,19 +37,19 @@ static int resolve(const char *path, char *abs) {
     return vfs_normalize(proc_self()->cwd, path, abs);
 }
 
-/* caminhos que nenhum processo pode tocar diretamente */
+/* paths no process may touch directly */
 static int check_hard(const char *abs) {
     if (strcmp(abs, "/var/lib/meta.db") == 0 || strncmp(abs, "/var/lib/meta.db.", 17) == 0) return -EACCES;
     return 0;
 }
 
-/* arquivos que so o nucleo escreve (log de auditoria) */
+/* files only the kernel writes (audit log) */
 static int append_only(const char *abs) {
     return strcmp(abs, "/var/log/audit.log") == 0 || strcmp(abs, "/var/log/boot.log") == 0;
 }
 
-/* programas de pacotes nao podem alterar o que o shell da pessoa executa ao abrir:
- * esses comandos rodariam depois sem as restricoes do pacote */
+/* package programs cannot change what the person's shell runs when it opens:
+ * those commands would run later without the restrictions of the package */
 static int startup_denied(kproc_t *p, const char *abs) {
     size_t l = strlen(abs);
     return p->pkg[0] && l > 6 && strcmp(abs + l - 6, "/.shrc") == 0;
@@ -82,7 +82,7 @@ static void parent_of(const char *abs, char *out) {
     else *s = 0;
 }
 
-/* permissao de criar/remover entradas no diretorio pai (inclui sticky bit) */
+/* permission to create/remove entries in the parent directory (includes sticky bit) */
 static int check_parent_write(kproc_t *p, const char *abs, const kstat_t *target) {
     char par[KPATH];
     kstat_t pst;
@@ -108,7 +108,7 @@ static int user_in_wheel(uint32_t uid) {
     return user_in_group(pw.name, "wheel");
 }
 
-/* cache de autenticacao do sudo (por usuario) */
+/* sudo authentication cache (per user) */
 static struct { uint32_t uid; int64_t t; } sudo_cache[32];
 static pthread_mutex_t sudo_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -133,7 +133,7 @@ static int sudo_cache_valid(uint32_t uid) {
     return ok;
 }
 
-/* ---------- arquivos ---------- */
+/* ---------- files ---------- */
 
 int sys_open(const char *path, int flags, uint32_t mode) {
     kproc_t *p = proc_self();
@@ -469,7 +469,7 @@ int sys_chown(const char *path, int uid, int gid) {
     if ((r = traverse(p, abs)) < 0) return r;
     if ((r = vfs_stat(abs, &st)) < 0) return r;
     if (p->uid != 0) {
-        /* dono comum so pode trocar o grupo para um grupo dele */
+        /* a regular owner can only switch to a group they belong to */
         if (p->uid != st.uid || (uid >= 0 && (uint32_t)uid != st.uid) || (gid >= 0 && !in_groups(p, (uint32_t)gid)))
             return -EPERM;
     }
@@ -531,7 +531,7 @@ int sys_umask(int mask) {
     return old;
 }
 
-/* ---------- montagem ---------- */
+/* ---------- mounting ---------- */
 
 int sys_mount(const char *fstype, const char *target, const char *source) {
     kproc_t *p = proc_self();
@@ -546,7 +546,7 @@ int sys_mount(const char *fstype, const char *target, const char *source) {
     if (st.type != KT_DIR) return -ENOTDIR;
     if (is_mountpoint(abs)) return -EBUSY;
     if (p->uid != 0) {
-        /* usuario comum: so em diretorio proprio dentro de /home */
+        /* regular user: only on their own directory inside /home */
         if (st.uid != p->uid || strncmp(abs, "/home/", 6) != 0) return -EPERM;
     }
     priv = tmpfs_new(g_kernel.tmpfs_max, p->uid, p->gid, p->uid == 0 ? 0755 : 0700);
@@ -573,7 +573,7 @@ int sys_umount(const char *target) {
 
 int sys_getmounts(mount_info_t *out, int max) { return vfs_mounts(out, max); }
 
-/* ---------- processos ---------- */
+/* ---------- processes ---------- */
 
 int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
     kproc_t *self = parent ? parent : proc_self();
@@ -623,7 +623,7 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
         argc = argc + 1;
     }
 
-    /* troca de usuario: root livre; demais precisam ter se autenticado */
+    /* user switching: free for root; others must have authenticated */
     if (o->uid >= 0 && (uint32_t)o->uid != self->uid) {
         if (self->uid != 0) {
             int64_t now = mono_ms();
@@ -705,7 +705,7 @@ void sys_sleep_ms(int ms) {
     }
 }
 
-/* ---------- ambiente ---------- */
+/* ---------- environment ---------- */
 
 const char *sys_getenv(const char *name) { return env_get(proc_self(), name); }
 int sys_setenv(const char *name, const char *value) { return env_set(proc_self(), name, value); }
@@ -728,7 +728,7 @@ void sys_freeenv(char **env) {
     free(env);
 }
 
-/* ---------- usuarios e seguranca ---------- */
+/* ---------- users and security ---------- */
 
 int sys_getpwnam(const char *name, kpasswd_t *out) { return user_by_name(name, out); }
 int sys_getpwuid(uint32_t uid, kpasswd_t *out) { return user_by_uid(uid, out); }
@@ -739,7 +739,7 @@ int sys_auth(const char *user, const char *password) {
     if (!user || !password) return -EINVAL;
     if (user_by_name(user, &pw) < 0 || user_verify(user, password) < 0) {
         audit_log("auth.fail", "user=%s", user);
-        usleep(1500000); /* atraso contra forca bruta */
+        usleep(1500000); /* delay against brute force */
         return -EACCES;
     }
     p->auth_uid = pw.uid;
@@ -870,7 +870,7 @@ int sys_getrandom(void *buf, size_t n) {
     return (int)n;
 }
 
-/* ---------- sistema ---------- */
+/* ---------- system ---------- */
 
 int sys_reboot(int mode) {
     if (proc_self()->uid != 0) return -EPERM;

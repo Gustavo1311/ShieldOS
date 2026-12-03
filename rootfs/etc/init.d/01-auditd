@@ -1,2 +1,2 @@
-# auditd: confere o log de auditoria
+# auditd: checks the audit log
 audit --summary

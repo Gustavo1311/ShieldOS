@@ -1,4 +1,4 @@
-// Shield OS - utilitarios de arquivo para as ferramentas do host.
+// Shield OS - file utilities for the host tools.
 #pragma once
 #include <string>
 #include <vector>
@@ -59,13 +59,13 @@ inline void mkdirs(const std::string &path) {
 }
 
 struct Item {
-    std::string rel;  // relativo, sem "/" inicial
+    std::string rel;  // relative, without a leading "/"
     bool dir;
     std::string data;
     bool exec;
 };
 
-// percorre recursivamente em ordem alfabetica
+// walks recursively in alphabetical order
 inline void walk(const std::string &root, const std::string &rel, std::vector<Item> &out) {
     std::string dir = rel.empty() ? root : root + "/" + rel;
     DIR *d = opendir(dir.c_str());

@@ -38,7 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Fotos e videos do Shield OS. Cada album e uma pasta dentro de Midia. */
+/** Photos and videos of Shield OS. Each album is a folder inside Midia. */
 public final class GalleryApp extends ShellApp {
     static final class Item {
         final String path, name;
@@ -56,7 +56,7 @@ public final class GalleryApp extends ShellApp {
 
     private Page root, albumPage, viewer;
     private boolean albumsTab;
-    private String album;  // pasta do album aberto
+    private String album;  // folder of the open album
     private List<Item> all = new ArrayList<>();
     private Map<String, List<Item>> albums = new LinkedHashMap<>();
     private final Set<String> picked = new LinkedHashSet<>();
@@ -140,7 +140,7 @@ public final class GalleryApp extends ShellApp {
         });
     }
 
-    // ---------------- listas ----------------
+    // ---------------- lists ----------------
 
     private void show() {
         if (albumPage != null && album != null) {
@@ -295,7 +295,7 @@ public final class GalleryApp extends ShellApp {
         return b;
     }
 
-    // ---------------- acoes ----------------
+    // ---------------- actions ----------------
 
     private void transfer(List<String> files, boolean copy) {
         List<String> dirs = new ArrayList<>(albums.keySet()), names = new ArrayList<>();
@@ -396,7 +396,7 @@ public final class GalleryApp extends ShellApp {
                     }
                 }
             } catch (Exception ignored) {
-                // arquivo danificado: mostra o que der
+                // damaged file: shows what it can
             }
             line(s, T.t("Data"), taken != null ? taken.replaceFirst("(\\d+):(\\d+):(\\d+)", "$3/$2/$1")
                     : DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, T.locale()).format(new Date(x.date * 1000)));
@@ -414,14 +414,14 @@ public final class GalleryApp extends ShellApp {
 
     private static void line(StringBuilder s, String k, String v) { s.append(k).append(": ").append(v).append("\n"); }
 
-    // ---------------- foto em tela cheia ----------------
+    // ---------------- full screen photo ----------------
 
     private List<Item> roll;
     private int at;
     private PhotoView photo;
     private TextView caption;
     private View play, top, bottom;
-    private boolean external;  // aberta por outro aplicativo: Voltar devolve a ele
+    private boolean external;  // opened by another app: Back returns to it
 
     @Override
     public void open(Object arg) {
@@ -538,12 +538,12 @@ public final class GalleryApp extends ShellApp {
         });
     }
 
-    // ---------------- grade ----------------
+    // ---------------- grid ----------------
 
-    /** Linhas recicladas: so as miniaturas visiveis ficam na memoria. */
+    /** Recycled rows: only the visible thumbnails stay in memory. */
     private final class Grid extends ListView {
         private final List<Item> items;
-        private final List<Object> rows = new ArrayList<>();  // String (data) ou int[] {inicio, fim}
+        private final List<Object> rows = new ArrayList<>();  // String (date) or int[] {start, end}
         private int cols;
 
         Grid(List<Item> items) {

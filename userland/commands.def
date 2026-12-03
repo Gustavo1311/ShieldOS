@@ -1,7 +1,7 @@
 /*
- * Shield OS - tabela de programas nativos.
- * CMD(nome, funcao, diretorio, descricao)
- * Usada pelo userland (registro) e pelo mkrootfs (gera /bin/<nome> com "#!native <nome>").
+ * Shield OS - table of native programs.
+ * CMD(name, function, directory, description)
+ * Used by the userland (registry) and by mkrootfs (creates /bin/<name> with "#!native <name>").
  */
 CMD("sh", cmd_sh, "/bin", "Shield Shell (shsh)")
 CMD("init", cmd_init, "/sbin", "processo init (PID 1)")

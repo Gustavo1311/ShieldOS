@@ -1,7 +1,7 @@
 name=app-video
 version=1.0.@BUILD@
 title=Vídeo
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Reproduz vídeos
 relocatable=yes

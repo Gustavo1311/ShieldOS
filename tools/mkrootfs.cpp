@@ -1,10 +1,10 @@
-// Shield OS - mkrootfs: monta a imagem do sistema (shieldos.zip) que vem pre-instalada no app.
+// Shield OS - mkrootfs: builds the system image (shieldos.zip) the app installs.
 //
-//  mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves> [dir_dex] [numero_do_build]
+//  mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build_number]
 //
-// Passos: copia a arvore base, cria os executaveis nativos em /bin e /sbin,
-// gera/usa a chave oficial Ed25519, empacota e assina os pacotes .spi base,
-// gera o banco de permissoes (/var/lib/meta.db) e /boot/SHA256SUMS, e grava o zip.
+// Steps: copies the base tree, creates the native executables in /bin and /sbin,
+// creates/uses the official Ed25519 key, packs and signs the base .spi packages,
+// creates the permission database (/var/lib/meta.db) and /boot/SHA256SUMS, and writes the zip.
 #include "hostfs.h"
 #include "zipfile.h"
 #include "../app/src/main/cpp/userland/spi_format.h"
@@ -21,7 +21,7 @@ struct Node {
     uint32_t mode = 0644;
 };
 
-static std::map<std::string, Node> fs;  // chave: caminho absoluto
+static std::map<std::string, Node> fs;  // key: absolute path
 
 static void add_dir(const std::string &p, uint32_t mode = 0755) {
     std::string cur;
@@ -65,23 +65,23 @@ static bool load_or_create_key(const std::string &dir, uint8_t sk[64], uint8_t p
     secure_zero(seed, 32);
     if (!hostfs::write_file(keyfile, spi::encode_secret_key(sk), 0600)) return false;
     hostfs::write_file(dir + "/shield-official.pub", spi::encode_public_key(pk, "Shield OS oficial"));
-    fprintf(stderr, "mkrootfs: nova chave oficial gerada em %s\n", keyfile.c_str());
+    fprintf(stderr, "mkrootfs: new official key created in %s\n", keyfile.c_str());
     return true;
 }
 
 int main(int argc, char **argv) {
     if (argc < 5 || argc > 7) {
-        fprintf(stderr, "uso: mkrootfs <rootfs_src> <packages_src> <saida.zip> <dir_chaves> [dir_dex] [build]\n");
+        fprintf(stderr, "usage: mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build]\n");
         return 2;
     }
     std::string src = argv[1], pkgs = argv[2], out = argv[3], keydir = argv[4];
     std::string dexdir = argc > 5 ? argv[5] : "", build = argc > 6 ? argv[6] : "0";
 
-    // 1. arvore base
+    // 1. base tree
     std::vector<hostfs::Item> items;
     hostfs::walk(src, "", items);
     if (items.empty()) {
-        fprintf(stderr, "mkrootfs: %s vazio ou inexistente\n", src.c_str());
+        fprintf(stderr, "mkrootfs: %s is empty or missing\n", src.c_str());
         return 1;
     }
     add_dir("", 0755);
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
         else add_file(p, it.data, it.exec ? 0755 : 0644);
     }
 
-    // 2. diretorios obrigatorios (o git nao guarda pastas vazias)
+    // 2. required directories (git does not keep empty folders)
     const char *dirs[] = {"/bin", "/sbin", "/boot", "/dev", "/etc", "/etc/init.d", "/etc/skel", "/etc/spi",
                           "/etc/spi/trusted.d", "/etc/spi/perms", "/etc/shield", "/home", "/lib", "/mnt", "/opt",
                           "/proc", "/root", "/run", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/share", "/usr/lib/apps", "/usr/share/applications",
@@ -101,7 +101,7 @@ int main(int argc, char **argv) {
     for (int i = 0; dirs[i]; i++)
         if (!fs.count(dirs[i])) add_dir(dirs[i]);
 
-    // 3. programas nativos
+    // 3. native programs
     int ncmd = 0;
 #define CMD(n, f, d, h)                                                                          \
     add_file(std::string(d) + "/" + n, std::string("#!native ") + n + "\n# Shield OS: programa nativo embutido no nucleo\n", 0755); \
@@ -109,15 +109,15 @@ int main(int argc, char **argv) {
 #include "../app/src/main/cpp/userland/commands.def"
 #undef CMD
 
-    // 4. chave oficial
+    // 4. official key
     uint8_t sk[64], pk[32];
     if (!load_or_create_key(keydir, sk, pk)) {
-        fprintf(stderr, "mkrootfs: falha ao criar/carregar a chave\n");
+        fprintf(stderr, "mkrootfs: could not create/load the key\n");
         return 1;
     }
     add_file("/etc/spi/trusted.d/shield-official.pub", spi::encode_public_key(pk, "Shield OS oficial"), 0644);
 
-    // 5. pacotes .spi base
+    // 5. base .spi packages
     {
         DIR *d = opendir(pkgs.c_str());
         std::vector<std::string> names;
@@ -143,18 +143,18 @@ int main(int argc, char **argv) {
             for (auto &f : files) entries.push_back({f.dir ? 'd' : 'f', f.dir ? 0755u : (f.exec ? 0755u : 0644u), f.rel, f.data});
             struct stat src_st;
             if (stat((dir + "/src").c_str(), &src_st) == 0) {
-                // aplicativo com janela: inclui o codigo compilado e assina codigo + atalho
+                // package with code: includes the compiled code and signs it together with the shortcut
                 // "app-x" has a window and a shortcut; any other name is a tool for the Terminal
                 bool app = n.compare(0, 4, "app-") == 0;
                 std::string dex, id = app ? n.substr(4) : n, desk = app ? "" : "tool:" + n;
                 if (dexdir.empty() || !hostfs::read_file(dexdir + "/" + n + ".dex", dex)) {
-                    fprintf(stderr, "mkrootfs: %s ignorado (sem codigo compilado)\n", n.c_str());
+                    fprintf(stderr, "mkrootfs: %s skipped (no compiled code)\n", n.c_str());
                     continue;
                 }
                 for (auto &e : entries)
                     if (e.path == "usr/share/applications/" + id + ".app") desk = e.data;
                 if (desk.empty()) {
-                    fprintf(stderr, "mkrootfs: %s sem atalho\n", n.c_str());
+                    fprintf(stderr, "mkrootfs: %s has no shortcut\n", n.c_str());
                     return 1;
                 }
                 uint8_t msg[64], sig[64];
@@ -174,17 +174,17 @@ int main(int argc, char **argv) {
             }
             std::string name = m.get("name") + "-" + m.get("version") + ".spi";
             add_file("/var/cache/spi/" + name, blob, 0644);
-            fprintf(stderr, "mkrootfs: pacote %s (%zu entradas, assinado)\n", name.c_str(), entries.size());
+            fprintf(stderr, "mkrootfs: package %s (%zu entries, signed)\n", name.c_str(), entries.size());
         }
     }
     secure_zero(sk, sizeof sk);
 
-    // 6. arquivos de estado vazios
+    // 6. empty state files
     if (!fs.count("/var/log/audit.log")) add_file("/var/log/audit.log", "", 0600);
     if (!fs.count("/var/log/boot.log")) add_file("/var/log/boot.log", "", 0600);
     if (!fs.count("/var/lib/spi/owners.db")) add_file("/var/lib/spi/owners.db", "", 0644);
 
-    // 7. permissoes especiais
+    // 7. special permissions
     std::map<std::string, uint32_t> special = {
         {"/tmp", 01777},       {"/var/tmp", 01777},        {"/root", 0700},         {"/etc/shadow", 0600},
         {"/var/lib/lastlog", 0700}, {"/sbin/init", 0700}, {"/sbin/login", 0700},   {"/boot/kernel.cfg", 0644},
@@ -207,7 +207,7 @@ int main(int argc, char **argv) {
     }
     add_file("/boot/SHA256SUMS", sums, 0644);
 
-    // 9. banco de permissoes
+    // 9. permission database
     std::string meta = "# Shield OS - metadados de permissao (gerado pelo nucleo, nao editar)\n";
     add_file("/var/lib/meta.db", "", 0600);
     for (auto &kv : fs) {
@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
     }
     size_t total = 0;
     for (auto &z : zents) total += z.data.size();
-    fprintf(stderr, "mkrootfs: %s criado (%zu entradas, %d comandos nativos, %zu KB)\n", out.c_str(), zents.size(), ncmd,
+    fprintf(stderr, "mkrootfs: %s created (%zu entries, %d native commands, %zu KB)\n", out.c_str(), zents.size(), ncmd,
             total / 1024);
     return 0;
 }

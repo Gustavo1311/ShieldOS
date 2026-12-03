@@ -1,16 +1,16 @@
 // Shield OS - spi: Shield Package Installer.
 //
-//  spi install <arquivo.spi>   instala (verifica hash, assinatura, dependencias e conflitos)
-//  spi remove <pacote>         remove
-//  spi list                    pacotes instalados
-//  spi info <pacote|arquivo>   detalhes
-//  spi files <pacote>          arquivos do pacote
-//  spi verify [pacote|--all]   confere integridade dos arquivos instalados
-//  spi search [termo]          pacotes disponiveis em /var/cache/spi
-//  spi build <dir> [saida]     cria um .spi a partir de <dir>/manifest e <dir>/root/
-//  spi keygen                  cria chave de assinatura em ~/.spi
-//  spi trust <chave.pub>       confia numa chave publica (root)
-//  spi preinstall              instala os pacotes de /etc/spi/preinstall (usado no boot)
+//  spi install <file.spi>      installs (checks hash, signature, dependencies and conflicts)
+//  spi remove <package>        removes
+//  spi list                    installed packages
+//  spi info <package|file>     details
+//  spi files <package>         files of the package
+//  spi verify [package|--all]  checks the integrity of the installed files
+//  spi search [term]           packages available in /var/cache/spi
+//  spi build <dir> [output]    creates a .spi from <dir>/manifest and <dir>/root/
+//  spi keygen                  creates a signing key in ~/.spi
+//  spi trust <key.pub>         trusts a public key (root)
+//  spi preinstall              installs the packages of /etc/spi/preinstall (used at boot)
 #include "ulib.h"
 #include "spi_format.h"
 #include <cstring>
@@ -48,9 +48,9 @@ std::vector<std::string> installed_list() {
 }
 
 struct FileRec {
-    std::string hash;  // "dir" para diretorios
+    std::string hash;  // "dir" for directories
     uint32_t mode;
-    std::string path;  // absoluto
+    std::string path;  // absolute
 };
 
 std::vector<FileRec> load_files(const std::string &name) {
@@ -100,7 +100,7 @@ bool path_allowed(const std::string &rel, bool is_dir) {
     bool ok = false;
     for (int i = 0; kAllowedPrefixes[i]; i++) {
         if (u::starts_with(rel, kAllowedPrefixes[i])) ok = true;
-        // diretorios pais das areas permitidas (ex.: "usr", "var/lib")
+        // parent directories of the allowed areas (e.g. "usr", "var/lib")
         if (is_dir && u::starts_with(kAllowedPrefixes[i], rel + "/")) ok = true;
     }
     for (int i = 0; kProtected[i]; i++) {
@@ -125,7 +125,7 @@ int load_package(const std::string &file, spi::Package &pkg, bool quiet) {
     return 0;
 }
 
-// confere se a origem e confiavel; retorna descricao ou "" se recusado
+// checks whether the origin is trusted; returns a description, or "" if refused
 std::string check_trust(const spi::Package &pkg) {
     std::string allow_unsigned = u::config_get("/etc/spi/spi.conf", "allow_unsigned", "no");
     if (!pkg.is_signed) return allow_unsigned == "yes" ? "NAO ASSINADO (permitido em spi.conf)" : "";
@@ -155,14 +155,14 @@ std::string prefix_of(const std::string &name) {
     return p.empty() ? "/usr" : p;
 }
 
-// so a parte "usr/" muda de lugar; os atalhos ficam no sistema para a interface acha-los
+// only the "usr/" part moves; the shortcuts stay in the system so the interface finds them
 std::string place(const std::string &rel, const std::string &prefix) {
     if (prefix == "/usr" || u::starts_with(rel + "/", "usr/share/applications/")) return "/" + rel;
     if (rel == "usr") return prefix;
     return u::starts_with(rel, "usr/") ? prefix + rel.substr(3) : "/" + rel;
 }
 
-// motivo para recusar uma pasta de instalacao, ou nullptr
+// reason to refuse an installation folder, or nullptr
 const char *bad_prefix(std::string &prefix) {
     char abs[SHIELD_PATH_MAX];
     if (prefix.empty() || prefix[0] != '/' || sys_realpath(prefix.c_str(), abs, sizeof abs) < 0) return u::tr("pasta invalida");
@@ -181,7 +181,7 @@ const char *bad_prefix(std::string &prefix) {
     return nullptr;
 }
 
-// o Terminal acha os comandos instalados em outras pastas por este arquivo (lido por /etc/profile)
+// the Terminal finds commands installed in other folders through this file (read by /etc/profile)
 void save_paths() {
     std::set<std::string> dirs;
     for (auto &n : installed_list())
@@ -235,7 +235,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
             return 1;
         }
     }
-    if (prefix.empty()) prefix = prefix_of(name);  // atualizacoes continuam na mesma pasta
+    if (prefix.empty()) prefix = prefix_of(name);  // updates stay in the same folder
     if (const char *why = bad_prefix(prefix)) {
         u::err("spi: %s: %s\n", prefix.c_str(), u::tr(why));
         return 1;
@@ -286,7 +286,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
     std::string files;
     for (auto &e : entries) {
         std::string abs = place(e.path, prefix);
-        // registra todos os diretorios criados para remove-los depois
+        // records every directory created so they can be removed later
         std::vector<std::string> chain;
         for (std::string p = e.type == 'd' ? abs : u::dirname(abs); p != "/" && !u::is_dir(p); p = u::dirname(p)) chain.push_back(p);
         std::reverse(chain.begin(), chain.end());
@@ -550,7 +550,7 @@ int spi_trust_level(const spi::Package &pkg) {
 }
 
 int cmd_spi(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     if (argc < 2) {
         u::out("Shield Package Installer (spi) - pacotes .spi assinados com Ed25519\n\n"
                "  spi install <arquivo.spi>    instalar (--prefix <pasta> escolhe onde)\n"
@@ -690,7 +690,7 @@ int cmd_spi(int argc, char **argv) {
     }
     if (sub == "preinstall") {
         if (need_root()) return 1;
-        // cada pacote base e oferecido uma unica vez: se a pessoa remover, ele nao volta
+        // each base package is offered only once: if the person removes it, it does not come back
         const char *OFFERED = "/var/lib/spi/offered";
         std::string list, data;
         u::read_file("/etc/spi/preinstall", list);

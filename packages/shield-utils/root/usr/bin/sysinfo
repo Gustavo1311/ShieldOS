@@ -1,5 +1,5 @@
 #!shsh
-# resumo do sistema (nao precisa de permissoes)
+# system summary (needs no permissions)
 echo -e "\e[1mSistema:\e[0m $(uname -a)"
 echo -e "\e[1mLigado:\e[0m  $(uptime)"
 battery

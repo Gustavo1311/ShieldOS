@@ -1,4 +1,4 @@
-/* Shield OS - SHA-256 e SHA-512 (FIPS 180-4), HMAC-SHA256 e PBKDF2. */
+/* Shield OS - SHA-256 and SHA-512 (FIPS 180-4), HMAC-SHA256 and PBKDF2. */
 #include "shield/crypto.h"
 #include <string.h>
 #include <stdlib.h>
@@ -198,7 +198,7 @@ void hmac_sha256(const uint8_t *key, size_t klen, const void *msg, size_t mlen, 
     secure_zero(inner, sizeof inner);
 }
 
-/* PBKDF2 otimizado: os estados internos de ipad/opad sao calculados uma vez so */
+/* optimized PBKDF2: the inner states of ipad/opad are computed only once */
 void pbkdf2_sha256(const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t slen,
                    uint32_t iterations, uint8_t *out, size_t outlen) {
     uint8_t k[64], pad[64], u[32], t[32];

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Teste de sistema: gera o shieldos.zip, da boot no Shield OS (versao host) e
-# executa um roteiro de comandos conferindo seguranca, pacotes, cofre e shell.
-# Uso: system_test.sh <shieldos-host> <mkrootfs> <raiz_do_projeto> <dir_trabalho>
+# System test: creates shieldos.zip, boots Shield OS (host version) and
+# runs a script of commands checking security, packages, vault and shell.
+# Usage: system_test.sh <shieldos-host> <mkrootfs> <project_root> <work_dir>
 set -u
 HOST="$1"; MKROOTFS="$2"; ROOT="$3"; WORK="$4"
 rm -rf "$WORK"; mkdir -p "$WORK/keys"
 mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"
-"$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs falhou"; exit 1; }
+"$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 
 run() { timeout 120 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
 
@@ -85,7 +85,7 @@ exit
 IN
 run "$WORK/boot1.txt" > "$WORK/out1.txt"
 python3 - "$WORK/data/rootfs/home/teste/ext" <<'PY'
-# arquivos normais e maliciosos para o comando extract
+# normal and malicious files for the extract command
 import io, os, sys, tarfile, zipfile
 d = sys.argv[1]; os.makedirs(d)
 def z(name, items, **k):
@@ -104,60 +104,60 @@ z("mente.zip", [("g", b"A" * 100000)]); b = bytearray(open(f"{d}/mente.zip", "rb
 p = b.rfind(b"PK\x01\x02"); b[p + 24:p + 28] = (10).to_bytes(4, "little"); open(f"{d}/mente.zip", "wb").write(b)
 PY
 run "$WORK/boot2.txt" > "$WORK/out2.txt"
-# simula a atualizacao do sistema: chega uma versao nova de um aplicativo
+# simulates the system update: a new version of an app arrives
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/novo.zip" "$WORK/keys" "$WORK/dex" 9 2>/dev/null
 python3 -c "import sys,zipfile; open(sys.argv[2],'wb').write(zipfile.ZipFile(sys.argv[1]).read('var/cache/spi/app-calculator-1.0.9.spi'))" "$WORK/novo.zip" "$WORK/data/rootfs/var/cache/spi/app-calculator-1.0.9.spi"
 run "$WORK/boot3.txt" > "$WORK/out3.txt"
 
 fail=0
 expect() {
-  # resultados comecam na coluna zero: sem isso o padrao casaria com o eco do comando
+  # results start at column zero: otherwise the pattern would match the echo of the command
   local pat="$2"; case "$pat" in R:*) pat="^$pat";; esac
-  if grep -q -- "$pat" "$WORK/$1"; then echo "ok     $3"; else echo "FALHOU $3 (esperado: $2)"; fail=1; fi
+  if grep -q -- "$pat" "$WORK/$1"; then echo "ok     $3"; else echo "FAILED $3 (expected: $2)"; fail=1; fi
 }
-expect out1.txt "Conta 'teste' criada" "assistente de primeiro boot cria o usuario"
-expect out1.txt "pre-instalado hello-shield" "pacotes base pre-instalados no boot"
-expect out1.txt "\[ OK \] spid" "servicos do init"
-expect out2.txt "R:whoami=teste" "login e shell"
-expect out2.txt "R:shadow=1" "usuario comum nao le /etc/shadow"
-expect out2.txt "^1$" "sudo le /etc/shadow com hash PBKDF2"
-expect out2.txt "R:jail=/" "jaula de caminhos"
-expect out2.txt "R:meta=1" "meta.db inacessivel"
-expect out2.txt "R:audit_write=1" "log de auditoria imutavel ate para root"
+expect out1.txt "Conta 'teste' criada" "first boot assistant creates the user"
+expect out1.txt "pre-instalado hello-shield" "base packages preinstalled on boot"
+expect out1.txt "\[ OK \] spid" "init services"
+expect out2.txt "R:whoami=teste" "login and shell"
+expect out2.txt "R:shadow=1" "regular user cannot read /etc/shadow"
+expect out2.txt "^1$" "sudo reads /etc/shadow with PBKDF2 hash"
+expect out2.txt "R:jail=/" "path jail"
+expect out2.txt "R:meta=1" "meta.db is inaccessible"
+expect out2.txt "R:audit_write=1" "audit log is immutable even for root"
 expect out2.txt "R:pkgs= *4 *$" "spi list"
-expect out2.txt "R:hello=ok" "programa de pacote .spi"
-expect out2.txt "R:cap_denied=ok" "pacote sem permissao nao le sensores"
-expect out2.txt "R:location=1" "localizacao desligada por privacidade"
-expect out2.txt "R:fw=1" "firewall bloqueia por padrao"
-expect out2.txt "R:vault_plain=1" "cofre nao guarda texto puro"
-expect out2.txt "R:vault=dado-secreto" "cofre cifra e decifra"
-expect out2.txt "R:arith=42" "aritmetica do shell"
-expect out2.txt "123 R:for" "laco for"
+expect out2.txt "R:hello=ok" "program from a .spi package"
+expect out2.txt "R:cap_denied=ok" "package without permission cannot read sensors"
+expect out2.txt "R:location=1" "location off for privacy"
+expect out2.txt "R:fw=1" "firewall blocks by default"
+expect out2.txt "R:vault_plain=1" "vault stores no plain text"
+expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
+expect out2.txt "R:arith=42" "shell arithmetic"
+expect out2.txt "123 R:for" "for loop"
 expect out2.txt "R:if=ok" "if/then/fi"
-expect out2.txt "R:notfound=127" "comando inexistente"
-expect out2.txt "R:unsigned=1" "pacote nao assinado recusado"
-expect out2.txt "R:tapp=ok" "pacote assinado e confiavel instalado"
-expect out2.txt "R:verify=0" "integridade dos pacotes"
-expect out2.txt "Shield OS desligado" "desligamento limpo"
-expect out2.txt "R:opt=ok" "pacote instalado em /opt funciona"
-expect out2.txt "R:optgone=1" "remover limpa a pasta escolhida"
-expect out2.txt "R:homepkg=ok" "pacote instalado na pasta pessoal funciona"
-expect out2.txt "R:swap=12[67]" "programa trocado na pasta pessoal nao roda"
-expect out2.txt "R:badprefix=1" "pasta do sistema recusada"
-expect out2.txt "^conteudo um" "zip e extract"
-expect out2.txt "R:zip=ok" "conteudo identico depois de compactar e extrair"
-expect out2.txt "^oi-zip" "extrai zip de outro programa"
-expect out2.txt "^oi-tar" "extrai tar.gz"
-expect out2.txt "extract: slip.zip: recusado" "zip que sai da pasta e recusado"
-expect out2.txt "extract: slip.tar: recusado" "tar que sai da pasta e recusado"
-expect out2.txt "extract: bomba.zip: arquivo grande demais" "bomba de compactacao recusada"
-expect out2.txt "extract: corta.zip: arquivo corrompido" "zip cortado recusado"
-expect out2.txt "R:mente.zip=1" "zip com tamanho falso recusado"
-expect out2.txt "R:slip=1" "nada gravado fora da pasta"
-expect out2.txt "cat: /nada: no such file or directory" "comandos em ingles"
-expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "comandos em portugues"
-expect out2.txt "OUTGOING FIREWALL" "manual em ingles"
-expect out3.txt "R:gone=1" "pacote removido nao volta no boot seguinte"
-expect out3.txt "R:calc=.*1.0.9" "pacote base e atualizado"
-if [ $fail -ne 0 ]; then echo "--- saida ---"; tail -80 "$WORK/out2.txt"; fi
+expect out2.txt "R:notfound=127" "missing command"
+expect out2.txt "R:unsigned=1" "unsigned package refused"
+expect out2.txt "R:tapp=ok" "signed and trusted package installed"
+expect out2.txt "R:verify=0" "package integrity"
+expect out2.txt "Shield OS is off" "clean shutdown"
+expect out2.txt "R:opt=ok" "package installed in /opt works"
+expect out2.txt "R:optgone=1" "removing cleans the chosen folder"
+expect out2.txt "R:homepkg=ok" "package installed in the home folder works"
+expect out2.txt "R:swap=12[67]" "program replaced in the home folder does not run"
+expect out2.txt "R:badprefix=1" "system folder refused"
+expect out2.txt "^conteudo um" "zip and extract"
+expect out2.txt "R:zip=ok" "identical content after compressing and extracting"
+expect out2.txt "^oi-zip" "extracts a zip from another program"
+expect out2.txt "^oi-tar" "extracts tar.gz"
+expect out2.txt "extract: slip.zip: recusado" "zip that leaves the folder is refused"
+expect out2.txt "extract: slip.tar: recusado" "tar that leaves the folder is refused"
+expect out2.txt "extract: bomba.zip: arquivo grande demais" "decompression bomb refused"
+expect out2.txt "extract: corta.zip: arquivo corrompido" "truncated zip refused"
+expect out2.txt "R:mente.zip=1" "zip with a fake size refused"
+expect out2.txt "R:slip=1" "nothing written outside the folder"
+expect out2.txt "cat: /nada: no such file or directory" "commands in English"
+expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "commands in Portuguese"
+expect out2.txt "OUTGOING FIREWALL" "manual in English"
+expect out3.txt "R:gone=1" "removed package does not come back on the next boot"
+expect out3.txt "R:calc=.*1.0.9" "base package is updated"
+if [ $fail -ne 0 ]; then echo "--- output ---"; tail -80 "$WORK/out2.txt"; fi
 exit $fail

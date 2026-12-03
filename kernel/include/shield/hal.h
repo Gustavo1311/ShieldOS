@@ -1,7 +1,7 @@
 /*
- * Shield OS - camada de abstracao de hardware (HAL).
- * No Android e implementada em jni/shield_jni.cpp (pontes para Java);
- * na versao host, em hal/hal_host.c.
+ * Shield OS - hardware abstraction layer (HAL).
+ * On Android it is implemented in jni/shield_jni.cpp (bridges to Java);
+ * in the host version, in hal/hal_host.c.
  */
 #ifndef SHIELD_HAL_H
 #define SHIELD_HAL_H

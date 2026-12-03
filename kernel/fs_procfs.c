@@ -1,4 +1,4 @@
-/* Shield OS - procfs (/proc): informacoes do nucleo e dos processos, geradas na hora. */
+/* Shield OS - procfs (/proc): kernel and process information, generated on the fly. */
 #include "kinternal.h"
 #include <stdio.h>
 #include <stdlib.h>

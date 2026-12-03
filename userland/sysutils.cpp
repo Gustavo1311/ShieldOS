@@ -1,4 +1,4 @@
-// Shield OS - utilitarios de sistema: processos, usuarios, privilegios, montagem e energia.
+// Shield OS - system utilities: processes, users, privileges, mounting and power.
 #include "ulib.h"
 #include <cstring>
 #include <cstdlib>
@@ -86,7 +86,7 @@ int cmd_id(int argc, char **argv) {
 }
 
 static bool account_locked(const std::string &user) {
-    // so o root consegue ler /etc/shadow; para os demais, a tentativa vai falhar normalmente
+    // only root can read /etc/shadow; for everyone else the attempt simply fails
     std::string data;
     if (u::read_file("/etc/shadow", data) < 0) return false;
     for (auto &ln : u::split(data, '\n')) {
@@ -236,7 +236,7 @@ int cmd_passwd(int argc, char **argv) {
 }
 
 int cmd_useradd(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     if (need_root("useradd")) return 1;
     u::Args a(argc, argv);
     if (a.pos.empty()) {
@@ -281,7 +281,7 @@ int cmd_userdel(int argc, char **argv) {
     for (const char *k : {"strong", "weak"}) sys_unlink(u::fmt("/etc/shield/bio/%u.%s", pw.uid, k).c_str());
     if (a.has('r')) {
         std::string home = "/home/" + name;
-        // programas instalados dentro da pasta saem pelo instalador, para nao sobrar registro
+        // programs installed inside the folder leave through the installer, so no record is left behind
         std::vector<kdirent_t> ents;
         u::list_dir("/var/lib/spi/installed", ents);
         for (auto &e : ents) {
@@ -305,7 +305,7 @@ int cmd_userdel(int argc, char **argv) {
 int cmd_uname(int argc, char **argv) {
     char buf[256];
     sys_uname(buf, sizeof buf);
-    // formato: "Shield OS <host> <versao> <nucleo> <arq>"
+    // format: "Shield OS <host> <version> <kernel> <arch>"
     auto f = u::split_ws(buf);
     std::string sys = "ShieldOS", host = f.size() > 2 ? f[2] : "shield", ver = f.size() > 3 ? f[3] : "",
                 kern = f.size() > 4 ? f[4] : "", arch = f.size() > 5 ? f[5] : "";
@@ -432,7 +432,7 @@ int cmd_uptime(int, char **) {
 }
 
 int cmd_hostname(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     if (argc > 1) {
         if (need_root("hostname")) return 1;
         std::string n = argv[1];

@@ -1,6 +1,6 @@
 /*
- * Shield OS - tmpfs: sistema de arquivos em RAM (/tmp, /run, cofres abertos).
- * Nada vai para o disco e todo conteudo e zerado antes de liberar a memoria.
+ * Shield OS - tmpfs: file system in RAM (/tmp, /run, open vaults).
+ * Nothing goes to disk and all content is zeroed before the memory is freed.
  */
 #include "kinternal.h"
 #include <stdlib.h>
@@ -368,7 +368,7 @@ static void t_unmount(mount_t *m) {
     t->root = NULL;
     t->dead = 1;
     pthread_mutex_unlock(&t->lock);
-    /* o struct tmpfs_t fica alocado: arquivos ainda abertos podem referencia-lo */
+    /* the tmpfs_t struct stays allocated: files still open may refer to it */
 }
 
 const fs_ops_t tmpfs_ops = {

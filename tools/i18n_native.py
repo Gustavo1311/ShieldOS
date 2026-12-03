@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lista os textos dos comandos (C++) que passam pela traducao.
-Uso: i18n_native.py        mostra os que faltam em userland/i18n_en.inc e sai com erro se houver algum"""
+"""Lists the texts of the commands (C++) that go through translation.
+Usage: i18n_native.py   prints the ones missing from userland/i18n_en.inc and fails if there are any"""
 import os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app/src/main/cpp/userland")
 MACROS = dict(re.findall(r'#define (C_\w+) "([^"]*)"', open(f"{ROOT}/ulib.h").read()))
@@ -9,7 +9,7 @@ CALLS = re.compile(r'(?:u::(?:out|err|fmt|tr|ask|read_password|confirm|fdprintf|
 
 
 def literals(src):
-    """sequencias de literais adjacentes, ja unidas como o compilador faz"""
+    """sequences of adjacent literals, joined the way the compiler does"""
     for m in re.finditer(rf'{LIT}(?:\s*{LIT})*', src):
         parts = re.findall(LIT, m.group(0))
         if any(p.startswith('"') for p in parts):
@@ -27,7 +27,7 @@ def collect():
         if not f.endswith(".cpp") or f in ("i18n.cpp", "spi_format.cpp"):
             continue
         src = re.sub(r'(?m)^\s*(//.*|#include.*)$', "", open(f"{ROOT}/{f}").read())
-        for m in CALLS.finditer(src):  # argumentos da chamada, ate o parentese que fecha
+        for m in CALLS.finditer(src):  # arguments of the call, up to the closing parenthesis
             i, depth, q = m.end(), 1, False
             while depth and i < len(src):
                 ch = src[i]
@@ -55,5 +55,5 @@ if __name__ == "__main__":
     spec = r"%[-+ 0-9.*]*(?:ll|l|z)?[a-zA-Z%]"
     bad = [k for k, v in have.items() if re.findall(spec, k) != re.findall(spec, v)]
     for f, t in miss: print(f"{f}\t{t}")
-    for k in bad: print("FORMATO DIFERENTE\t" + k)
+    for k in bad: print("DIFFERENT FORMAT\t" + k)
     sys.exit(1 if miss or bad else 0)

@@ -1,11 +1,11 @@
 /*
- * Shield OS - modulo de seguranca do nucleo:
- *  - log de auditoria (somente o nucleo escreve; ninguem pode alterar)
- *  - capacidades por pacote (/etc/spi/perms/<pacote>)
- *  - interruptores de privacidade (/etc/shield/privacy.conf)
- *  - firewall de saida (/etc/firewall.rules), bloqueia tudo por padrao
- *  - keyring do nucleo (chaves em memoria, apagadas ao trancar/desligar)
- *  - chave do aparelho derivada do segredo protegido pelo Android Keystore
+ * Shield OS - kernel security module:
+ *  - audit log (only the kernel writes; nobody can change it)
+ *  - capabilities per package (/etc/spi/perms/<package>)
+ *  - privacy switches (/etc/shield/privacy.conf)
+ *  - outgoing firewall (/etc/firewall.rules), blocks everything by default
+ *  - kernel keyring (keys in memory, erased on lock/shutdown)
+ *  - device key derived from the secret protected by the Android Keystore
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -77,7 +77,7 @@ void audit_log(const char *event, const char *fmt, ...) {
     n += vsnprintf(line + n, sizeof line - (size_t)n - 2, fmt, ap);
     va_end(ap);
     if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
-    /* impede injecao de linhas falsas no log */
+    /* prevents injection of fake lines in the log */
     {
         int i;
         for (i = 0; i < n; i++)
@@ -97,8 +97,8 @@ static int valid_pkg(const char *s) {
     return 1;
 }
 
-/* o arquivo ainda e o que o instalador gravou? Em pastas do usuario, outro programa
- * poderia troca-lo para herdar as permissoes do pacote. */
+/* is the file still what the installer wrote? In user folders, another program
+ * could replace it to inherit the permissions of the package. */
 static int pkg_file_intact(const char *pkg, const char *path) {
     char rel[KPATH], *data, *save = NULL, *ln, *body, hex[65];
     size_t len, blen;
@@ -157,7 +157,7 @@ int security_pkg_has_perm(const char *pkg, const char *perm) {
 int security_privacy_on(const char *key) {
     char *data, *save = NULL, *ln;
     size_t len, kl = strlen(key);
-    int on = strcmp(key, "location") != 0; /* localizacao comeca desligada */
+    int on = strcmp(key, "location") != 0; /* location starts turned off */
     if (host_read_file("/etc/shield/privacy.conf", &data, &len) < 0) return on;
     for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
         if (strncmp(ln, key, kl) == 0 && ln[kl] == '=') on = strncmp(ln + kl + 1, "on", 2) == 0;

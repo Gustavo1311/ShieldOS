@@ -1,6 +1,6 @@
 SPI - SHIELD PACKAGE INSTALLER
 
-  sudo spi install arquivo.spi   instala (ou: sudo spi install <nome> do cache)
+  sudo spi install arquivo.spi   instala (ou: sudo spi install <nome>, que baixa se precisar)
   sudo spi remove pacote         remove
   spi list | spi search | spi info | spi files | spi verify
 

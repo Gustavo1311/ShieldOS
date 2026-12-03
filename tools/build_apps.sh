@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compila os aplicativos com janela (packages/app-*/src) em arquivos .dex.
-# Uso: build_apps.sh <classpath do Shield App> <Android SDK> <saida>   (chamado pelo Gradle)
+# Compiles the apps with a window and the tools (packages/*/src) into .dex files.
+# Usage: build_apps.sh <Shield App classpath> <Android SDK> <output>   (called by Gradle)
 set -euo pipefail
 CP="$1"; SDK="$2"; OUT="$3"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

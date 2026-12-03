@@ -1,23 +1,23 @@
-// Shield OS - ferramentas de seguranca e privacidade:
-//   vault    cofre pessoal criptografado (ChaCha20-Poly1305, chave ligada ao aparelho)
-//   fw       firewall de saida
-//   audit    leitura do log de auditoria
-//   perms    permissoes de hardware/rede por pacote
-//   privacy  interruptores globais de privacidade
-//   fetch    acesso a rede (sempre passa pelo firewall)
+// Shield OS - security and privacy tools:
+//   vault    encrypted personal vault (ChaCha20-Poly1305, key tied to the device)
+//   fw       outgoing firewall
+//   audit    reads the audit log
+//   perms    hardware/network permissions per package
+//   privacy  global privacy switches
+//   fetch    network access (always goes through the firewall)
 #include "ulib.h"
 #include "spi_format.h"
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
 
-// ======================= cofre =======================
+// ======================= vault =======================
 //
-// Arquivo ~/.vault: "SVLT" | u8 versao | u32 iteracoes | sal[16] | nonce[12] | u64 tamanho | cifrado | tag[16]
-// Chave = HMAC-SHA256(chave_do_aparelho, PBKDF2(senha, sal, iteracoes)).
-// A chave do aparelho vem de um segredo guardado no Android Keystore: copiar o
-// arquivo do cofre para outro aparelho nao basta para abri-lo.
-// Aberto, o conteudo fica num tmpfs (so RAM) em ~/Vault.
+// File ~/.vault: "SVLT" | u8 version | u32 iterations | salt[16] | nonce[12] | u64 size | encrypted | tag[16]
+// Key = HMAC-SHA256(device_key, PBKDF2(password, salt, iterations)).
+// The device key comes from a secret kept in the Android Keystore: copying the
+// vault file to another device is not enough to open it.
+// While open, the content stays in a tmpfs (RAM only) at ~/Vault.
 
 namespace {
 
@@ -117,7 +117,7 @@ void collect(const std::string &root, const std::string &rel, std::vector<spi::E
     }
 }
 
-// guarda chave + sal + iteracoes no keyring do nucleo
+// keeps key + salt + iterations in the kernel keyring
 bool keyring_load(uint32_t uid, uint8_t key[32], uint8_t salt[16], uint32_t &iters) {
     uint8_t buf[52];
     if (sys_keyring_get((int)uid, "vault", buf, sizeof buf) != 52) return false;
@@ -360,7 +360,7 @@ bool valid_host(const std::string &h) {
 }  // namespace
 
 int cmd_fw(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     std::string sub = argc > 1 ? argv[1] : "status";
     Rules r = load_rules();
     if (sub == "status" || sub == "list") {
@@ -406,7 +406,7 @@ int cmd_fw(int argc, char **argv) {
     return 0;
 }
 
-// ======================= auditoria =======================
+// ======================= audit =======================
 
 int cmd_audit(int argc, char **argv) {
     u::Args a(argc, argv, "n");
@@ -446,10 +446,10 @@ int cmd_audit(int argc, char **argv) {
     return 0;
 }
 
-// ======================= permissoes de pacotes =======================
+// ======================= package permissions =======================
 
 int cmd_perms(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     std::string sub = argc > 1 ? argv[1] : "list";
     if (sub == "list") {
         std::vector<kdirent_t> ents;
@@ -514,10 +514,10 @@ int cmd_perms(int argc, char **argv) {
     return 2;
 }
 
-// ======================= privacidade =======================
+// ======================= privacy =======================
 
 int cmd_privacy(int argc, char **argv) {
-    sys_umask(022);  // arquivos de sistema precisam ser legiveis por todos
+    sys_umask(022);  // system files must be readable by everyone
     const char *keys[] = {"location", "camera", "microphone", "sensors", "net", "vibrator", nullptr};
     if (argc < 3) {
         std::string st;
@@ -562,7 +562,7 @@ int cmd_privacy(int argc, char **argv) {
     return 0;
 }
 
-// ======================= rede =======================
+// ======================= network =======================
 
 int cmd_fetch(int argc, char **argv) {
     u::Args a(argc, argv, "o");

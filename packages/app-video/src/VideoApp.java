@@ -33,7 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Lista e reproduz videos do Shield OS. */
+/** Lists and plays Shield OS videos. */
 public final class VideoApp extends ShellApp {
     private static final float[] SPEEDS = {0.5f, 1, 1.25f, 1.5f, 2};
 
@@ -128,7 +128,7 @@ public final class VideoApp extends ShellApp {
         }
     }
 
-    // ---------------- reproducao ----------------
+    // ---------------- playback ----------------
 
     @Override
     public void open(Object arg) { play((String) arg, true); }
@@ -321,7 +321,7 @@ public final class VideoApp extends ShellApp {
         controls(true);
     }
 
-    /** Ajusta a imagem ao espaco sem distorcer. */
+    /** Fits the image to the space without distortion. */
     private void fit() {
         if (player == null || screen == null || picture.getParent() == null) return;
         int vw = player.getVideoWidth(), vh = player.getVideoHeight();
@@ -403,7 +403,7 @@ public final class VideoApp extends ShellApp {
         if (player.isPlaying()) bar.postDelayed(ticker, 400);
     }
 
-    // ---------------- continuar de onde parou ----------------
+    // ---------------- continue where it stopped ----------------
 
     private String store() { return shell.home() + "/.config/video"; }
 

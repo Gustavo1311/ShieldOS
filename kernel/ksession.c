@@ -1,4 +1,4 @@
-/* Shield OS - identidade da sessao grafica (ver shield/session.h). */
+/* Shield OS - identity of the graphical session (see shield/session.h). */
 #include "kinternal.h"
 #include "shield/session.h"
 #include <fcntl.h>
@@ -13,7 +13,7 @@ int sys_gui_mode(void) { return g_kernel.gui; }
 
 int ksession_open(uint32_t uid) {
     if (session) return -EBUSY;
-    if (uid == 0) return -EPERM; /* a interface nunca roda como root */
+    if (uid == 0) return -EPERM; /* the interface never runs as root */
     session = proc_adopt_user("sessao-grafica", uid);
     return session ? 0 : -EAGAIN;
 }

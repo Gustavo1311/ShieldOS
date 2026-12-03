@@ -1,6 +1,6 @@
 name=shield-docs
-version=1.3.0
-author=Equipe Shield OS
+version=1.4.0
+author=Shield OS Team
 license=CC-BY-4.0
 description=Manuais do Shield OS (comando man)
 relocatable=yes

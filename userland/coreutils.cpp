@@ -1,4 +1,4 @@
-// Shield OS - utilitarios basicos de arquivos e texto.
+// Shield OS - basic file and text utilities.
 #include "ulib.h"
 #include <cstring>
 #include <cstdlib>
@@ -426,7 +426,7 @@ static bool parse_mode(const std::string &spec, uint32_t cur, int type, uint32_t
 int cmd_chmod(int argc, char **argv) {
     u::Args a(argc, argv);
     std::vector<std::string> args;
-    // permite "chmod -w arquivo": o Args trata -w como flag, entao relemos os argumentos crus
+    // allows "chmod -w file": Args treats -w as a flag, so the raw arguments are read again
     for (int i = 1; i < argc; i++)
         if (strcmp(argv[i], "-R")) args.push_back(argv[i]);
     if (args.size() < 2) {
@@ -499,7 +499,7 @@ static long count_opt(u::Args &a, char **argv, int argc) {
     if (a.has('n')) n = atol(a.val('n').c_str());
     for (int i = 1; i < argc; i++)
         if (argv[i][0] == '-' && isdigit((unsigned char)argv[i][1])) n = atol(argv[i] + 1);
-    // "-N" nao e nome de arquivo
+    // "-N" is not a file name
     std::vector<std::string> files;
     for (auto &p : a.pos)
         if (!(p.size() > 1 && p[0] == '-' && isdigit((unsigned char)p[1]))) files.push_back(p);
@@ -516,7 +516,7 @@ int cmd_head(int argc, char **argv) {
         u::err("head: %s: %s\n", f.c_str(), u::strerr(fd).c_str());
         return 1;
     }
-    // le aos poucos e para assim que tiver N linhas (funciona com "yes | head")
+    // reads little by little and stops as soon as it has N lines (works with "yes | head")
     long lines = 0;
     char buf[4096];
     while (lines < n) {
@@ -919,7 +919,7 @@ int cmd_genpass(int argc, char **argv) {
     while ((int)out.size() < len) {
         uint8_t b;
         sys_getrandom(&b, 1);
-        if (b >= 256 - (256 % cs.size())) continue;  // sem vies
+        if (b >= 256 - (256 % cs.size())) continue;  // no bias
         out += cs[b % cs.size()];
     }
     u::out("%s\n", out.c_str());

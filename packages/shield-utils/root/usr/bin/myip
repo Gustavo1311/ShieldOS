@@ -1,3 +1,3 @@
 #!shsh
-# mostra o IP publico: exige a permissao 'net' e o host liberado no firewall
+# shows the public IP: requires the 'net' permission and the host allowed in the firewall
 fetch https://api.ipify.org || echo "precisa de: sudo perms grant shield-utils net  e  sudo fw allow api.ipify.org"

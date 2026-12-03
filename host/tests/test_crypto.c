@@ -1,4 +1,4 @@
-/* Testes da criptografia do Shield OS com vetores oficiais (FIPS 180, RFC 4231, RFC 7914, RFC 8439, RFC 8032). */
+/* Shield OS cryptography tests with official vectors (FIPS 180, RFC 4231, RFC 7914, RFC 8439, RFC 8032). */
 #include "shield/crypto.h"
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +21,7 @@ static void check(const char *name, const uint8_t *got, const char *hex) {
     unhex(hex, want);
     if (memcmp(got, want, n) != 0) {
         size_t i;
-        printf("FALHOU %s\n  obtido: ", name);
+        printf("FAILED %s\n  got: ", name);
         for (i = 0; i < n; i++) printf("%02x", got[i]);
         printf("\n  espera: %s\n", hex);
         failures++;
@@ -89,17 +89,17 @@ int main(void) {
         check("aead ct rfc8439 2.8.2", ct, "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6");
         check("aead tag rfc8439 2.8.2", tag, "1ae10b594f09e26a7e902ecbd0600691");
         if (aead_decrypt(key, nonce, aad, 12, ct, n, tag, back) != 0 || memcmp(back, pt, n) != 0) {
-            printf("FALHOU aead decrypt\n");
+            printf("FAILED aead decrypt\n");
             failures++;
         } else printf("ok     aead decrypt\n");
         ct[5] ^= 1;
         if (aead_decrypt(key, nonce, aad, 12, ct, n, tag, back) == 0) {
-            printf("FALHOU aead deveria rejeitar dado adulterado\n");
+            printf("FAILED aead should reject tampered data\n");
             failures++;
-        } else printf("ok     aead rejeita adulteracao\n");
+        } else printf("ok     aead rejects tampering\n");
     }
     {
-        /* RFC 8032 teste 1 e 2 */
+        /* RFC 8032 tests 1 and 2 */
         uint8_t seed[32], pk[32], sk[64], sig[64], msg[1];
         unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", seed);
         ed25519_keypair(pk, sk, seed);
@@ -107,7 +107,7 @@ int main(void) {
         ed25519_sign(sig, NULL, 0, sk);
         check("ed25519 sig #1", sig,
               "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
-        if (ed25519_verify(sig, NULL, 0, pk) != 0) { printf("FALHOU ed25519 verify #1\n"); failures++; }
+        if (ed25519_verify(sig, NULL, 0, pk) != 0) { printf("FAILED ed25519 verify #1\n"); failures++; }
         else printf("ok     ed25519 verify #1\n");
 
         unhex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", seed);
@@ -118,10 +118,10 @@ int main(void) {
         check("ed25519 sig #2", sig,
               "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
         msg[0] = 0x73;
-        if (ed25519_verify(sig, msg, 1, pk) == 0) { printf("FALHOU ed25519 aceitou mensagem errada\n"); failures++; }
-        else printf("ok     ed25519 rejeita mensagem errada\n");
+        if (ed25519_verify(sig, msg, 1, pk) == 0) { printf("FAILED ed25519 accepted a wrong message\n"); failures++; }
+        else printf("ok     ed25519 rejects wrong message\n");
     }
 
-    printf("\n%s (%d falha(s))\n", failures ? "FALHA" : "TODOS OS TESTES PASSARAM", failures);
+    printf("\n%s (%d failure(s))\n", failures ? "FAILED" : "ALL TESTS PASSED", failures);
     return failures ? 1 : 0;
 }

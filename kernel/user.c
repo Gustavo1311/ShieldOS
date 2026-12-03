@@ -1,6 +1,6 @@
 /*
- * Shield OS - banco de usuarios: /etc/passwd, /etc/group e /etc/shadow.
- * Senhas guardadas como $pbkdf2-sha256$<iteracoes>$<salt>$<hash>.
+ * Shield OS - user database: /etc/passwd, /etc/group and /etc/shadow.
+ * Passwords stored as $pbkdf2-sha256$<iterations>$<salt>$<hash>.
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -25,7 +25,7 @@ static int split(char *s, char sep, char **out, int max) {
     return n;
 }
 
-/* itera as linhas de um arquivo do rootfs chamando cb; cb retorna 1 para parar */
+/* goes through the lines of a rootfs file calling cb; cb returns 1 to stop */
 static int each_line(const char *file, int (*cb)(char *line, void *ctx), void *ctx) {
     char *data, *save = NULL, *ln;
     size_t len;
@@ -189,7 +189,7 @@ int user_verify(const char *name, const char *password) {
     each_line("/etc/shadow", sh_cb, &q);
     pthread_mutex_unlock(&ulock);
     if (!q.found || q.hash[0] != '$') {
-        /* conta inexistente ou bloqueada: gasta o mesmo tempo para nao vazar informacao */
+        /* missing or locked account: spends the same time so no information leaks */
         pbkdf2_sha256((const uint8_t *)password, strlen(password), (const uint8_t *)"shield", 6,
                       g_kernel.pbkdf2_iterations, got, 32);
         secure_zero(&q, sizeof q);
@@ -222,7 +222,7 @@ static void make_hash(const char *password, char *out, size_t n) {
     secure_zero(h, sizeof h);
 }
 
-/* reescreve um arquivo linha a linha; fn devolve a nova linha (ou NULL para remover) */
+/* rewrites a file line by line; fn returns the new line (or NULL to remove it) */
 typedef const char *(*line_fn)(const char *line, void *ctx, char *buf, size_t n);
 
 static int rewrite(const char *file, line_fn fn, void *ctx, const char *append) {
@@ -345,7 +345,7 @@ static void copy_skel(const char *home, uint32_t uid) {
     }
 }
 
-/* maior numero ja usado por uma conta apagada: uma conta nova nao pode herdar arquivos dela */
+/* highest number ever used by a deleted account: a new account cannot inherit its files */
 #define LAST_UID "/etc/shield/last_uid"
 
 static uint32_t last_uid(void) {
@@ -438,7 +438,7 @@ int user_del(const char *name) {
         pthread_mutex_lock(&ulock);
         each_line("/etc/group", other_admin_cb, &d);
         pthread_mutex_unlock(&ulock);
-        if (!d.others) return -EBUSY; /* sem administrador ninguem mais mudaria o sistema */
+        if (!d.others) return -EBUSY; /* without an administrator nobody else could change the system */
     }
     pthread_mutex_lock(&ulock);
     if (pw.uid > last_uid()) {

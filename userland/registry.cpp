@@ -1,4 +1,4 @@
-// Shield OS - registro dos programas nativos do userland.
+// Shield OS - registry of the native userland programs.
 #include "ulib.h"
 #include <cstring>
 

@@ -1,4 +1,4 @@
-/* Shield OS - ChaCha20, Poly1305 e AEAD ChaCha20-Poly1305 (RFC 8439). */
+/* Shield OS - ChaCha20, Poly1305 and ChaCha20-Poly1305 AEAD (RFC 8439). */
 #include "shield/crypto.h"
 #include <string.h>
 #include <stdlib.h>

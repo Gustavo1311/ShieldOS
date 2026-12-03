@@ -1,7 +1,7 @@
 name=app-calculator
 version=1.0.@BUILD@
 title=Calculadora
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Contas com precedência e parênteses
 relocatable=yes

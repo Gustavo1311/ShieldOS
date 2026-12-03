@@ -1,7 +1,7 @@
 /*
- * Shield OS - gerenciamento de processos.
- * Cada processo roda em uma thread POSIX propria, com PID, credenciais,
- * diretorio atual, ambiente, tabela de descritores e sinais.
+ * Shield OS - process management.
+ * Each process runs in its own POSIX thread, with PID, credentials,
+ * current directory, environment, descriptor table and signals.
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -48,7 +48,7 @@ static void free_slot(kproc_t *p) {
     memset(p, 0, sizeof *p);
 }
 
-/* ---------- ambiente ---------- */
+/* ---------- environment ---------- */
 
 static int env_find(kproc_t *p, const char *name) {
     size_t l = strlen(name);
@@ -91,7 +91,7 @@ int env_unset(kproc_t *p, const char *name) {
     return 0;
 }
 
-/* ---------- descritores ---------- */
+/* ---------- descriptors ---------- */
 
 int fd_install(kproc_t *p, kfile_t *f) {
     int i;
@@ -109,7 +109,7 @@ kfile_t *fd_get(kproc_t *p, int fd) {
     return p->fds[fd];
 }
 
-/* ---------- criacao ---------- */
+/* ---------- creation ---------- */
 
 static void *proc_thread(void *arg) {
     kproc_t *p = (kproc_t *)arg;
@@ -119,7 +119,7 @@ static void *proc_thread(void *arg) {
     rc = p->entry(p->argc, p->argv);
     if (p->killed) rc = 128 + K_SIGKILL;
 
-    /* encerra: fecha descritores e libera memoria */
+    /* ends: closes descriptors and frees memory */
     for (i = 0; i < MAX_FDS; i++) {
         if (p->fds[i]) {
             kfile_unref(p->fds[i]);
@@ -139,7 +139,7 @@ static void *proc_thread(void *arg) {
         int pid = p->pid, j, parent_alive;
         kproc_t *parent = p->ppid > 0 ? find_locked(p->ppid) : NULL;
         parent_alive = parent && parent->state != 'Z';
-        /* filhos orfaos sao adotados pelo init */
+        /* orphan children are adopted by init */
         for (j = 0; j < MAX_PROCS; j++) {
             if (procs[j].used && procs[j].ppid == pid) {
                 if (procs[j].state == 'Z') free_slot(&procs[j]);
@@ -239,7 +239,7 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
     if (label && *label) snprintf(p->pkg, sizeof p->pkg, "%s", label);
     else if (parent) snprintf(p->pkg, sizeof p->pkg, "%s", parent->pkg);
 
-    /* apenas stdin/stdout/stderr sao herdados */
+    /* only stdin/stdout/stderr are inherited */
     for (i = 0; i < 3; i++) {
         int src = i;
         kfile_t *f;
@@ -255,7 +255,7 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
         }
     }
     if (!p->fds[0] && !parent) {
-        /* processo raiz: liga ao console */
+        /* root process: connects to the console */
         for (i = 0; i < 3; i++) p->fds[i] = kfile_new(KF_CONSOLE);
         p->fds[0]->flags = K_O_RDWR;
         p->fds[1]->flags = K_O_RDWR;
@@ -424,7 +424,7 @@ int proc_list(proc_info_t *out, int max) {
     for (i = 0; i < MAX_PROCS && n < max; i++)
         if (procs[i].used) fill_info(&procs[i], &out[n++]);
     pthread_mutex_unlock(&plock);
-    /* ordena por pid */
+    /* sorts by pid */
     for (i = 1; i < n; i++) {
         proc_info_t k = out[i];
         int j = i - 1;
@@ -463,7 +463,7 @@ int proc_count(void) {
     return n;
 }
 
-/* registra a thread atual como um processo do nucleo com credenciais de root */
+/* registers the current thread as a kernel process with root credentials */
 kproc_t *proc_adopt(const char *name) {
     kproc_t *p = NULL;
     int i;
@@ -515,7 +515,7 @@ void proc_release(kproc_t *p) {
 
 void proc_set_current(kproc_t *p) { t_cur = p; }
 
-/* registra a thread atual como processo de um usuario comum (sessao grafica) */
+/* registers the current thread as a process of a regular user (graphical session) */
 kproc_t *proc_adopt_user(const char *name, uint32_t uid) {
     kpasswd_t pw;
     kproc_t *p;

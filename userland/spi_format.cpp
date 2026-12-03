@@ -1,4 +1,4 @@
-// Shield OS - implementacao do formato .spi e do arquivo SAR.
+// Shield OS - implementation of the .spi format and the SAR archive.
 #include "spi_format.h"
 #include <cstring>
 #include <cstdlib>

@@ -1,7 +1,7 @@
 /*
- * Shield OS - gerador de numeros aleatorios criptograficamente seguro.
- * DRBG baseado em ChaCha20, semeado pelo /dev/urandom do hospedeiro e pela HAL
- * (SecureRandom no Android). Rechaveado a cada chamada (forward secrecy).
+ * Shield OS - cryptographically secure random number generator.
+ * DRBG based on ChaCha20, seeded by the host /dev/urandom and by the HAL
+ * (SecureRandom on Android). Rekeyed on every call (forward secrecy).
  */
 #include "../kinternal.h"
 #include <fcntl.h>

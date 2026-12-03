@@ -1,8 +1,8 @@
 /*
- * Shield OS - console (TTY) com disciplina de linha.
- * O frontend (TerminalView no Android, terminal no host) entrega bytes crus;
- * o nucleo faz eco, edicao de linha (backspace, Ctrl+U), Ctrl+C (SIGINT para
- * o grupo em primeiro plano) e Ctrl+D (fim de arquivo).
+ * Shield OS - console (TTY) with line discipline.
+ * The frontend (TerminalView on Android, terminal on the host) delivers raw bytes;
+ * the kernel does the echo, line editing (backspace, Ctrl+U), Ctrl+C (SIGINT to
+ * the foreground group) and Ctrl+D (end of file).
  */
 #include "kinternal.h"
 #include <string.h>
@@ -10,11 +10,11 @@
 
 #define IQ_SIZE 65536
 
-static char iq[IQ_SIZE];          /* fila de entrada crua */
+static char iq[IQ_SIZE];          /* raw input queue */
 static size_t iq_len = 0;
-static char line[4096];           /* linha em edicao (modo canonico) */
+static char line[4096];           /* line being edited (canonical mode) */
 static size_t line_len = 0;
-static char ready[8192];          /* linhas completas prontas para leitura */
+static char ready[8192];          /* complete lines ready to be read */
 static size_t ready_len = 0;
 static int echo_on = 1, raw_mode = 0, hung_up = 0;
 static int cols = 80, rows = 24;
@@ -120,12 +120,12 @@ static void erase_char(void) {
     do { line_len--; } while (line_len > 0 && ((unsigned char)line[line_len] & 0xc0) == 0x80);
 }
 
-/* aplica a disciplina de linha; retorna 1 se uma linha ficou pronta, 2 se fim de arquivo */
+/* applies the line discipline; returns 1 if a line became ready, 2 at end of file */
 static int process_canonical(void) {
     while (iq_len > 0) {
         char c = iq_pop();
         if (esc_state) {
-            /* engole sequencias ESC [ ... final (setas etc.) */
+            /* swallows ESC [ ... final sequences (arrows etc.) */
             if (esc_state == 1) esc_state = (c == '[' || c == 'O') ? 2 : 0;
             else if (c >= 0x40 && c <= 0x7e) esc_state = 0;
             continue;
@@ -222,7 +222,7 @@ int console_ioctl(int req, void *arg) {
         pthread_mutex_lock(&clock_);
         raw_mode = arg ? *(int *)arg : 0;
         if (raw_mode && (line_len > 0 || ready_len > 0)) {
-            /* devolve o que estava pendente (linhas prontas + linha em edicao) para a fila crua */
+            /* gives what was pending (ready lines + line being edited) back to the raw queue */
             size_t extra = ready_len + line_len;
             if (iq_len + extra <= IQ_SIZE) {
                 memmove(iq + extra, iq, iq_len);

@@ -1,10 +1,10 @@
-// Shield OS - spi-build: cria e inspeciona pacotes .spi no computador de desenvolvimento.
+// Shield OS - spi-build: creates and inspects .spi packages on the development computer.
 //
-//  spi-build keygen <prefixo>                       gera <prefixo>.key e <prefixo>.pub
-//  spi-build pack <dir> <saida.spi> [--key arq] [--unsigned]
-//  spi-build info <arquivo.spi>
+//  spi-build keygen <prefix>                       creates <prefix>.key and <prefix>.pub
+//  spi-build pack <dir> <output.spi> [--key file] [--unsigned]
+//  spi-build info <file.spi>
 //
-// <dir> contem "manifest" (chave=valor) e "root/" (arvore instalada a partir de /).
+// <dir> contains "manifest" (key=value) and "root/" (tree installed from /).
 #include "hostfs.h"
 #include "../app/src/main/cpp/userland/spi_format.h"
 
@@ -14,8 +14,8 @@ extern "C" {
 
 static int usage() {
     fprintf(stderr,
-            "uso:\n  spi-build keygen <prefixo>\n  spi-build pack <dir> <saida.spi> [--key arquivo.key] [--unsigned]\n"
-            "  spi-build info <arquivo.spi>\n");
+            "usage:\n  spi-build keygen <prefix>\n  spi-build pack <dir> <output.spi> [--key file.key] [--unsigned]\n"
+            "  spi-build info <file.spi>\n");
     return 2;
 }
 
@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         std::string p = argv[2];
         if (!hostfs::write_file(p + ".key", spi::encode_secret_key(sk), 0600) ||
             !hostfs::write_file(p + ".pub", spi::encode_public_key(pk, p))) {
-            fprintf(stderr, "spi-build: erro ao gravar chaves\n");
+            fprintf(stderr, "spi-build: could not write the keys\n");
             return 1;
         }
         printf("chave privada: %s.key\nchave publica: %s.pub\nfingerprint: %s\n", p.c_str(), p.c_str(), spi::to_hex(pk, 8).c_str());
@@ -45,12 +45,12 @@ int main(int argc, char **argv) {
         }
         std::string raw, err;
         if (!hostfs::read_file(dir + "/manifest", raw)) {
-            fprintf(stderr, "spi-build: %s/manifest nao encontrado\n", dir.c_str());
+            fprintf(stderr, "spi-build: %s/manifest not found\n", dir.c_str());
             return 1;
         }
         spi::Manifest m;
         if (!spi::Manifest::parse(raw, m, err)) {
-            fprintf(stderr, "spi-build: manifesto: %s\n", err.c_str());
+            fprintf(stderr, "spi-build: manifest: %s\n", err.c_str());
             return 1;
         }
         uint8_t sk[64];
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         if (!unsigned_pkg) {
             std::string kt;
             if (key.empty() || !hostfs::read_file(key, kt) || !spi::decode_secret_key(kt, sk)) {
-                fprintf(stderr, "spi-build: informe uma chave valida com --key (ou use --unsigned)\n");
+                fprintf(stderr, "spi-build: give a valid key with --key (or use --unsigned)\n");
                 return 1;
             }
             skp = sk;
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
         std::string blob = spi::build(raw, spi::archive_pack(entries), skp);
         secure_zero(sk, sizeof sk);
         if (!hostfs::write_file(out, blob)) {
-            fprintf(stderr, "spi-build: erro ao gravar %s\n", out.c_str());
+            fprintf(stderr, "spi-build: could not write %s\n", out.c_str());
             return 1;
         }
         printf("%s: %s %s, %zu entradas, %zu bytes, %s\n", out.c_str(), m.get("name").c_str(), m.get("version").c_str(),
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     if (cmd == "info") {
         std::string blob, err;
         if (!hostfs::read_file(argv[2], blob)) {
-            fprintf(stderr, "spi-build: nao foi possivel ler %s\n", argv[2]);
+            fprintf(stderr, "spi-build: could not read %s\n", argv[2]);
             return 1;
         }
         spi::Package pkg;

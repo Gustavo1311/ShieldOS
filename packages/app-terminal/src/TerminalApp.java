@@ -18,7 +18,7 @@ import com.shield.app.ui.Ui;
 
 import java.nio.charset.StandardCharsets;
 
-/** Terminal ja conectado a sessao. Sempre escuro, como os terminais costumam ser. */
+/** Terminal already connected to the session. Always dark, as terminals usually are. */
 public final class TerminalApp extends ShellApp implements TerminalView.Callbacks, ShieldNative.Listener {
     private TerminalView term;
     private TextView ctrl;
@@ -88,7 +88,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
 
     private void type(String cmd) { ShieldNative.input((cmd + "\r").getBytes(StandardCharsets.UTF_8)); }
 
-    /** Fecha a janela quando o shell termina (exit). */
+    /** Closes the window when the shell ends (exit). */
     private void watch() {
         if (!open) return;
         Session.call(r -> {
@@ -119,7 +119,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
         Session.call(null, "term_stop");
     }
 
-    /** O terminal nao muda com o tema; so a barra de titulo. */
+    /** The terminal does not change with the theme; only the title bar does. */
     @Override
     public void restyle() { super.restyle(); }
 

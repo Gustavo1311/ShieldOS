@@ -26,7 +26,7 @@ import java.util.Locale;
 import java.util.Set;
 
 public final class FilesApp extends ShellApp {
-    // nomes no disco; a tela mostra no idioma escolhido
+    // names on disk; the screen shows them in the chosen language
     private static final String[] MAIN = {"Download", "Midia", "Documentos"};
     private static final List<String> MEDIA = Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "webm", "mov", "m4v", "3gp", "heif", "mp3", "ogg", "wav", "m4a", "flac", "opus", "aac", "oga");
     private static final List<String> DOCS = Arrays.asList("txt", "md", "pdf", "doc", "docx", "odt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp", "rtf", "epub");
@@ -59,7 +59,7 @@ public final class FilesApp extends ShellApp {
         }
     }
 
-    /** Pagina inicial: pastas principais em destaque, depois as outras. */
+    /** First page: main folders highlighted, then the others. */
     private void home() {
         String h = shell.home();
         Session.call(r -> {
@@ -247,7 +247,7 @@ public final class FilesApp extends ShellApp {
         fill();
     }
 
-    /** Um item por vez, sempre com nome livre: nada e sobrescrito. */
+    /** One item at a time, always with a free name: nothing is overwritten. */
     private void paste(List<String> items, String to) {
         if (items.isEmpty()) {
             if (cut) clip.clear();
@@ -344,7 +344,7 @@ public final class FilesApp extends ShellApp {
                 () -> importFile(dir)});
     }
 
-    /** Sem pasta definida, cada arquivo vai para a pasta do tipo dele. */
+    /** Without a set folder, each file goes to the folder of its type. */
     private void importFile(String to) {
         String h = shell.home();
         shell.platform.importFiles(new String[] {"*/*"}, n -> to != null ? to : h + "/" + MAIN[MEDIA.contains(ext(n)) ? 1 : DOCS.contains(ext(n)) ? 2 : 0], saved -> {

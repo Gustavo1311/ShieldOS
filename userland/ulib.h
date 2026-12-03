@@ -1,4 +1,4 @@
-// Shield OS - biblioteca base do userland (equivalente a uma "libc" minima).
+// Shield OS - userland base library (the equivalent of a minimal "libc").
 #pragma once
 #include <string>
 #include <vector>
@@ -32,7 +32,7 @@ void err(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void fdprintf(int fd, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 std::string fmt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 std::string strerr(int e);
-const char *tr(const char *pt);  // traduz para o idioma do sistema
+const char *tr(const char *pt);  // translates to the system language
 void load_locale();
 const char *locale();
 
@@ -96,10 +96,10 @@ struct Args {
 
 }  // namespace u
 
-// comandos de seguranca reutilizados pelo gancho de desligamento
+// security commands reused by the shutdown hook
 void vault_lock_all_for_shutdown();
 int vault_lock_user(uint32_t uid, bool quiet);
 
 namespace spi { struct Package; }
-// 1 confiavel, 0 chave desconhecida, -1 sem assinatura
+// 1 trusted, 0 unknown key, -1 unsigned
 int spi_trust_level(const spi::Package &pkg);

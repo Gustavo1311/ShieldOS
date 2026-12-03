@@ -66,17 +66,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Fotos e videos. A imagem vem do Android; o nucleo confere os interruptores de
- * privacidade, registra o uso e guarda o resultado na pasta da conta. A localizacao nunca e gravada.
+ * Photos and videos. The image comes from Android; the kernel checks the privacy
+ * switches, records the use and stores the result in the account folder. The location is never recorded.
  */
 public final class CameraApp extends ShellApp {
     private static final int OFF = 0, AUTO = 1, ON = 2, TORCH = 3;
 
     private final CameraManager manager = (CameraManager) c.getSystemService(Context.CAMERA_SERVICE);
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Handler timers = new Handler(Looper.getMainLooper());  // separado: o Android avisa pela "main" e nada ali pode se perder
+    private final Handler timers = new Handler(Looper.getMainLooper());  // separate: Android reports through "main" and nothing there may be lost
     private final OrientationEventListener tilt;
-    private int device;  // graus que o celular esta girado, mesmo com a rotacao da tela travada
+    private int device;  // degrees the phone is turned, even with screen rotation locked
 
     private boolean visible, asked, micAsked, video, front, grid, wideFormat, sound, recording, busy;
     private int flash = OFF, timer, quality = 1080, exposure, opening;
@@ -101,7 +101,7 @@ public final class CameraApp extends ShellApp {
     private Size previewSize;
     private String videoPath, lastPath;
     private long started, spent;
-    private boolean held;  // gravacao pausada
+    private boolean held;  // recording paused
     private Runnable afterMetering;
     private long meteringUntil;
 
@@ -120,7 +120,7 @@ public final class CameraApp extends ShellApp {
 
     private String folder() { return shell.home() + "/Midia/Camera"; }
 
-    // ---------------- tela ----------------
+    // ---------------- screen ----------------
 
     @Override
     public void start() {
@@ -161,7 +161,7 @@ public final class CameraApp extends ShellApp {
 
             @Override
             public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {
-                // o Android troca o tamanho dos quadros junto com o da tela: volta ao da camera
+                // Android changes the size of the frames along with the screen: goes back to the camera size
                 if (mine != view || previewSize == null) return;
                 t.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
                 timers.removeCallbacks(refit);
@@ -202,7 +202,7 @@ public final class CameraApp extends ShellApp {
         clock.setBackground(Ui.round(0xCCE01B24, 14));
         clock.setPadding(Theme.dp(12), Theme.dp(4), Theme.dp(12), Theme.dp(4));
         clock.setVisibility(View.GONE);
-        clock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);  // senao o leitor de tela fala sem parar
+        clock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);  // otherwise the screen reader talks non-stop
         zoomLabel = Ui.bold(Ui.text(c, "", 14, Color.WHITE));
         zoomLabel.setBackground(Ui.round(0x99000000, 14));
         zoomLabel.setPadding(Theme.dp(10), Theme.dp(4), Theme.dp(10), Theme.dp(4));
@@ -281,7 +281,7 @@ public final class CameraApp extends ShellApp {
         newest();
     }
 
-    /** Controles embaixo em retrato e a direita em paisagem. */
+    /** Controls at the bottom in portrait and on the right in landscape. */
     private void arrange() {
         boolean side = frame.getWidth() > frame.getHeight();
         int o = side ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL;
@@ -380,7 +380,7 @@ public final class CameraApp extends ShellApp {
         });
     }
 
-    // ---------------- permissoes ----------------
+    // ---------------- permissions ----------------
 
     @Override
     public void resumed() {
@@ -531,7 +531,7 @@ public final class CameraApp extends ShellApp {
 
     private final List<Surface> outputs = new ArrayList<>();
 
-    /** then: chamado quando a imagem estiver pronta (usado pela gravacao). */
+    /** then: called when the image is ready (used by recording). */
     private void startPreview(Runnable then) {
         if (camera == null || !view.isAvailable()) return;
         int id = opening;
@@ -582,7 +582,7 @@ public final class CameraApp extends ShellApp {
         return false;
     }
 
-    /** Ajustes comuns a imagem ao vivo e a foto. */
+    /** Settings shared by the live image and the photo. */
     private void tune(CaptureRequest.Builder b) {
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
         boolean lamp = Boolean.TRUE.equals(info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE));
@@ -624,11 +624,11 @@ public final class CameraApp extends ShellApp {
                 }
             }, main);
         } catch (CameraAccessException | IllegalStateException ignored) {
-            // a camera esta fechando
+            // the camera is closing
         }
     }
 
-    // ---------------- zoom, foco e posicao ----------------
+    // ---------------- zoom, focus and position ----------------
 
     private Range<Float> zoomRange() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -670,7 +670,7 @@ public final class CameraApp extends ShellApp {
         ring.setY(view.getTop() + py - Theme.dp(36));
         ring.setVisibility(View.VISIBLE);
         ring.postDelayed(() -> ring.setVisibility(View.GONE), 900);
-        // do ponto na tela para o ponto no sensor
+        // from the point on the screen to the point on the sensor
         float u = px / view.getWidth(), v = py / view.getHeight(), x, y;
         if (facingFront()) u = 1 - u;
         switch (turned(screenAngle())) {
@@ -690,7 +690,7 @@ public final class CameraApp extends ShellApp {
             preview.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START);
             session.capture(preview.build(), null, main);
         } catch (CameraAccessException | IllegalStateException ignored) {
-            // a camera esta fechando
+            // the camera is closing
         } finally {
             preview.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
         }
@@ -710,13 +710,13 @@ public final class CameraApp extends ShellApp {
 
     private int screenAngle() { return ((Activity) c).getWindowManager().getDefaultDisplay().getRotation() * 90; }
 
-    /** Quanto girar a imagem do sensor com a tela (ou o celular) neste angulo. */
+    /** How much to rotate the sensor image with the screen (or the phone) at this angle. */
     private int turned(int angle) { return (sensor() + (facingFront() ? angle : 360 - angle)) % 360; }
 
-    /** O OrientationEventListener conta no sentido contrario ao da tela. */
+    /** OrientationEventListener counts in the opposite direction of the screen. */
     private int photoAngle() { return turned((360 - (tilt.canDetectOrientation() ? device : (360 - screenAngle()) % 360)) % 360); }
 
-    /** Imagem inteira, sem distorcer, e na posicao certa quando a tela gira. */
+    /** Whole image, undistorted, and in the right position when the screen rotates. */
     private void fit() {
         if (previewSize == null || info == null || frame.getWidth() == 0) return;
         int angle = screenAngle();
@@ -729,7 +729,7 @@ public final class CameraApp extends ShellApp {
         }
         Matrix m = new Matrix();
         if (angle != 0) {
-            // a textura chega na posicao natural do aparelho e esticada para a view
+            // the texture arrives in the natural position of the device and stretched to the view
             RectF to = new RectF(0, 0, w, h);
             if (angle % 180 != 0) {
                 RectF natural = new RectF(0, 0, h, w);
@@ -741,7 +741,7 @@ public final class CameraApp extends ShellApp {
         view.setTransform(m);
     }
 
-    // ---------------- opcoes ----------------
+    // ---------------- options ----------------
 
     private void chooseFlash() {
         if (info == null) return;
@@ -809,11 +809,11 @@ public final class CameraApp extends ShellApp {
         return s != null ? s : choose(info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(MediaRecorder.class), 4 / 3f, 1920);
     }
 
-    // ---------------- foto ----------------
+    // ---------------- photo ----------------
 
     private void shoot() {
         if (recording) {
-            if (SystemClock.elapsedRealtime() - started > 1000 || held) finishRecording(true);  // antes disso nao ha video
+            if (SystemClock.elapsedRealtime() - started > 1000 || held) finishRecording(true);  // there is no video before that
             return;
         }
         if (busy || session == null) return;
@@ -829,7 +829,7 @@ public final class CameraApp extends ShellApp {
         else capture();
     }
 
-    /** Com flash, o Android precisa medir a luz antes da foto. */
+    /** With flash, Android needs to measure the light before the photo. */
     private void meter() {
         meteringUntil = SystemClock.uptimeMillis() + 2000;
         afterMetering = this::capture;
@@ -878,7 +878,7 @@ public final class CameraApp extends ShellApp {
             data = new byte[b.remaining()];
             b.get(data);
         } catch (IllegalStateException e) {
-            return;  // a camera fechou antes
+            return;  // the camera closed before
         }
         busy = false;
         String d = folder(), name = "IMG_" + stamp() + ".jpg";
@@ -928,7 +928,7 @@ public final class CameraApp extends ShellApp {
                     else discard(p);
                 } finally {
                     try {
-                        f.close();  // o gravador ja tem a propria copia
+                        f.close();  // the recorder already has its own copy
                     } catch (java.io.IOException ignored) {
                     }
                 }
@@ -1019,18 +1019,18 @@ public final class CameraApp extends ShellApp {
         recording = held = busy = false;
         boolean ok = true;
         try {
-            // a camera precisa largar o gravador antes de ele parar, senao ela trava
+            // the camera has to let go of the recorder before it stops, otherwise it freezes
             if (session != null) {
                 session.stopRepeating();
                 session.abortCaptures();
             }
         } catch (CameraAccessException | IllegalStateException ignored) {
-            // a camera ja fechou
+            // the camera already closed
         }
         try {
             m.stop();
         } catch (RuntimeException e) {
-            ok = false;  // parou antes do primeiro quadro
+            ok = false;  // stopped before the first frame
         }
         ended = m;
         if (!ok) discard(videoPath);
@@ -1040,7 +1040,7 @@ public final class CameraApp extends ShellApp {
         newest();
     }
 
-    private MediaRecorder ended;  // liberado so quando a camera ja usa outra sessao
+    private MediaRecorder ended;  // only released when the camera already uses another session
 
     private void releaseEnded() {
         if (ended != null) ended.release();

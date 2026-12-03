@@ -1,4 +1,4 @@
-/* Shield OS - log do nucleo (dmesg) com buffer circular. */
+/* Shield OS - kernel log (dmesg) with a circular buffer. */
 #include "kinternal.h"
 #include <stdarg.h>
 #include <stdio.h>

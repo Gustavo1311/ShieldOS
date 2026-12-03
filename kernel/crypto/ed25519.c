@@ -1,6 +1,6 @@
 /*
- * Shield OS - assinaturas Ed25519 (RFC 8032).
- * Aritmetica de corpo em 16 limbs de 16 bits, no estilo compacto do TweetNaCl.
+ * Shield OS - Ed25519 signatures (RFC 8032).
+ * Field arithmetic in 16 limbs of 16 bits, in the compact style of TweetNaCl.
  */
 #include "shield/crypto.h"
 #include <string.h>
@@ -311,7 +311,7 @@ int ed25519_verify(const uint8_t sig[64], const uint8_t *msg, size_t n, const ui
     gf p[4], q[4];
     int ok;
     uint8_t *m;
-    /* rejeita S >= L (maleabilidade): checagem simples do byte mais alto */
+    /* rejects S >= L (malleability): simple check of the highest byte */
     if (sig[63] & 0xe0) return -1;
     if (unpackneg(q, pk)) return -1;
     m = (uint8_t *)malloc(n + 64);

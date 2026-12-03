@@ -1,6 +1,6 @@
 /*
- * Shield OS - HAL para a versao host (terminal Linux), usada em testes.
- * Os sensores nao existem aqui; bateria e lida do /sys do hospedeiro se houver.
+ * Shield OS - HAL for the host version (Linux terminal), used in tests.
+ * There are no sensors here; the battery is read from /sys of the host if there is one.
  */
 #include "shield/hal.h"
 #include "shield/kernel.h"
@@ -23,7 +23,7 @@ void hal_console_output(const char *data, size_t n) {
         (void)r;
         return;
     }
-    /* terminal em modo cru: converte \n em \r\n */
+    /* raw terminal: turns \n into \r\n */
     for (i = 0; i < n; i++) {
         if (data[i] == '\n') {
             ssize_t r = write(1, data + start, i - start);
@@ -159,7 +159,7 @@ int hal_open_window(const char *path) {
     return -ENODEV;
 }
 
-/* no host o "Keystore" e um arquivo 0600 fora do rootfs */
+/* on the host the "Keystore" is a 0600 file outside the rootfs */
 int hal_device_secret(uint8_t out[32]) {
     char path[4096];
     int fd;

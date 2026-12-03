@@ -1,4 +1,4 @@
-// Shield OS - init (PID 1) e login.
+// Shield OS - init (PID 1) and login.
 #include "ulib.h"
 extern "C" {
 #include "shield/session.h"
@@ -49,7 +49,7 @@ int cmd_init(int, char **) {
     u::out("\n");
 
     if (sys_gui_mode()) {
-        // a interface grafica cuida do login; o init so mantem o sistema de pe
+        // the graphical interface handles login; init only keeps the system up
         u::write_file("/run/boot-complete", "1\n");
         while (!sys_interrupted()) sys_sleep_ms(60000);
         return 0;
@@ -63,7 +63,7 @@ int cmd_init(int, char **) {
             return 1;
         }
         int st = wait_child(pid);
-        if (st == 3 || sys_interrupted()) break;  // terminal fechado
+        if (st == 3 || sys_interrupted()) break;  // terminal closed
     }
     return 0;
 }
@@ -80,7 +80,7 @@ static bool has_normal_user() {
     return false;
 }
 
-// le uma linha; false = fim de arquivo
+// reads a line; false = end of file
 static bool prompt(const std::string &p, std::string &out) {
     u::write_str(1, u::tr(p.c_str()));
     std::string s;
@@ -156,7 +156,7 @@ int cmd_login(int, char **) {
             u::err("Login incorreto\n\n");
             continue;
         }
-        // ultimo acesso: ajuda a perceber uso nao autorizado
+        // last access: helps notice unauthorized use
         std::string lastfile = "/var/lib/lastlog/" + user, last;
         u::read_file(lastfile, last);
         u::write_file(lastfile, u::time_string((int64_t)time(nullptr), "%Y-%m-%d %H:%M:%S") + "\n", false, 0600);

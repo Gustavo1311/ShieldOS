@@ -1,5 +1,5 @@
-// Shield OS - "edit": editor de texto em tela cheia.
-// ^S salvar  ^Q sair  ^F buscar  ^K recortar linha  ^U colar  ^G ir para linha
+// Shield OS - "edit": full screen text editor.
+// ^S save  ^Q quit  ^F find  ^K cut line  ^U paste  ^G go to line
 #include "ulib.h"
 #include <cstring>
 #include <cstdlib>
@@ -44,7 +44,7 @@ public:
         }
     }
 
-    // coluna visual (tabs = 4, UTF-8 conta como 1)
+    // visual column (tabs = 4, UTF-8 counts as 1)
     size_t rx_of(const std::string &l, size_t bx) {
         size_t rx = 0;
         for (size_t i = 0; i < bx && i < l.size(); i++) {
@@ -146,7 +146,7 @@ public:
     void newline() {
         std::string rest = lines[cy].substr(cx);
         lines[cy].erase(cx);
-        // mantem a indentacao
+        // keeps the indentation
         size_t ind = 0;
         while (ind < lines[cy].size() && (lines[cy][ind] == ' ' || lines[cy][ind] == '\t')) ind++;
         std::string pre = lines[cy].substr(0, ind);
@@ -295,7 +295,7 @@ public:
             ssize_t n = sys_read(0, buf, sizeof buf);
             if (n <= 0) break;
             pending.append(buf, (size_t)n);
-            // separa as teclas: sequencias ESC, caracteres UTF-8 e bytes simples
+            // splits the keys: ESC sequences, UTF-8 characters and single bytes
             size_t i = 0;
             while (i < pending.size()) {
                 unsigned char c = (unsigned char)pending[i];

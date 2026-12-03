@@ -43,7 +43,7 @@ public final class CalculatorApp extends ShellApp {
                 boolean op = "÷×−+C()⌫".contains(k);
                 TextView b = Ui.button(c, k, k.equals("=") ? Ui.SUGGESTED : Ui.FLAT, v -> press(k));
                 b.setTextSize(22);
-                b.setPadding(0, 0, 0, 0);  // em paisagem as teclas ficam baixas
+                b.setPadding(0, 0, 0, 0);  // in landscape the keys are short
                 b.setMinHeight(0);
                 b.setIncludeFontPadding(false);
                 if (op) b.setTextColor(Theme.accentText());
@@ -79,7 +79,7 @@ public final class CalculatorApp extends ShellApp {
         preview.setVisibility(View.VISIBLE);
     }
 
-    // ---- avaliador: + - * / com precedencia e parenteses ----
+    // ---- evaluator: + - * / with precedence and parentheses ----
     private String in;
     private int at;
 

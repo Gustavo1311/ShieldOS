@@ -1,5 +1,5 @@
 /*
- * Shield OS - biblioteca criptografica do nucleo (escrita do zero).
+ * Shield OS - kernel cryptographic library (written from scratch).
  * SHA-256, SHA-512, HMAC-SHA256, PBKDF2, ChaCha20-Poly1305 (RFC 8439), Ed25519.
  */
 #ifndef SHIELD_CRYPTO_H
@@ -44,7 +44,7 @@ void chacha20_xor(const uint8_t key[32], const uint8_t nonce[12], uint32_t count
                   const uint8_t *in, uint8_t *out, size_t len);
 void poly1305(const uint8_t key[32], const uint8_t *msg, size_t len, uint8_t tag[16]);
 
-/* AEAD ChaCha20-Poly1305 (RFC 8439). decrypt retorna 0 se autenticado, -1 caso contrario. */
+/* ChaCha20-Poly1305 AEAD (RFC 8439). decrypt returns 0 if authenticated, -1 otherwise. */
 void aead_encrypt(const uint8_t key[32], const uint8_t nonce[12],
                   const uint8_t *aad, size_t aadlen,
                   const uint8_t *pt, size_t len, uint8_t *ct, uint8_t tag[16]);
@@ -52,12 +52,12 @@ int aead_decrypt(const uint8_t key[32], const uint8_t nonce[12],
                  const uint8_t *aad, size_t aadlen,
                  const uint8_t *ct, size_t len, const uint8_t tag[16], uint8_t *pt);
 
-/* Ed25519: sk tem 64 bytes (semente || chave publica). verify retorna 0 se valida. */
+/* Ed25519: sk has 64 bytes (seed || public key). verify returns 0 if valid. */
 void ed25519_keypair(uint8_t pk[32], uint8_t sk[64], const uint8_t seed[32]);
 int ed25519_sign(uint8_t sig[64], const uint8_t *msg, size_t len, const uint8_t sk[64]);
 int ed25519_verify(const uint8_t sig[64], const uint8_t *msg, size_t len, const uint8_t pk[32]);
 
-/* 1 se iguais, comparacao em tempo constante */
+/* 1 if equal, constant-time comparison */
 int ct_equal(const void *a, const void *b, size_t n);
 void secure_zero(void *p, size_t n);
 

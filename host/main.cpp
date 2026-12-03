@@ -1,5 +1,5 @@
-// Shield OS - versao host: roda o mesmo nucleo e userland do app num terminal Linux.
-// Uso: shieldos-host [--zip shieldos.zip] [--data diretorio] [--reset]
+// Shield OS - host version: runs the same kernel and userland as the app in a Linux terminal.
+// Usage: shieldos-host [--zip shieldos.zip] [--data directory] [--reset]
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,7 +58,7 @@ static bool extract(const std::string &zip, const std::string &dest) {
     mkdirs(dest);
     for (auto &e : entries) {
         if (e.name.find("..") != std::string::npos || e.name[0] == '/') {
-            fprintf(stderr, "shieldos-host: entrada suspeita ignorada: %s\n", e.name.c_str());
+            fprintf(stderr, "shieldos-host: suspicious entry ignored: %s\n", e.name.c_str());
             continue;
         }
         std::string p = dest + "/" + e.name;
@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--reset")) reset = true;
         else {
-            fprintf(stderr, "uso: %s [--zip shieldos.zip] [--data dir] [--reset]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--zip shieldos.zip] [--data dir] [--reset]\n", argv[0]);
             return 2;
         }
     }
@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
         if (system(cmd.c_str()) != 0) return 1;
     }
     if (stat((rootfs + "/etc/os-release").c_str(), &st) != 0) {
-        fprintf(stderr, "Instalando Shield OS a partir de %s ...\n", zip.c_str());
+        fprintf(stderr, "Installing Shield OS from %s ...\n", zip.c_str());
         if (!extract(zip, rootfs)) return 1;
     }
     mkdirs(priv);
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     userland_init();
     int r = kernel_boot(rootfs.c_str(), priv.c_str());
     if (r < 0) {
-        fprintf(stderr, "shieldos-host: falha no boot (%d)\n", r);
+        fprintf(stderr, "shieldos-host: boot failed (%d)\n", r);
         return 1;
     }
     pthread_t th;
@@ -128,9 +128,9 @@ int main(int argc, char **argv) {
     int mode = kernel_wait();
     restore_tty();
     if (mode == K_POWER_REBOOT && isatty(0)) {
-        fprintf(stderr, "\nReiniciando...\n");
+        fprintf(stderr, "\nRestarting...\n");
         execv("/proc/self/exe", argv);
     }
-    fprintf(stderr, "\nShield OS desligado.\n");
+    fprintf(stderr, "\nShield OS is off.\n");
     return 0;
 }

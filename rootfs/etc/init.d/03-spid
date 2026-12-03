@@ -1,2 +1,2 @@
-# spid: instala os pacotes base no primeiro boot e confere a integridade
+# spid: installs the base packages on first boot and checks integrity
 spi preinstall && spi verify --all --quiet

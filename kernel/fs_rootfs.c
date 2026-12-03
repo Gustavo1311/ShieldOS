@@ -1,7 +1,7 @@
 /*
- * Shield OS - backend "rootfs": a arvore extraida do zip, guardada na area
- * privada do app. Todo caminho passa por uma jaula (realpath) que impede
- * escapar do diretorio raiz, mesmo com links simbolicos.
+ * Shield OS - "rootfs" backend: the tree extracted from the zip, kept in the private
+ * area of the app. Every path goes through a jail (realpath) that prevents
+ * escaping from the root directory, even with symbolic links.
  */
 #include "kinternal.h"
 #include <stdio.h>
@@ -32,7 +32,7 @@ static int inside(rootfs_t *r, const char *real) {
     return strncmp(real, r->root, r->rootlen) == 0 && (real[r->rootlen] == 0 || real[r->rootlen] == '/');
 }
 
-/* monta o caminho do hospedeiro e confirma que esta dentro da jaula */
+/* builds the host path and confirms it is inside the jail */
 static int host_path(mount_t *m, const char *rel, char *out) {
     rootfs_t *r = (rootfs_t *)m->priv;
     char real[PATH_MAX];
@@ -41,7 +41,7 @@ static int host_path(mount_t *m, const char *rel, char *out) {
     if (realpath(out, real)) {
         if (!inside(r, real)) return -EACCES;
     } else {
-        /* nao existe: confere o diretorio pai */
+        /* does not exist: checks the parent directory */
         char parent[KPATH * 2];
         char *slash;
         snprintf(parent, sizeof parent, "%s", out);

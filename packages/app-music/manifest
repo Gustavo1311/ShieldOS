@@ -1,7 +1,7 @@
 name=app-music
 version=1.0.@BUILD@
 title=Música
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Toca músicas, mesmo com a tela apagada
 relocatable=yes

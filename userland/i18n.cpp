@@ -1,4 +1,4 @@
-// Shield OS - idioma dos comandos. O texto em portugues e a chave.
+// Shield OS - language of the commands. The Portuguese text is the key.
 #include "ulib.h"
 #include <atomic>
 #include <string>

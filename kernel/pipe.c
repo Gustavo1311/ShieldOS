@@ -1,4 +1,4 @@
-/* Shield OS - pipes entre processos (buffer circular com bloqueio). */
+/* Shield OS - pipes between processes (circular buffer with blocking). */
 #include "kinternal.h"
 #include <stdlib.h>
 #include <string.h>

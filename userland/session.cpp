@@ -1,6 +1,6 @@
-// Shield OS - sessao grafica.
-// A interface (Java) nunca fala direto com o nucleo: cada pedido chega aqui e roda
-// com a identidade de quem fez login, sujeito as mesmas permissoes de qualquer programa.
+// Shield OS - graphical session.
+// The interface (Java) never talks directly to the kernel: each request arrives here and runs
+// with the identity of whoever logged in, under the same permissions as any program.
 #include "session.h"
 #include "appwin.h"
 #include "ulib.h"
@@ -19,7 +19,7 @@ namespace {
 int term_pid = 0;
 std::map<int64_t, int> programs;  // open windows of programs made with Shield Tools
 
-// "title.en" no manifesto quando o sistema esta em ingles
+// "title.en" in the manifest when the system is in English
 std::string local(const spi::Manifest &m, const std::string &key) {
     std::string t = m.get(key + "." + u::locale());
     return t.empty() ? m.get(key) : t;
@@ -43,7 +43,7 @@ std::vector<std::string> normal_users() {
     return v;
 }
 
-// confere a senha sem abrir a janela de 5 minutos do sudo para a sessao
+// checks the password without opening the 5 minute sudo window for the session
 int check_password(const std::string &user, const std::string &pass) {
     void *saved = ksession_root_begin();
     int r = sys_auth(user.c_str(), pass.c_str());
@@ -64,7 +64,7 @@ std::string strip_ansi(const std::string &s) {
     return o;
 }
 
-// roda um programa com entrada e saida por pipes (senhas nunca vao em argumentos)
+// runs a program with input and output through pipes (passwords never go in arguments)
 int capture(const std::vector<std::string> &argv, int uid, const std::string &input, std::string &out) {
     int in[2], po[2];
     if (argv.empty()) return -EINVAL;
@@ -95,7 +95,7 @@ int capture(const std::vector<std::string> &argv, int uid, const std::string &in
 
 void term_stop() {
     if (!term_pid) return;
-    // encerra o shell e tudo que nasceu dele
+    // ends the shell and everything born from it
     static proc_info_t pl[128];
     int n = sys_proclist(pl, 128);
     std::set<int> tree = {term_pid};
@@ -158,8 +158,8 @@ void logout() {
 
 const char *LAST_USER = "/etc/shield/last_user";
 
-// Desbloqueio por digital ou rosto: o Android so entrega o codigo depois de reconhecer a pessoa.
-// Aqui fica apenas o SHA-256 dele, por numero de conta. "weak" (rosto simples) nao inicia sessao.
+// Unlocking by fingerprint or face: Android only hands over the code after recognizing the person.
+// Only its SHA-256 stays here, by account number. "weak" (simple face) does not start a session.
 std::string bio_file(uint32_t uid, const std::string &kind) { return u::fmt("/etc/shield/bio/%u.", uid) + kind; }
 
 bool bio_check(const std::string &user, const std::string &kind, const std::string &token) {
@@ -264,10 +264,10 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
     const std::string &op = a[0];
     auto arg = [&](size_t i) { return i < a.size() ? a[i] : std::string(); };
 
-    // ----- antes do login -----
+    // ----- before login -----
     if (op == "state") {
         field(out, u::exists("/run/boot-complete") ? "1" : "0");
-        // primeiro quem usou por ultimo
+        // last used account first
         auto users = normal_users();
         std::string last;
         void *saved = ksession_root_begin();
@@ -278,7 +278,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         return 0;
     }
     if (op == "setup") {
-        // so existe enquanto nao ha nenhuma conta
+        // only exists while there is no account
         if (!normal_users().empty()) return -EPERM;
         if (arg(2).size() < 6) return -EINVAL;
         void *saved = ksession_root_begin();
@@ -293,13 +293,13 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
     if (op == "login") return login(arg(1), arg(2));
     if (op == "biologin") return arg(2).empty() ? -EACCES : login(arg(1), "", arg(2));
 
-    // ----- daqui em diante so com usuario autenticado -----
+    // ----- from here on only with an authenticated user -----
     if (!ksession_active()) return -EACCES;
     std::string me = u::username(sys_getuid());
 
     if (op == "unlock") return check_password(me, arg(1));
     if (op == "biounlock") return bio_check(me, arg(1), arg(2)) ? 0 : -EACCES;
-    if (op == "bioset") {  // ligar exige a senha; desligar (codigo vazio) nao
+    if (op == "bioset") {  // turning on requires the password; turning off (empty code) does not
         int r = arg(3).empty() ? 0 : check_password(me, arg(1));
         return r < 0 ? r : bio_set(arg(2), arg(3));
     }
@@ -336,13 +336,13 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         kstat_t st;
         int r = sys_stat(arg(1).c_str(), &st);
         if (r < 0) return r;
-        if (st.type == KT_CHR) return -EINVAL;  // dispositivos infinitos (/dev/zero)
+        if (st.type == KT_CHR) return -EINVAL;  // endless devices (/dev/zero)
         if (st.size > 4u * 1024 * 1024) return -EFBIG;
         return u::read_file(arg(1), out);
     }
     if (op == "write") return u::write_file(arg(1), arg(2), false, 0644);
     if (op == "fd" || op == "device") {
-        // fd <arquivo> [w]: descritor para arquivos grandes; device <nome>: confere e registra o uso do aparelho
+        // fd <file> [w]: descriptor for large files; device <name>: checks and records the use of the device
         bool dev = op == "device";
         if (dev && arg(1) != "camera" && arg(1) != "microphone") return -EINVAL;
         kstat_t st;
@@ -358,7 +358,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
     if (op == "run") return capture(std::vector<std::string>(a.begin() + std::min<size_t>(2, a.size()), a.end()), -1, arg(1), out);
     if (op == "adminok") return sys_auth_valid(sys_getuid()) ? 0 : -EACCES;
     if (op == "admin") {
-        // admin <senha ou vazio> <entrada> <comando...>: como o sudo, exige senha e grupo wheel
+        // admin <password or empty> <input> <command...>: like sudo, requires a password and the wheel group
         if (!arg(1).empty()) {
             if (sys_auth(me.c_str(), arg(1).c_str()) < 0) return -EACCES;
         } else if (!sys_auth_valid(sys_getuid())) {
@@ -393,7 +393,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         list_packages(out);
         return 0;
     }
-    if (op == "commands") {  // comandos que os pacotes instalaram
+    if (op == "commands") {  // commands installed by packages
         std::string db;
         u::read_file("/var/lib/spi/owners.db", db);
         for (auto &ln : u::split(db, '\n')) {
@@ -406,7 +406,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         }
         return 0;
     }
-    if (op == "pkginfo") {  // dados de um arquivo .spi para o assistente de instalacao
+    if (op == "pkginfo") {  // data of a .spi file for the installation assistant
         std::string blob, err;
         spi::Package p;
         int r = u::read_file(arg(1), blob);
@@ -423,7 +423,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         field(out, m.get("version"));
         return 0;
     }
-    if (op == "apps") {  // atalhos dos aplicativos com janela
+    if (op == "apps") {  // shortcuts of apps with a window
         std::vector<kdirent_t> ents;
         u::list_dir("/usr/share/applications", ents);
         for (auto &e : ents) {
@@ -435,13 +435,13 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         return 0;
     }
     if (op == "app") {
-        // app <id> <chave publica em hexadecimal>: devolve atalho e codigo, so se a
-        // assinatura conferir. A chave vem do APK, entao nem o root daqui consegue trocar.
+        // app <id> <public key in hexadecimal>: returns shortcut and code, only if the
+        // signature matches. The key comes from the APK, so not even root here can replace it.
         std::string id = arg(1), desk, dex, sig;
         uint8_t pk[32], s[64], msg[64];
         if (!spi::valid_pkg_name(id) || arg(2).size() != 64 || !spi::from_hex(arg(2), pk, 32)) return -EINVAL;
         int r = u::read_file("/usr/share/applications/" + id + ".app", desk);
-        // o pacote pode ter sido instalado em outra pasta
+        // the package may have been installed in another folder
         std::string base = "/usr", pre;
         if (u::read_file("/var/lib/spi/installed/app-" + id + ".prefix", pre) == 0 && !u::trim(pre).empty()) base = u::trim(pre);
         if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".dex", dex);

@@ -1,5 +1,5 @@
 /*
- * Shield OS - inicializacao e desligamento do nucleo.
+ * Shield OS - kernel startup and shutdown.
  */
 #include "kinternal.h"
 #include <stdio.h>

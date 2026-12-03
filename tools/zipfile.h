@@ -1,13 +1,13 @@
-// Shield OS - leitura e escrita de arquivos ZIP (metodo "stored", sem compressao).
-// O APK ja comprime os assets; aqui o importante e o formato ser lido pelo
-// java.util.zip do Android e pela versao host.
+// Shield OS - reading and writing of ZIP files ("stored" method, no compression).
+// The APK already compresses the assets; what matters here is that the format can be read by
+// java.util.zip on Android and by the host version.
 #pragma once
 #include <string>
 #include <vector>
 #include <cstdint>
 
 struct ZipEntry {
-    std::string name;  // diretorios terminam com '/'
+    std::string name;  // directories end with '/'
     std::string data;
     uint32_t mode = 0644;
     bool dir = false;

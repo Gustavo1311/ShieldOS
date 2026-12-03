@@ -1,7 +1,7 @@
 name=app-terminal
 version=1.0.@BUILD@
 title=Terminal
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Linha de comando do Shield OS
 relocatable=yes

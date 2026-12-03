@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Biblioteca de musicas. Quem toca e o Music, para continuar com a tela apagada. */
+/** Music library. Music does the playing, so it continues with the screen off. */
 public final class MusicApp extends ShellApp {
     private final Music music = Music.get(c);
     private final Map<String, Music.Track> known = new HashMap<>();
@@ -130,7 +130,7 @@ public final class MusicApp extends ShellApp {
         music.stop();
     }
 
-    // ---------------- biblioteca ----------------
+    // ---------------- library ----------------
 
     private static void find(String dir, List<String[]> into, boolean deep) {
         for (String[] x : Session.now("ls", dir).rows(5)) {
@@ -265,7 +265,7 @@ public final class MusicApp extends ShellApp {
         });
     }
 
-    // ---------------- tocando agora ----------------
+    // ---------------- now playing ----------------
 
     private void changed() {
         Music.Track t = music.track();
@@ -359,7 +359,7 @@ public final class MusicApp extends ShellApp {
         keys.addView(repeat);
         info.addView(times, Ui.wide(14));
         info.addView(keys, Ui.wide(8));
-        // em paisagem a capa fica ao lado
+        // in landscape the cover goes to the side
         LinearLayout all = new LinearLayout(c) {
             @Override
             protected void onMeasure(int w, int h) {

@@ -1,7 +1,7 @@
 name=app-vault
 version=1.0.@BUILD@
 title=Cofre
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Guarda arquivos cifrados
 relocatable=yes

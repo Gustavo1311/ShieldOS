@@ -1,7 +1,7 @@
 /*
- * Shield OS - sessao grafica.
- * Uma thread do frontend (Java) ganha a identidade do usuario autenticado; sem
- * isso, threads externas seriam tratadas como o proprio nucleo (root).
+ * Shield OS - graphical session.
+ * A frontend thread (Java) gets the identity of the authenticated user; without
+ * that, outside threads would be treated as the kernel itself (root).
  */
 #ifndef SHIELD_SESSION_H
 #define SHIELD_SESSION_H
@@ -12,18 +12,18 @@
 extern "C" {
 #endif
 
-/* liga o modo grafico (chamar antes de kernel_boot) */
+/* turns on graphical mode (call before kernel_boot) */
 void kernel_set_gui(int on);
 int sys_gui_mode(void);
 
-/* valem para a thread que chama */
+/* these apply to the calling thread */
 int ksession_open(uint32_t uid);
 void ksession_close(void);
 int ksession_active(void);
-/* trecho curto com credenciais de root para login e criacao da primeira conta */
+/* short section with root credentials for login and creation of the first account */
 void *ksession_root_begin(void);
 void ksession_root_end(void *saved);
-/* descritor do Android para um arquivo ja aberto com sys_open (as permissoes foram conferidas la).
+/* Android descriptor for a file already opened with sys_open (permissions were checked there).
    Arquivos que so existem na memoria (cofre, /tmp) saem como copia tambem na memoria, so para leitura. */
 int ksession_host_fd(int fd);
 

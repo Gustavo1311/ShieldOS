@@ -1,4 +1,4 @@
-// Shield OS - implementacao minima de ZIP (stored).
+// Shield OS - minimal implementation of ZIP (stored).
 #include "zipfile.h"
 #include <cstdio>
 #include <cstring>

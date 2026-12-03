@@ -1,13 +1,13 @@
-// Shield OS - formato de pacote .spi (Shield Package Installer) e arquivo SAR.
+// Shield OS - .spi package format (Shield Package Installer) and SAR archive.
 //
-// Layout do .spi (little-endian):
-//   "SPI1" | u16 versao(1) | u16 flags (1 = assinado) | u32 tam_manifesto | manifesto (texto chave=valor)
-//   | u64 tam_payload | payload (arquivo SAR) | sha256(tudo antes) [32] | chave publica [32] | assinatura ed25519 [64]
+// Layout of .spi (little-endian):
+//   "SPI1" | u16 version(1) | u16 flags (1 = signed) | u32 manifest_size | manifest (key=value text)
+//   | u64 payload_size | payload (SAR archive) | sha256(everything before) [32] | public key [32] | ed25519 signature [64]
 //
-// Layout do arquivo SAR (Shield ARchive), usado no payload e no cofre:
-//   "SAR1" | u32 quantidade | entradas: u8 tipo('f'/'d') | u32 modo | u16 tam_caminho | caminho | u64 tam | dados
+// Layout of the SAR archive (Shield ARchive), used in the payload and in the vault:
+//   "SAR1" | u32 count | entries: u8 type('f'/'d') | u32 mode | u16 path_size | path | u64 size | data
 //
-// Este modulo nao usa chamadas de sistema: e compartilhado com as ferramentas do host.
+// This module makes no system calls: it is shared with the host tools.
 #pragma once
 #include <string>
 #include <vector>
@@ -17,9 +17,9 @@
 namespace spi {
 
 struct Entry {
-    char type;  // 'f' arquivo, 'd' diretorio
+    char type;  // 'f' file, 'd' directory
     uint32_t mode;
-    std::string path;  // relativo, sem "/" inicial
+    std::string path;  // relative, without a leading "/"
     std::string data;
 };
 
@@ -43,7 +43,7 @@ struct Package {
     bool is_signed = false;
 };
 
-// sk64 pode ser nullptr (pacote nao assinado)
+// sk64 may be nullptr (unsigned package)
 std::string build(const std::string &manifest_raw, const std::string &payload, const uint8_t *sk64);
 bool parse(const std::string &blob, Package &pkg, std::string &err);
 

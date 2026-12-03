@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Shield OS - gera o shieldos.zip (sistema que o app baixa no primeiro uso).
-# Uso: tools/build_rootfs.sh [saida.zip] [arquivo_info] [url_de_download] [dir_dex] [build]
-#  arquivo_info: recebe "url=", "sha256=" e "size=" e vai dentro do APK,
-#  para o app baixar o zip e conferir que e exatamente este.
+# Shield OS - creates shieldos.zip (the system the app downloads on first use).
+# Usage: tools/build_rootfs.sh [output.zip] [info_file] [download_url] [dex_dir] [build]
+#  info_file: receives "url=", "sha256=" and "size=" and goes inside the APK,
+#  so the app can download the zip and check it is exactly this one.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,7 +22,7 @@ if [ -n "$INFO" ]; then
   mkdir -p "$(dirname "$INFO")"
   SHA="$(sha256sum "$OUT" | cut -d' ' -f1)"
   SIZE="$(wc -c < "$OUT" | tr -d ' ')"
-  # appkey: unica chave aceita para aplicativos com janela
+  # appkey: the only key accepted for apps with a window
   printf 'url=%s\nsha256=%s\nsize=%s\nappkey=%s\n' "$URL" "$SHA" "$SIZE" "$(cut -c1-64 "$ROOT/build/keys/shield-official.pub")" > "$INFO"
   echo "rootfs: $OUT ($SIZE bytes, sha256 $SHA)"
 fi

@@ -1,7 +1,7 @@
 /*
- * Shield OS - sistema de arquivos virtual (VFS).
- * Normaliza caminhos (impossivel sair da raiz com ".."), mantem a tabela de
- * montagem e despacha operacoes para o backend certo.
+ * Shield OS - virtual file system (VFS).
+ * Normalizes paths (impossible to leave the root with ".."), keeps the mount
+ * table and sends operations to the right backend.
  */
 #include "kinternal.h"
 #include <stdlib.h>
@@ -15,7 +15,7 @@ void vfs_init(void) {
     memset(mounts, 0, sizeof mounts);
 }
 
-/* junta cwd + path e resolve ".", ".." e barras repetidas. Resultado sempre absoluto. */
+/* joins cwd + path and resolves ".", ".." and repeated slashes. The result is always absolute. */
 int vfs_normalize(const char *cwd, const char *path, char *out) {
     char tmp[KPATH * 2];
     char *parts[256];
@@ -121,7 +121,7 @@ void vfs_unmount_all(void) {
     pthread_mutex_unlock(&mlock);
 }
 
-/* encontra a montagem de maior prefixo; rel recebe o resto do caminho ("/" no minimo) */
+/* finds the mount with the longest prefix; rel receives the rest of the path (at least "/") */
 mount_t *vfs_lookup(const char *abs, const char **rel) {
     int i;
     size_t best = 0;
@@ -205,7 +205,7 @@ void kfile_unref(kfile_t *f) {
     free(f);
 }
 
-/* leitura completa de um arquivo pelo nucleo, sem checagem de permissao */
+/* full read of a file by the kernel, without permission check */
 int vfs_read_all(const char *abs, char **out, size_t *len) {
     const char *rel;
     mount_t *m = vfs_lookup(abs, &rel);
@@ -243,7 +243,7 @@ int vfs_read_all(const char *abs, char **out, size_t *len) {
     return 0;
 }
 
-/* helpers para arquivos virtuais (conteudo gerado na abertura) */
+/* helpers for virtual files (content generated when opened) */
 int vbuf_set(kfile_t *f, const char *data, size_t len) {
     f->buf = (char *)malloc(len + 1);
     if (!f->buf) return -ENOMEM;

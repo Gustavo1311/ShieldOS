@@ -1,0 +1,77 @@
+SHIELD TOOLS - MAKE APPS FOR SHIELD OS
+
+  sudo spi install shield-tools      download the tools
+  shield-tools new counter           create a project (choose a template)
+  edit counter/main.shield           write the code
+  shield-tools run counter           compile and open it to test
+  shield-tools install counter       install it in the menu
+  shield-compiler counter            only compile, creating counter/build/app-counter.spi
+
+FIRST APP
+  app "Counter"
+  var total = 0
+
+  screen
+      text "Total: {total}"
+      button "Add"
+          total = total + 1
+      end
+  end
+
+  Every block finishes with "end". Text after # is a comment.
+  When something changes, the screen is drawn again by itself.
+
+ABOUT THE APP (at the beginning of the file)
+  app "Name"    icon "calculator"    color "blue"    version "1.0"    about "What it does"
+  Colors: blue teal green yellow orange red pink purple gray, or a code like "#3584E4"
+  Icons: activity archive battery calculator camera check copy download edit file flash folder
+  grid home info language location lock media mic moon music net package palette play plus
+  power repeat restart save search sensors settings shield shuffle speed sun terminal text
+  timer trash user users vibrator video
+
+VALUES
+  var price = 2.5                number
+  var name = "Ana"               text ("Hello {name}" shows the value)
+  var on = true                  true or false
+  var tasks = ["a", "b"]         list; tasks[1] is the first item
+  var nobody = nothing           empty
+  saved var total = 0            kept after the app is closed
+  Math: + - * / %      Compare: == != < > <= >=      Join: and or not
+
+SCREENS
+  screen                         the one that opens first
+  screen details "Details"       another one; "open details" shows it and "back" returns
+  text "..."                     title "..."              space
+  button "OK" ... end            what to do when tapped
+  input name "Your name"         the person types, and "name" receives it
+  switch on "Sound"              turns "on" to true or false
+  item "Milk" ... end            row of a list; the actions are optional
+  row ... end                    puts elements side by side
+  progress 40                    bar from 0 to 100
+
+ACTIONS
+  total = total + 1
+  add "milk" to tasks            remove 1 from tasks
+  if total > 10 ... else if total == 0 ... else ... end
+  repeat 3 ... end               while total < 10 ... end
+  for task in tasks ... end      for task at i in tasks ... end
+  for i from 1 to 10 ... end     "stop" leaves the loop, "skip" goes to the next one
+  start ... end                  when the app opens
+  every 1 ... end                every second, while the app is on the screen
+  function double(x)
+      return x * 2
+  end
+
+READY-MADE FUNCTIONS
+  Text    length upper lower trim contains(a, b) replace(a, old, new) split(a, ",") part(a, 1, 3)
+  Lists   length contains join(list, ", ") sort position(list, x) part(list, 1, 3)
+  Numbers number("12") round(x, 2) floor abs sqrt random(1, 6)
+  Time    time() date() seconds()
+  Phone   message("Hi") vibrate(200) location() battery()
+  Internet fetch("https://...") returns the text of the page (allow it first: sudo fw allow site)
+
+WHEN SOMETHING IS WRONG
+  The compiler shows the line, what the mistake means and how to fix it.
+
+ANOTHER PHONE
+  Take the .spi and your key ~/.spi/signing.pub. There: sudo spi trust signing.pub

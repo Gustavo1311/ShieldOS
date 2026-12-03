@@ -1,6 +1,6 @@
-// Shield OS - extract e zip: arquivos .zip, .tar e .tar.gz.
-// Arquivos baixados nao sao confiaveis: todos os nomes sao conferidos antes de gravar
-// qualquer coisa, ha limite de tamanho e nada existente e sobrescrito.
+// Shield OS - extract and zip: .zip, .tar and .tar.gz files.
+// Downloaded files are not trusted: all names are checked before anything is
+// written, there is a size limit and nothing that exists is overwritten.
 #include "ulib.h"
 #include "spi_format.h"
 #include <zlib.h>
@@ -20,7 +20,7 @@ struct Item {
     size_t off = 0, packed = 0;
     uint64_t size = 0;
     uint32_t crc = 0;
-    int method = 0;  // 0 sem compressao, 8 deflate
+    int method = 0;  // 0 uncompressed, 8 deflate
     bool check = false;
 };
 
@@ -30,7 +30,7 @@ uint32_t le(const std::string &s, size_t o, int n) {
     return v;
 }
 
-// tira "./" e barras sobrando; false se o nome tentar sair da pasta de destino
+// removes "./" and extra slashes; false if the name tries to leave the destination folder
 bool clean_name(std::string &n) {
     if (n.empty() || n[0] == '/') return false;
     std::string out;
@@ -42,7 +42,7 @@ bool clean_name(std::string &n) {
     return n.empty() || spi::safe_rel_path(n);
 }
 
-// descompacta em blocos; sink devolve false para parar
+// decompresses in blocks; sink returns false to stop
 int inflate_to(const std::string &s, size_t off, size_t len, int wbits, uint64_t limit,
                const std::function<bool(const char *, size_t)> &sink) {
     z_stream z;
@@ -63,7 +63,7 @@ int inflate_to(const std::string &s, size_t off, size_t len, int wbits, uint64_t
         else if (total > limit) err = -EFBIG;
         else if (u::interrupted()) err = -EINTR;
         else if (got && !sink(buf.data(), got)) err = -ENOSPC;
-        else if (!got && !z.avail_in && r != Z_STREAM_END) err = -EIO;  // truncado
+        else if (!got && !z.avail_in && r != Z_STREAM_END) err = -EIO;  // truncated
     }
     inflateEnd(&z);
     return err;
@@ -92,7 +92,7 @@ const char *list_zip(const std::string &s, std::vector<Item> &v) {
         if (flags & 1) return u::tr("arquivos com senha nao sao suportados");
         if (it.packed == 0xffffffffu || it.size == 0xffffffffu) return u::tr("arquivo grande demais");
         if (it.method != 0 && it.method != 8) return u::tr("metodo de compactacao nao suportado");
-        if ((mode & 0170000) == 0120000) continue;  // links simbolicos
+        if ((mode & 0170000) == 0120000) continue;  // symbolic links
         it.dir = !it.name.empty() && it.name.back() == '/';
         if ((uint64_t)loc + 30 > s.size() || le(s, loc, 4) != 0x04034b50) return kBad;
         it.off = (size_t)loc + 30 + le(s, loc + 26, 2) + le(s, loc + 28, 2);
@@ -123,7 +123,7 @@ bool is_tar(const std::string &s) {
 const char *list_tar(const std::string &s, std::vector<Item> &v) {
     std::string longname;
     for (size_t p = 0; p + 512 <= s.size();) {
-        if (!s[p]) return nullptr;  // blocos de zeros: fim
+        if (!s[p]) return nullptr;  // blocks of zeros: the end
         if (!is_tar(s.substr(p, 512))) return kBad;
         uint64_t size = octal(s, p + 124, 12);
         char type = s[p + 156];
@@ -211,7 +211,7 @@ int cmd_extract(int argc, char **argv) {
         r = inflate_to(s, 0, s.size(), 16 + MAX_WBITS, kMaxArchive, [&](const char *b, size_t n) { t.append(b, n); return true; });
         if (r < 0) why = r == -EFBIG ? u::tr("arquivo grande demais") : kBad;
         s.swap(t);
-        if (!why && !is_tar(s)) {  // .gz de um arquivo so
+        if (!why && !is_tar(s)) {  // .gz of a single file
             Item it;
             it.name = stem;
             it.size = it.packed = s.size();
@@ -229,7 +229,7 @@ int cmd_extract(int argc, char **argv) {
         u::err("extract: %s: %s\n", u::basename(file).c_str(), u::tr(why));
         return 1;
     }
-    // sempre numa pasta nova: nada existente e tocado, e um erro desfaz tudo
+    // always in a new folder: nothing that exists is touched, and an error undoes everything
     std::string dest = a.has('d') ? a.val('d') : free_name(u::join(u::dirname(file), stem), "");
     if (u::exists(dest)) r = -EEXIST;
     else r = u::mkdir_p(dest, 0755);
@@ -294,7 +294,7 @@ int cmd_zip(int argc, char **argv) {
         time_t t = (time_t)st.mtime;
         struct tm tm;
         localtime_r(&t, &tm);
-        std::string h;  // campos iguais no cabecalho local e no diretorio central
+        std::string h;  // fields that are the same in the local header and in the central directory
         put(h, 20, 2);
         put(h, 0x800, 2);
         put(h, (uint64_t)method, 2);

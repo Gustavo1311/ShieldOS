@@ -1,4 +1,4 @@
-/* Shield OS - estruturas internas do nucleo (nao exposto ao userland). */
+/* Shield OS - internal kernel structures (not exposed to the userland). */
 #ifndef SHIELD_KINTERNAL_H
 #define SHIELD_KINTERNAL_H
 
@@ -83,22 +83,22 @@ typedef struct kproc {
     char cwd[KPATH];
     char name[64];
     char cmdline[256];
-    char pkg[64];          /* rotulo de capacidade (pacote dono do programa) */
+    char pkg[64];          /* capability label (package that owns the program) */
     char exe[KPATH];       /* file this process was started from */
     kfile_t *fds[MAX_FDS];
     char *env[MAX_ENV];
     uint32_t umask;
-    volatile uint32_t pending;  /* sinais pendentes (bitmask) */
+    volatile uint32_t pending;  /* pending signals (bitmask) */
     uint32_t ignored;
     int killed;
     int exit_code;
     char state;            /* R, S, Z */
     int reaped_by_init;
-    int adopted;           /* thread externa (sessao grafica, desligamento) */
+    int adopted;           /* outside thread (graphical session, shutdown) */
     prog_main_t entry;
     int argc;
     char **argv;
-    uint32_t auth_uid;     /* usuario autenticado recentemente (sudo/su) */
+    uint32_t auth_uid;     /* recently authenticated user (sudo/su) */
     int64_t auth_time;
     int64_t start_time;
 } kproc_t;
@@ -107,14 +107,14 @@ typedef struct {
     char root[KPATH];
     char data[KPATH];
     int64_t boot_mono_ms;
-    volatile int power_state;  /* 0 rodando */
+    volatile int power_state;  /* 0 running */
     pthread_mutex_t power_lock;
     pthread_cond_t power_cond;
     int halted;
-    int gui;               /* interface grafica: init nao abre o login de texto */
+    int gui;               /* graphical interface: init does not open the text login */
     prog_resolver_t resolver;
     void (*shutdown_hook)(void);
-    /* configuracao de /boot/kernel.cfg */
+    /* settings from /boot/kernel.cfg */
     uint32_t pbkdf2_iterations;
     int auth_timeout;
     uint64_t tmpfs_max;
@@ -128,7 +128,7 @@ void klog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 size_t klog_dump(char *buf, size_t n);
 int64_t mono_ms(void);
 
-/* perm.c - metadados de permissao do rootfs */
+/* perm.c - permission metadata of the rootfs */
 int perm_init(const char *root);
 int perm_get(const char *path, uint32_t *uid, uint32_t *gid, uint32_t *mode);
 void perm_set(const char *path, uint32_t uid, uint32_t gid, uint32_t mode);
@@ -148,7 +148,7 @@ void vfs_unmount_all(void);
 kfile_t *kfile_new(int kind);
 void kfile_ref(kfile_t *f);
 void kfile_unref(kfile_t *f);
-int vfs_read_all(const char *abs, char **out, size_t *len); /* sem checar permissao (uso do nucleo) */
+int vfs_read_all(const char *abs, char **out, size_t *len); /* without checking permissions (kernel use) */
 
 /* backends */
 extern const fs_ops_t rootfs_ops;
@@ -164,7 +164,7 @@ int vbuf_set(kfile_t *f, const char *data, size_t len);
 /* proc.c */
 void proc_init(void);
 kproc_t *proc_current(void);
-kproc_t *proc_self(void);  /* atual ou processo do nucleo */
+kproc_t *proc_self(void);  /* current one or the kernel process */
 int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int argc, char **argv, const char *label);
 int proc_wait(int pid, int *status, int nohang);
 int proc_kill(int pid, int sig, int force);

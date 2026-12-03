@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Cria as chaves fixas (APK e pacotes .spi) e as guarda nos Secrets do repositorio no GitHub.
-# Pode rodar de novo: chaves que ja existem nao mudam. Guarde uma copia de ~/.shieldapp-signing: sem ela nao ha como
-# publicar atualizacoes que instalem por cima das versoes ja distribuidas.
+# Creates the fixed keys (APK and .spi packages) and stores them in the Secrets of the GitHub repository.
+# It can run again: existing keys do not change. Keep a copy of ~/.shieldapp-signing: without it there is no way
+# to publish updates that install over the versions already distributed.
 set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -17,7 +17,7 @@ fi
 base64 -w0 "$D/shield.p12" | gh secret set SHIELD_KEYSTORE_B64
 tr -d '\n' < "$D/pass.txt" | gh secret set SHIELD_KEYSTORE_PASS
 
-# chave Ed25519 dos pacotes: so ela assina aplicativos com janela
+# Ed25519 key of the packages: only it signs apps with a window
 if [ ! -f "$D/spi.key" ]; then
   openssl genpkey -algorithm ed25519 -outform DER -out "$D/ed.der"
   hex() { tail -c 32 | od -An -v -tx1 | tr -d ' \n'; }

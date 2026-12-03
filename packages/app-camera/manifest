@@ -1,7 +1,7 @@
 name=app-camera
 version=1.0.@BUILD@
 title=Câmera
-author=Equipe Shield OS
+author=Shield OS Team
 license=MIT
 description=Tira fotos e grava vídeos
 relocatable=yes
