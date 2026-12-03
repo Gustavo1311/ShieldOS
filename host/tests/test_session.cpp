@@ -104,6 +104,40 @@ int main(int argc, char **argv) {
     call({"ps"});
     check(out.find("sleep") == std::string::npos, "programas do terminal sao encerrados");
     check(call({"run", "segredo1\nnova-senha\nnova-senha\n", "passwd"}) == 0 && call({"unlock", "nova-senha"}) == 0, "troca de senha");
+    {
+        // digital e rosto: o sistema so confia no codigo guardado para a propria conta
+        std::string t1(32, 'a'), t2(32, 'b');
+        check(call({"biounlock", "strong", t1}) < 0, "biometria desligada nao abre nada");
+        check(call({"bioset", "errada", "strong", t1}) < 0 && call({"biounlock", "strong", t1}) < 0, "ligar a biometria exige a senha");
+        check(call({"bioset", "nova-senha", "strong", t1}) == 0 && call({"bioset", "nova-senha", "weak", t2}) == 0, "liga digital e rosto");
+        check(call({"biounlock", "strong", t1}) == 0 && call({"biounlock", "weak", t2}) == 0, "biometria desbloqueia");
+        check(call({"biounlock", "strong", t2}) < 0 && call({"biounlock", "strong", ""}) < 0 && call({"biounlock", "../1000.strong", t1}) < 0, "codigo errado recusado");
+        check(call({"read", "/etc/shield/bio/1000.strong"}) == -EACCES, "codigo guardado so o root le");
+        check(call({"accounts"}) == 0 && out == std::string("ana\0" "1\0" "bia\0" "0\0", 12), "lista contas e tipos");
+        check(call({"isadmin"}) == 0, "ana administra");
+        check(call({"logout"}) == 0 && call({"biologin", "ana", t2}) < 0, "rosto simples nao inicia sessao");
+        check(call({"biologin", "bia", t1}) < 0, "codigo de outra conta recusado");
+        check(call({"biologin", "ana", t1}) == 0 && call({"run", "", "whoami"}) == 0 && out == "ana\n", "digital inicia a sessao");
+        check(call({"bioset", "", "strong", ""}) == 0 && call({"biounlock", "strong", t1}) < 0, "desligar vale na hora");
+        // conta comum
+        check(call({"login", "bia", "segredo3"}) == 0 && call({"isadmin"}) == -EPERM, "conta comum entra");
+        call({"state"});
+        check(out.compare(0, 6, std::string("1\0bia\0", 6)) == 0, "ultima conta usada aparece primeiro");
+        check(call({"admin", "segredo3", "", "whoami"}) != 0, "conta comum nao administra nem com a propria senha");
+        check(call({"admin", "segredo3", "", "spi", "remove", "app-calculator"}) != 0 && call({"run", "", "spi", "remove", "app-calculator"}) != 0
+              && call({"exists", "/usr/lib/apps/calculator.dex"}) == 0, "conta comum nao remove aplicativo");
+        check(call({"run", "segredo3\n", "sudo", "whoami"}) != 0, "sudo recusa conta comum");
+        check(call({"write", "/usr/bin/x", "x"}) < 0 && call({"write", "/etc/profile", "x"}) < 0 && call({"write", "/bin/x", "x"}) < 0, "conta comum nao altera o sistema");
+        check(call({"ls", "/home/ana"}) == -EACCES, "nao le a pasta da administradora");
+        call({"write", "/tmp/da-bia", "x"});
+        // apagar contas
+        check(call({"login", "ana", "nova-senha"}) == 0, "volta para a administradora");
+        check(call({"admin", "nova-senha", "", "userdel", "-r", "ana"}) != 0, "unica administradora nao pode ser apagada");
+        check(call({"admin", "", "", "userdel", "-r", "bia"}) == 0 && call({"exists", "/home/bia"}) == -ENOENT, "apaga conta e arquivos");
+        check(call({"admin", "", "segredo4\nsegredo4\n", "useradd", "leo"}) == 0 && call({"run", "", "id", "leo"}) >= 0, "cria outra conta");
+        call({"read", "/etc/passwd"});
+        check(out.find("leo:x:1002:") != std::string::npos, "numero de conta apagada nao e reaproveitado");
+    }
     time_t t0 = time(nullptr);
     kernel_shutdown(K_POWER_HALT);
     kernel_wait();

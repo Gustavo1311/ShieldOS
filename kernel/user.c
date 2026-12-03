@@ -345,6 +345,19 @@ static void copy_skel(const char *home, uint32_t uid) {
     }
 }
 
+/* maior numero ja usado por uma conta apagada: uma conta nova nao pode herdar arquivos dela */
+#define LAST_UID "/etc/shield/last_uid"
+
+static uint32_t last_uid(void) {
+    char *data;
+    size_t len;
+    uint32_t v;
+    if (host_read_file(LAST_UID, &data, &len) < 0) return 0;
+    v = (uint32_t)strtoul(data, NULL, 10);
+    free(data);
+    return v < 60000 ? v : 0;
+}
+
 int user_add(const char *name, const char *password, int wheel) {
     kpasswd_t pw;
     maxuid_t m = {999};
@@ -355,7 +368,8 @@ int user_add(const char *name, const char *password, int wheel) {
     if (user_by_name(name, &pw) == 0) return -EEXIST;
     pthread_mutex_lock(&ulock);
     each_line("/etc/passwd", maxuid_cb, &m);
-    uid = m.max + 1;
+    uid = last_uid();
+    uid = (uid > m.max ? uid : m.max) + 1;
     snprintf(home, sizeof home, "/home/%s", name);
     snprintf(line, sizeof line, "%s:x:%u:%u:%s:%s:/bin/sh", name, uid, uid, name, home);
     rewrite("/etc/passwd", NULL, NULL, line);
@@ -381,6 +395,7 @@ int user_add(const char *name, const char *password, int wheel) {
 
 typedef struct {
     const char *name;
+    int others;
 } del_t;
 
 static const char *del_fn(const char *line, void *ctx, char *buf, size_t n) {
@@ -404,12 +419,33 @@ static const char *delmem_fn(const char *line, void *ctx, char *buf, size_t n) {
     return buf;
 }
 
+static int other_admin_cb(char *line, void *ctx) {
+    del_t *d = (del_t *)ctx;
+    char *f[4], *save = NULL, *m;
+    if (split(line, ':', f, 4) < 4 || strcmp(f[0], "wheel") != 0) return 0;
+    for (m = strtok_r(f[3], ",", &save); m; m = strtok_r(NULL, ",", &save))
+        if (strcmp(m, d->name) != 0) d->others++;
+    return 1;
+}
+
 int user_del(const char *name) {
     kpasswd_t pw;
-    del_t d = {name};
+    del_t d = {name, 0};
+    char num[16];
     if (user_by_name(name, &pw) < 0) return -ENOENT;
     if (pw.uid == 0) return -EPERM;
+    if (user_in_group(name, "wheel")) {
+        pthread_mutex_lock(&ulock);
+        each_line("/etc/group", other_admin_cb, &d);
+        pthread_mutex_unlock(&ulock);
+        if (!d.others) return -EBUSY; /* sem administrador ninguem mais mudaria o sistema */
+    }
     pthread_mutex_lock(&ulock);
+    if (pw.uid > last_uid()) {
+        snprintf(num, sizeof num, "%u\n", pw.uid);
+        host_write_file(LAST_UID, num, strlen(num), 0);
+        perm_set(LAST_UID, 0, 0, 0644);
+    }
     rewrite("/etc/passwd", del_fn, &d, NULL);
     rewrite("/etc/shadow", del_fn, &d, NULL);
     rewrite("/etc/group", del_fn, &d, NULL);

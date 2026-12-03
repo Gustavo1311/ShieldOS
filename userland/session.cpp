@@ -140,13 +140,66 @@ void logout() {
     ksession_close();
 }
 
-int login(const std::string &user, const std::string &pass) {
+const char *LAST_USER = "/etc/shield/last_user";
+
+// Desbloqueio por digital ou rosto: o Android so entrega o codigo depois de reconhecer a pessoa.
+// Aqui fica apenas o SHA-256 dele, por numero de conta. "weak" (rosto simples) nao inicia sessao.
+std::string bio_file(uint32_t uid, const std::string &kind) { return u::fmt("/etc/shield/bio/%u.", uid) + kind; }
+
+bool bio_check(const std::string &user, const std::string &kind, const std::string &token) {
+    kpasswd_t pw;
+    std::string want;
+    if (token.size() != 32 || (kind != "strong" && kind != "weak")) return false;
+    if (sys_getpwnam(user.c_str(), &pw) < 0) return false;
+    void *saved = ksession_root_begin();
+    u::read_file(bio_file(pw.uid, kind), want);
+    std::string got = u::sha256_hex(token);
+    unsigned diff = want.size() != got.size();
+    for (size_t i = 0; !diff && i < got.size(); i++) diff |= (unsigned)(want[i] ^ got[i]);
+    sys_audit(diff ? "bio.fail" : "bio.ok", ("user=" + user).c_str());
+    ksession_root_end(saved);
+    return !diff;
+}
+
+int bio_set(const std::string &kind, const std::string &token) {
+    if (kind != "strong" && kind != "weak") return -EINVAL;
+    if (!token.empty() && token.size() != 32) return -EINVAL;
+    uint32_t uid = sys_getuid();
+    void *saved = ksession_root_begin();
+    int r = 0;
+    if (token.empty()) {
+        sys_unlink(bio_file(uid, kind).c_str());
+    } else {
+        sys_mkdir("/etc/shield/bio", 0700);
+        r = u::write_file(bio_file(uid, kind), u::sha256_hex(token), false, 0600);
+    }
+    sys_audit(token.empty() ? "bio.off" : "bio.on", u::fmt("uid=%u kind=%s", uid, kind.c_str()).c_str());
+    ksession_root_end(saved);
+    return r < 0 ? r : 0;
+}
+
+bool is_admin(const std::string &user) {
+    std::string data;
+    u::read_file("/etc/group", data);
+    for (auto &ln : u::split(data, '\n')) {
+        auto f = u::split(ln, ':', false);
+        if (f.size() < 4 || f[0] != "wheel") continue;
+        auto m = u::split(f[3], ',');
+        return std::find(m.begin(), m.end(), user) != m.end();
+    }
+    return false;
+}
+
+int login(const std::string &user, const std::string &pass, const std::string &token = "") {
     kpasswd_t pw;
     auto users = normal_users();
     if (std::find(users.begin(), users.end(), user) == users.end()) return -EACCES;
-    int r = check_password(user, pass);
+    int r = token.empty() ? check_password(user, pass) : bio_check(user, "strong", token) ? 0 : -EACCES;
     if (r < 0) return r;
     logout();
+    void *saved = ksession_root_begin();
+    u::write_file(LAST_USER, user + "\n");
+    ksession_root_end(saved);
     if (sys_getpwnam(user.c_str(), &pw) < 0) return -EACCES;
     r = ksession_open(pw.uid);
     if (r < 0) return r;
@@ -198,7 +251,14 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
     // ----- antes do login -----
     if (op == "state") {
         field(out, u::exists("/run/boot-complete") ? "1" : "0");
-        for (auto &n : normal_users()) field(out, n);
+        // primeiro quem usou por ultimo
+        auto users = normal_users();
+        std::string last;
+        void *saved = ksession_root_begin();
+        u::read_file(LAST_USER, last);
+        ksession_root_end(saved);
+        std::stable_partition(users.begin(), users.end(), [&](const std::string &n) { return n == u::trim(last); });
+        for (auto &n : users) field(out, n);
         return 0;
     }
     if (op == "setup") {
@@ -215,12 +275,26 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         return r < 0 ? r : 0;
     }
     if (op == "login") return login(arg(1), arg(2));
+    if (op == "biologin") return arg(2).empty() ? -EACCES : login(arg(1), "", arg(2));
 
     // ----- daqui em diante so com usuario autenticado -----
     if (!ksession_active()) return -EACCES;
     std::string me = u::username(sys_getuid());
 
     if (op == "unlock") return check_password(me, arg(1));
+    if (op == "biounlock") return bio_check(me, arg(1), arg(2)) ? 0 : -EACCES;
+    if (op == "bioset") {  // ligar exige a senha; desligar (codigo vazio) nao
+        int r = arg(3).empty() ? 0 : check_password(me, arg(1));
+        return r < 0 ? r : bio_set(arg(2), arg(3));
+    }
+    if (op == "isadmin") return sys_in_group("wheel") ? 0 : -EPERM;
+    if (op == "accounts") {
+        for (auto &n : normal_users()) {
+            field(out, n);
+            field(out, is_admin(n) ? "1" : "0");
+        }
+        return 0;
+    }
     if (op == "logout") {
         logout();
         return 0;

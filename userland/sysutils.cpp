@@ -262,16 +262,43 @@ int cmd_useradd(int argc, char **argv) {
 
 int cmd_userdel(int argc, char **argv) {
     if (need_root("userdel")) return 1;
-    if (argc < 2) {
-        u::err("uso: userdel nome\n");
+    u::Args a(argc, argv);
+    if (a.pos.empty()) {
+        u::err("uso: userdel [-r] nome   (-r = apaga tambem os arquivos)\n");
         return 2;
     }
-    int r = sys_userdel(argv[1]);
-    if (r < 0) {
-        u::err("userdel: %s\n", u::strerr(r).c_str());
+    std::string name = a.pos[0];
+    kpasswd_t pw;
+    if (sys_getpwnam(name.c_str(), &pw) < 0) {
+        u::err("userdel: %s\n", u::strerr(-ENOENT).c_str());
         return 1;
     }
-    u::out("usuario %s removido (a pasta /home/%s foi mantida)\n", argv[1], argv[1]);
+    int r = sys_userdel(name.c_str());
+    if (r < 0) {
+        u::err("userdel: %s\n", r == -EBUSY ? u::tr("e a unica conta administradora") : u::strerr(r).c_str());
+        return 1;
+    }
+    for (const char *k : {"strong", "weak"}) sys_unlink(u::fmt("/etc/shield/bio/%u.%s", pw.uid, k).c_str());
+    if (a.has('r')) {
+        std::string home = "/home/" + name;
+        // programas instalados dentro da pasta saem pelo instalador, para nao sobrar registro
+        std::vector<kdirent_t> ents;
+        u::list_dir("/var/lib/spi/installed", ents);
+        for (auto &e : ents) {
+            std::string f = e.name, p;
+            if (!u::ends_with(f, ".prefix")) continue;
+            u::read_file("/var/lib/spi/installed/" + f, p);
+            if (u::starts_with(u::trim(p) + "/", home + "/")) u::run({"spi", "remove", f.substr(0, f.size() - 7)}, -1, -1, -1, -1);
+        }
+        r = u::remove_tree(home);
+        if (r < 0 && r != -ENOENT) {
+            u::err("userdel: %s: %s\n", home.c_str(), u::strerr(r).c_str());
+            return 1;
+        }
+        u::out("usuario %s e seus arquivos removidos\n", name.c_str());
+        return 0;
+    }
+    u::out("usuario %s removido (a pasta /home/%s foi mantida)\n", name.c_str(), name.c_str());
     return 0;
 }
 
