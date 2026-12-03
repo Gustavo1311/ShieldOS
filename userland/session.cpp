@@ -1,0 +1,310 @@
+// Shield OS - sessao grafica.
+// A interface (Java) nunca fala direto com o nucleo: cada pedido chega aqui e roda
+// com a identidade de quem fez login, sujeito as mesmas permissoes de qualquer programa.
+#include "session.h"
+#include "ulib.h"
+#include "spi_format.h"
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <set>
+
+extern "C" {
+#include "shield/session.h"
+}
+
+namespace {
+
+int term_pid = 0;
+
+void field(std::string &o, const std::string &s) {
+    o += s;
+    o += '\0';
+}
+
+std::vector<std::string> normal_users() {
+    std::string data;
+    std::vector<std::string> v;
+    u::read_file("/etc/passwd", data);
+    for (auto &ln : u::split(data, '\n')) {
+        auto f = u::split(ln, ':', false);
+        if (f.size() < 3) continue;
+        long uid = atol(f[2].c_str());
+        if (uid >= 1000 && uid < 60000) v.push_back(f[0]);
+    }
+    return v;
+}
+
+// confere a senha sem abrir a janela de 5 minutos do sudo para a sessao
+int check_password(const std::string &user, const std::string &pass) {
+    void *saved = ksession_root_begin();
+    int r = sys_auth(user.c_str(), pass.c_str());
+    ksession_root_end(saved);
+    return r;
+}
+
+std::string strip_ansi(const std::string &s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\033' && i + 1 < s.size() && s[i + 1] == '[') {
+            i += 2;
+            while (i < s.size() && !(s[i] >= 0x40 && s[i] <= 0x7e)) i++;
+            continue;
+        }
+        o += s[i];
+    }
+    return o;
+}
+
+// roda um programa com entrada e saida por pipes (senhas nunca vao em argumentos)
+int capture(const std::vector<std::string> &argv, int uid, const std::string &input, std::string &out) {
+    int in[2], po[2];
+    if (argv.empty()) return -EINVAL;
+    if (sys_pipe(in) < 0) return -EMFILE;
+    if (sys_pipe(po) < 0) {
+        sys_close(in[0]);
+        sys_close(in[1]);
+        return -EMFILE;
+    }
+    int pid = u::spawn(argv, uid, in[0], po[1], po[1], 0);
+    sys_close(in[0]);
+    sys_close(po[1]);
+    if (pid < 0) {
+        sys_close(in[1]);
+        sys_close(po[0]);
+        out = u::strerr(pid);
+        return pid;
+    }
+    if (!input.empty()) sys_write(in[1], input.data(), input.size());
+    sys_close(in[1]);
+    u::read_fd_all(po[0], out);
+    sys_close(po[0]);
+    out = strip_ansi(out);
+    int st = 0;
+    int r = sys_waitpid(pid, &st, 0);
+    return r < 0 ? r : st;
+}
+
+void term_stop() {
+    if (!term_pid) return;
+    // encerra o shell e tudo que nasceu dele
+    static proc_info_t pl[128];
+    int n = sys_proclist(pl, 128);
+    std::set<int> tree = {term_pid};
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (int i = 0; i < n; i++)
+            if (tree.count(pl[i].ppid) && tree.insert(pl[i].pid).second) grew = true;
+    }
+    for (int pid : tree) sys_kill(pid, K_SIGKILL);
+    for (int i = 0; i < 30; i++) {
+        int st;
+        if (sys_waitpid(term_pid, &st, 1) != 0) break;
+        sys_sleep_ms(50);
+    }
+    term_pid = 0;
+}
+
+bool term_alive() {
+    int st;
+    if (term_pid && sys_waitpid(term_pid, &st, 1) != 0) term_pid = 0;
+    return term_pid != 0;
+}
+
+int term_start() {
+    if (term_alive()) return 0;
+    int tty = sys_open("/dev/tty", K_O_RDWR, 0);
+    if (tty < 0) return tty;
+    int on = 1, off = 0;
+    sys_ioctl(tty, K_IOC_RAW, &off);
+    sys_ioctl(tty, K_IOC_ECHO, &on);
+    int pid = u::spawn({"sh", "-l"}, -1, tty, tty, tty, 0, "/bin/sh");
+    sys_close(tty);
+    if (pid < 0) return pid;
+    term_pid = pid;
+    sys_tcsetpgrp(pid);
+    return 0;
+}
+
+void logout() {
+    if (!ksession_active()) return;
+    term_stop();
+    vault_lock_user(sys_getuid(), true);
+    sys_audit("logout", "gui");
+    ksession_close();
+}
+
+int login(const std::string &user, const std::string &pass) {
+    kpasswd_t pw;
+    auto users = normal_users();
+    if (std::find(users.begin(), users.end(), user) == users.end()) return -EACCES;
+    int r = check_password(user, pass);
+    if (r < 0) return r;
+    logout();
+    if (sys_getpwnam(user.c_str(), &pw) < 0) return -EACCES;
+    r = ksession_open(pw.uid);
+    if (r < 0) return r;
+    for (int i = 0; i < 3; i++) sys_open("/dev/null", K_O_RDWR, 0);  // stdin, stdout, stderr
+    sys_audit("login.ok", "gui");
+    return 0;
+}
+
+void list_packages(std::string &out) {
+    std::set<std::string> have;
+    std::vector<kdirent_t> ents;
+    auto emit = [&](const spi::Manifest &m, const std::string &state) {
+        std::string granted;
+        u::read_file("/etc/spi/perms/" + m.get("name"), granted);
+        std::string g;
+        for (auto &p : u::split_ws(granted)) g += (g.empty() ? "" : ",") + p;
+        for (auto k : {"name", "version", "description", "author", "permissions"}) field(out, m.get(k));
+        field(out, g);
+        field(out, state);
+    };
+    u::list_dir("/var/lib/spi/installed", ents);
+    for (auto &e : ents) {
+        std::string raw, err;
+        spi::Manifest m;
+        if (!u::ends_with(e.name, ".manifest")) continue;
+        if (u::read_file(u::join("/var/lib/spi/installed", e.name), raw) < 0 || !spi::Manifest::parse(raw, m, err)) continue;
+        have.insert(m.get("name"));
+        emit(m, "installed");
+    }
+    ents.clear();
+    u::list_dir("/var/cache/spi", ents);
+    for (auto &e : ents) {
+        std::string blob, err;
+        spi::Package p;
+        if (!u::ends_with(e.name, ".spi")) continue;
+        if (u::read_file(u::join("/var/cache/spi", e.name), blob) < 0 || !spi::parse(blob, p, err)) continue;
+        if (have.insert(p.manifest.get("name")).second) emit(p.manifest, "available");
+    }
+}
+
+}  // namespace
+
+int session_call(const std::vector<std::string> &a, std::string &out) {
+    if (a.empty()) return -EINVAL;
+    const std::string &op = a[0];
+    auto arg = [&](size_t i) { return i < a.size() ? a[i] : std::string(); };
+
+    // ----- antes do login -----
+    if (op == "state") {
+        field(out, u::exists("/run/boot-complete") ? "1" : "0");
+        for (auto &n : normal_users()) field(out, n);
+        return 0;
+    }
+    if (op == "setup") {
+        // so existe enquanto nao ha nenhuma conta
+        if (!normal_users().empty()) return -EPERM;
+        if (arg(2).size() < 6) return -EINVAL;
+        void *saved = ksession_root_begin();
+        int r = sys_useradd(arg(1).c_str(), arg(2).c_str(), 1);
+        ksession_root_end(saved);
+        return r < 0 ? r : 0;
+    }
+    if (op == "login") return login(arg(1), arg(2));
+
+    // ----- daqui em diante so com usuario autenticado -----
+    if (!ksession_active()) return -EACCES;
+    std::string me = u::username(sys_getuid());
+
+    if (op == "unlock") return check_password(me, arg(1));
+    if (op == "logout") {
+        logout();
+        return 0;
+    }
+    if (op == "ls") {
+        std::vector<kdirent_t> ents;
+        int r = u::list_dir(arg(1), ents);
+        if (r < 0) return r;
+        for (auto &e : ents) {
+            kstat_t st;
+            memset(&st, 0, sizeof st);
+            st.type = e.type;
+            sys_stat(u::join(arg(1), e.name).c_str(), &st);
+            field(out, e.name);
+            field(out, e.type == KT_DIR ? "d" : e.type == KT_CHR ? "c" : "f");
+            field(out, std::to_string((unsigned long long)st.size));
+            field(out, std::to_string((long long)st.mtime));
+            field(out, u::mode_string(st.type, st.mode) + " " + u::username(st.uid));
+        }
+        return 0;
+    }
+    if (op == "read") {
+        kstat_t st;
+        int r = sys_stat(arg(1).c_str(), &st);
+        if (r < 0) return r;
+        if (st.type == KT_CHR) return -EINVAL;  // dispositivos infinitos (/dev/zero)
+        if (st.size > 4u * 1024 * 1024) return -EFBIG;
+        return u::read_file(arg(1), out);
+    }
+    if (op == "write") return u::write_file(arg(1), arg(2), false, 0644);
+    if (op == "exists") return u::exists(arg(1)) ? 0 : -ENOENT;
+    if (op == "run") return capture(std::vector<std::string>(a.begin() + std::min<size_t>(2, a.size()), a.end()), -1, arg(1), out);
+    if (op == "adminok") return sys_auth_valid(sys_getuid()) ? 0 : -EACCES;
+    if (op == "admin") {
+        // admin <senha ou vazio> <entrada> <comando...>: como o sudo, exige senha e grupo wheel
+        if (!arg(1).empty()) {
+            if (sys_auth(me.c_str(), arg(1).c_str()) < 0) return -EACCES;
+        } else if (!sys_auth_valid(sys_getuid())) {
+            return -EACCES;
+        }
+        return capture(std::vector<std::string>(a.begin() + std::min<size_t>(3, a.size()), a.end()), 0, arg(2), out);
+    }
+    if (op == "ps") {
+        static proc_info_t pl[128];
+        int n = sys_proclist(pl, 128);
+        for (int i = 0; i < n; i++) {
+            if (pl[i].state == 'Z') continue;
+            field(out, std::to_string(pl[i].pid));
+            field(out, pl[i].name);
+            field(out, u::username(pl[i].uid));
+            field(out, pl[i].cmdline);
+        }
+        return 0;
+    }
+    if (op == "disk") {
+        mount_info_t mi[32];
+        int n = sys_getmounts(mi, 32);
+        for (int i = 0; i < n; i++) {
+            if (!mi[i].total) continue;
+            field(out, mi[i].path);
+            field(out, std::to_string((unsigned long long)mi[i].used));
+            field(out, std::to_string((unsigned long long)mi[i].total));
+        }
+        return 0;
+    }
+    if (op == "packages") {
+        list_packages(out);
+        return 0;
+    }
+    if (op == "commands") {  // comandos que os pacotes instalaram
+        std::string db;
+        u::read_file("/var/lib/spi/owners.db", db);
+        for (auto &ln : u::split(db, '\n')) {
+            size_t sp = ln.find(' ');
+            if (sp == std::string::npos || !u::starts_with(ln.substr(sp + 1), "/usr/bin/")) continue;
+            field(out, u::basename(ln.substr(sp + 1)));
+            field(out, ln.substr(0, sp));
+        }
+        return 0;
+    }
+    if (op == "vault") {
+        std::string home = u::home();
+        mount_info_t mi[32];
+        int n = sys_getmounts(mi, 32);
+        bool open = false;
+        for (int i = 0; i < n; i++) open |= home + "/Vault" == mi[i].path;
+        field(out, u::exists(home + "/.vault") ? "1" : "0");
+        field(out, open ? "1" : "0");
+        return 0;
+    }
+    if (op == "term_start") return term_start();
+    if (op == "term_alive") return term_alive() ? 0 : -ESRCH;
+    if (op == "term_stop") {
+        term_stop();
+        return 0;
+    }
+    return -ENOSYS;
+}

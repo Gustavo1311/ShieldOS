@@ -32,9 +32,16 @@ target_include_directories(test_crypto PRIVATE ${SHIELD_CPP}/kernel/include)
 add_executable(test_spi tests/test_spi.cpp)
 target_link_libraries(test_spi shield_toolcore)
 
+add_executable(test_session tests/test_session.cpp ${SHIELD_CPP}/hal/hal_host.c)
+target_include_directories(test_session PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../tools)
+target_link_libraries(test_session shieldos shield_toolcore Threads::Threads)
+
 enable_testing()
 add_test(NAME crypto COMMAND test_crypto)
 add_test(NAME spi_format COMMAND test_spi)
 add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh
          $<TARGET_FILE:shieldos-host> $<TARGET_FILE:mkrootfs> ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_BINARY_DIR}/systest)
 set_tests_properties(system PROPERTIES TIMEOUT 300)
+add_test(NAME session COMMAND test_session ${CMAKE_BINARY_DIR}/systest/shieldos.zip ${CMAKE_BINARY_DIR}/sessiontest)
+set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
+set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)

@@ -93,6 +93,7 @@ typedef struct kproc {
     int exit_code;
     char state;            /* R, S, Z */
     int reaped_by_init;
+    int adopted;           /* thread externa (sessao grafica, desligamento) */
     prog_main_t entry;
     int argc;
     char **argv;
@@ -109,6 +110,7 @@ typedef struct {
     pthread_mutex_t power_lock;
     pthread_cond_t power_cond;
     int halted;
+    int gui;               /* interface grafica: init nao abre o login de texto */
     prog_resolver_t resolver;
     void (*shutdown_hook)(void);
     /* configuracao de /boot/kernel.cfg */
@@ -176,6 +178,8 @@ int fd_install(kproc_t *p, kfile_t *f);
 kfile_t *fd_get(kproc_t *p, int fd);
 kproc_t *proc_adopt(const char *name);
 void proc_release(kproc_t *p);
+kproc_t *proc_adopt_user(const char *name, uint32_t uid);
+void proc_set_current(kproc_t *p);
 const char *env_get(kproc_t *p, const char *name);
 int env_set(kproc_t *p, const char *name, const char *value);
 int env_unset(kproc_t *p, const char *name);

@@ -352,7 +352,7 @@ int proc_kill(int pid, int sig, int force) {
             pthread_mutex_unlock(&plock);
             return -EPERM;
         }
-        if (pid == 1) {
+        if (pid == 1 || t->adopted) {
             pthread_mutex_unlock(&plock);
             return -EPERM;
         }
@@ -457,7 +457,7 @@ int proc_count(void) {
     int i, n = 0;
     pthread_mutex_lock(&plock);
     for (i = 0; i < MAX_PROCS; i++)
-        if (procs[i].used && procs[i].state != 'Z') n++;
+        if (procs[i].used && !procs[i].adopted && procs[i].state != 'Z') n++;
     pthread_mutex_unlock(&plock);
     return n;
 }
@@ -477,6 +477,7 @@ kproc_t *proc_adopt(const char *name) {
         memset(p, 0, sizeof *p);
         p->used = 1;
         p->pid = next_pid++;
+        p->adopted = 1;
         p->ppid = 0;
         p->pgid = p->pid;
         p->state = 'R';
@@ -509,4 +510,26 @@ void proc_release(kproc_t *p) {
     pthread_cond_broadcast(&pcond);
     pthread_mutex_unlock(&plock);
     if (t_cur == p) t_cur = NULL;
+}
+
+void proc_set_current(kproc_t *p) { t_cur = p; }
+
+/* registra a thread atual como processo de um usuario comum (sessao grafica) */
+kproc_t *proc_adopt_user(const char *name, uint32_t uid) {
+    kpasswd_t pw;
+    kproc_t *p;
+    if (user_by_uid(uid, &pw) < 0) return NULL;
+    p = proc_adopt(name);
+    if (!p) return NULL;
+    env_set(p, "HOME", pw.home);
+    env_set(p, "USER", pw.name);
+    env_set(p, "LOGNAME", pw.name);
+    env_set(p, "SHELL", pw.shell);
+    env_set(p, "TERM", "xterm-256color");
+    snprintf(p->cwd, sizeof p->cwd, "%s", pw.home);
+    p->umask = 077;
+    p->ngroups = user_groups(pw.name, pw.gid, p->groups, MAX_GROUPS);
+    p->gid = pw.gid;
+    p->uid = uid;
+    return p;
 }

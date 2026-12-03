@@ -1,5 +1,8 @@
 // Shield OS - init (PID 1) e login.
 #include "ulib.h"
+extern "C" {
+#include "shield/session.h"
+}
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
@@ -43,6 +46,13 @@ int cmd_init(int, char **) {
         else u::out("[" C_RED "FALHA" C_RESET "] %s (codigo %d)\n", pretty.c_str(), st);
     }
     u::out("\n");
+
+    if (sys_gui_mode()) {
+        // a interface grafica cuida do login; o init so mantem o sistema de pe
+        u::write_file("/run/boot-complete", "1\n");
+        while (!sys_interrupted()) sys_sleep_ms(60000);
+        return 0;
+    }
 
     for (;;) {
         if (sys_interrupted()) break;

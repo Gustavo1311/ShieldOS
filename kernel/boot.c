@@ -63,10 +63,12 @@ int kernel_boot(const char *rootfs_dir, const char *data_dir) {
     int pid;
     prog_resolver_t resolver = g_kernel.resolver;
     void (*hook)(void) = g_kernel.shutdown_hook;
+    int gui = g_kernel.gui;
 
     memset(&g_kernel, 0, sizeof g_kernel);
     g_kernel.resolver = resolver;
     g_kernel.shutdown_hook = hook;
+    g_kernel.gui = gui;
     g_kernel.boot_mono_ms = mono_ms();
     pthread_mutex_init(&g_kernel.power_lock, NULL);
     pthread_cond_init(&g_kernel.power_cond, NULL);
