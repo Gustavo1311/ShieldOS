@@ -5,6 +5,8 @@
 #include <map>
 #include <cstdint>
 #include <cstdarg>
+#include <cctype>
+#include <cstddef>
 
 extern "C" {
 #include "shield/syscall.h"

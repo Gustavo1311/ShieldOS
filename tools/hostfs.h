@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <cstdint>
 
 namespace hostfs {
 
