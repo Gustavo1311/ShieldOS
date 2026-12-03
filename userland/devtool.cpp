@@ -23,6 +23,38 @@ bool take(const std::string &s, size_t &i, std::string &out) {
     return true;
 }
 
+// breaks long lines between words; lines of code (which start with spaces) stay as they are
+std::string wrap(const std::string &text, int width) {
+    std::string o;
+    for (auto &l : u::split(text, '\n', false)) {
+        if (!o.empty()) o += '\n';
+        int col = 0, at = 0;  // column of the last space, and where it is in "o"
+        size_t space = 0;
+        for (size_t i = 0; i < l.size(); i++) {
+            if (l[i] == '\033') {  // colors take no room
+                while (i < l.size() && l[i] != 'm') o += l[i++];
+                o += 'm';
+                continue;
+            }
+            if (((unsigned char)l[i] & 0xc0) != 0x80) col++;
+            if (l[i] == ' ') space = o.size(), at = col;
+            if (col > width && space && l.compare(0, 2, "  ")) {
+                if (space == o.size()) {
+                    o += '\n';
+                    col = 0;
+                    space = 0;
+                    continue;
+                }
+                o[space] = '\n';
+                col -= at;
+                space = 0;
+            }
+            o += l[i];
+        }
+    }
+    return o;
+}
+
 }  // namespace
 
 int cmd_devtool(int argc, char **argv) {
@@ -87,6 +119,8 @@ int cmd_devtool(int argc, char **argv) {
             return 1;
         }
     }
+    int size[2] = {0, 0};
+    if (sys_ioctl(1, K_IOC_WINSZ, size) >= 0 && size[0] > 20) text = wrap(text, size[0]);
     u::write_str(1, text);
     return atoi(status.c_str());
 }
