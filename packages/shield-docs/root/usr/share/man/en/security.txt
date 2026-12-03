@@ -5,6 +5,9 @@ SECURITY AND PRIVACY IN SHIELD OS
     - Unix permissions (owner/group/others, rwx, sticky bit) checked by the kernel.
     - PBKDF2-SHA256 passwords (100,000 iterations) and a delay against brute force.
     - Locked root account; administration through sudo (wheel group).
+    - Standard accounts cannot install, remove or change the system.
+    - Fingerprint and face: Android recognizes the person; the system only keeps the
+      SHA-256 of a random code. Administration and the vault still ask for the password.
     - Audit log /var/log/audit.log that no program can change.
 
   Data

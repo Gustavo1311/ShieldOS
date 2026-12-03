@@ -5,6 +5,9 @@ SEGURANCA E PRIVACIDADE NO SHIELD OS
     - Permissoes Unix (dono/grupo/outros, rwx, sticky bit) checadas pelo nucleo.
     - Senhas com PBKDF2-SHA256 (100.000 iteracoes) e atraso contra forca bruta.
     - Conta root bloqueada; administracao via sudo (grupo wheel).
+    - Contas comuns nao instalam, nao removem e nao mudam o sistema.
+    - Digital e rosto: o Android reconhece a pessoa; o sistema guarda so o SHA-256
+      de um codigo aleatorio. Administracao e cofre continuam pedindo a senha.
     - Log de auditoria /var/log/audit.log que nenhum programa consegue alterar.
     - Gerador aleatorio ChaCha20 semeado pelo hardware.
 
