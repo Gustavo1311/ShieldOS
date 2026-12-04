@@ -102,6 +102,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
     private void select(Tab t) {
         cur = t;
         term.setTab(t.tty);
+        term.requestFocus();
         strip.removeAllViews();
         stripScroll.setVisibility(tabs.size() > 1 ? android.view.View.VISIBLE : android.view.View.GONE);
         for (int i = 0; i < tabs.size(); i++) {
@@ -124,7 +125,7 @@ public final class TerminalApp extends ShellApp implements TerminalView.Callback
             });
             box.addView(close, new LinearLayout.LayoutParams(Theme.dp(40), Theme.dp(44)));
             strip.addView(box);
-            if (x == t) stripScroll.post(() -> stripScroll.requestChildFocus(strip, box));
+            if (x == t) stripScroll.post(() -> stripScroll.smoothScrollTo(box.getLeft(), 0));
         }
     }
 
