@@ -1,6 +1,6 @@
 SHIELD TOOLS - CRIAR APLICATIVOS PARA O SHIELD OS
 
-  sudo spi install shield-tools      baixar as ferramentas
+  spi install shield-tools           baixar as ferramentas
   shield-tools new contador          criar um projeto (escolha um modelo)
   edit contador/main.shield          escrever o código
   shield-tools run contador          compilar e abrir para testar

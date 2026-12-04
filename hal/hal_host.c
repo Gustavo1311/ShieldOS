@@ -16,7 +16,7 @@
 extern char g_host_data_dir[];
 extern int g_host_raw_tty;
 
-void hal_console_output(const char *data, size_t n) {
+void hal_console_output(int tty, const char *data, size_t n) {
     size_t i, start = 0;
     if (!g_host_raw_tty) {
         ssize_t r = write(1, data, n);
@@ -125,9 +125,9 @@ static int spill(const char *path, const char *data, size_t n) {
 }
 
 /* on the host the "release page" is a folder */
-int hal_pkg_fetch(const char *name, char **out, size_t *len) {
+int hal_pkg_fetch(const char *name, int build, char **out, size_t *len) {
     char path[4200];
-    snprintf(path, sizeof path, "%s/packages/%s.spi", g_host_data_dir, name);
+    snprintf(path, sizeof path, "%s/packages/%s.%s", g_host_data_dir, name, build ? "spi" : "idx");
     return slurp(path, out, len);
 }
 

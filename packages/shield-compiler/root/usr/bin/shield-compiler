@@ -1,8 +1,0 @@
-#!shsh
-# Compiles a project and packs the result as a signed .spi
-TOOL="$(dirname "$(dirname "$0")")/lib/apps/shield-compiler"
-"$TOOL" "$@" || exit 1
-DIR="$1"
-if [ ! -d "$DIR" ]; then DIR="$(dirname "$1")"; fi
-if [ ! -f ~/.spi/signing.key ]; then spi keygen > /dev/null || exit 1; fi
-spi build "$DIR/build/package" "$DIR/build/$(cat "$DIR/build/id").spi" || exit 1

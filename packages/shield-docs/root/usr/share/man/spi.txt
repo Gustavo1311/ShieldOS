@@ -1,8 +1,15 @@
 SPI - SHIELD PACKAGE INSTALLER
 
-  sudo spi install arquivo.spi   instala (ou: sudo spi install <nome>, que baixa se precisar)
-  sudo spi remove pacote         remove
-  spi list | spi search | spi info | spi files | spi verify
+  spi list repo         todos os pacotes do repositório e os instalados
+  spi search termo      busca no repositório
+  spi install nome      baixa e instala (ou: spi install arquivo.spi)
+  spi update            atualiza a lista do repositório
+  spi upgrade           instala as versões novas
+  spi remove pacote     remove
+  spi list | spi info | spi files | spi verify
+
+  Não precisa de senha quando o pacote é confiável e não muda partes do
+  sistema. Nos outros casos, use sudo.
 
   Criar um pacote:
     mkdir -p meupacote/root/usr/bin

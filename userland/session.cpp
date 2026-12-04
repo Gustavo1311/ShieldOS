@@ -16,7 +16,7 @@ extern "C" {
 
 namespace {
 
-int term_pid = 0;
+int terms[KTTYS];  // shell of each tab of the Terminal
 std::map<int64_t, int> programs;  // open windows of programs made with Shield Tools
 
 // "title.en" in the manifest when the system is in English
@@ -93,43 +93,43 @@ int capture(const std::vector<std::string> &argv, int uid, const std::string &in
     return r < 0 ? r : st;
 }
 
-void term_stop() {
-    if (!term_pid) return;
+void term_stop(int n) {
+    int &shell = terms[n];
+    if (!shell) return;
     // ends the shell and everything born from it
     static proc_info_t pl[128];
-    int n = sys_proclist(pl, 128);
-    std::set<int> tree = {term_pid};
+    int count = sys_proclist(pl, 128);
+    std::set<int> tree = {shell};
     for (bool grew = true; grew;) {
         grew = false;
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < count; i++)
             if (tree.count(pl[i].ppid) && tree.insert(pl[i].pid).second) grew = true;
     }
     for (int pid : tree) sys_kill(pid, K_SIGKILL);
     for (int i = 0; i < 30; i++) {
         int st;
-        if (sys_waitpid(term_pid, &st, 1) != 0) break;
+        if (sys_waitpid(shell, &st, 1) != 0) break;
         sys_sleep_ms(50);
     }
-    term_pid = 0;
+    shell = 0;
 }
 
-bool term_alive() {
+bool term_alive(int n) {
     int st;
-    if (term_pid && sys_waitpid(term_pid, &st, 1) != 0) term_pid = 0;
-    return term_pid != 0;
+    if (terms[n] && sys_waitpid(terms[n], &st, 1) != 0) terms[n] = 0;
+    return terms[n] != 0;
 }
 
-int term_start() {
-    if (term_alive()) return 0;
+int term_start(int n) {
+    if (term_alive(n)) return 0;
+    int r = ksession_tty(n, 1);
+    if (r < 0) return r;
     int tty = sys_open("/dev/tty", K_O_RDWR, 0);
     if (tty < 0) return tty;
-    int on = 1, off = 0;
-    sys_ioctl(tty, K_IOC_RAW, &off);
-    sys_ioctl(tty, K_IOC_ECHO, &on);
     int pid = u::spawn({"sh", "-l"}, -1, tty, tty, tty, 0, "/bin/sh");
     sys_close(tty);
     if (pid < 0) return pid;
-    term_pid = pid;
+    terms[n] = pid;
     sys_tcsetpgrp(pid);
     return 0;
 }
@@ -149,7 +149,7 @@ void program_stop(int64_t win) {
 
 void logout() {
     if (!ksession_active()) return;
-    term_stop();
+    for (int i = 0; i < KTTYS; i++) term_stop(i);
     while (!programs.empty()) program_stop(programs.begin()->first);
     vault_lock_user(sys_getuid(), true);
     sys_audit("logout", "gui");
@@ -493,11 +493,15 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         field(out, open ? "1" : "0");
         return 0;
     }
-    if (op == "term_start") return term_start();
-    if (op == "term_alive") return term_alive() ? 0 : -ESRCH;
-    if (op == "term_stop") {
-        term_stop();
-        return 0;
+    if (u::starts_with(op, "term_")) {  // term_... <tab>
+        int n = atoi(arg(1).c_str());
+        if (n < 0 || n >= KTTYS) return -EINVAL;
+        if (op == "term_start") return term_start(n);
+        if (op == "term_alive") return term_alive(n) ? 0 : -ESRCH;
+        if (op == "term_stop") {
+            term_stop(n);
+            return 0;
+        }
     }
     return -ENOSYS;
 }

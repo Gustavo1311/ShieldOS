@@ -115,6 +115,21 @@ int main(int argc, char **argv) {
     console_input("echo term-$(whoami) > ~/t; sleep 500\r", 37);
     sleep(2);
     check(call({"read", "/home/ana/t"}) == 0 && out == "term-ana\n", "terminal opens already logged in");
+    {
+        // tabs: each one has its own input and Ctrl+C
+        auto type = [](int tab, const char *s) { tty_input(tab, s, strlen(s)); };
+        check(call({"term_start", "1"}) == 0 && call({"term_start", "8"}) == -EINVAL, "second tab");
+        type(1, "echo dois > ~/t2; sleep 400; echo fim > ~/t3\r");
+        sleep(2);
+        check(call({"read", "/home/ana/t2"}) == 0 && out == "dois\n", "each tab has its own input");
+        type(0, "\x03");
+        sleep(1);
+        call({"ps"});
+        check(out.find("sleep 400") != std::string::npos && out.find("sleep 500") == std::string::npos, "Ctrl+C only reaches its tab");
+        type(0, "sleep 500\r");
+        sleep(1);
+        check(call({"term_stop", "1"}) == 0 && call({"term_alive", "1"}) == -ESRCH && call({"term_alive", "0"}) == 0, "closing a tab keeps the other");
+    }
     check(call({"term_stop"}) == 0 && call({"term_alive"}) == -ESRCH, "terminal closes");
     call({"ps"});
     check(out.find("sleep") == std::string::npos, "terminal programs are ended");

@@ -1,8 +1,15 @@
 SPI - SHIELD PACKAGE INSTALLER
 
-  sudo spi install file.spi      installs (--prefix <folder> chooses where)
-  sudo spi remove package        removes
-  spi list | spi search | spi info | spi files | spi verify
+  spi list repo         every package of the repository and the installed ones
+  spi search term       searches the repository
+  spi install name      downloads and installs (or: spi install file.spi)
+  spi update            refreshes the list of the repository
+  spi upgrade           installs the newer versions
+  spi remove package    removes (--prefix <folder> on install chooses where)
+  spi list | spi info | spi files | spi verify
+
+  No password is needed when the package is trusted and does not change
+  parts of the system. Otherwise, use sudo.
 
   Creating a package:
     mkdir -p mypackage/root/usr/bin

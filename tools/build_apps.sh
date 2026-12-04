@@ -11,6 +11,14 @@ CLASSPATH_ARGS=()
 IFS=: read -ra PARTS <<< "$CP"
 for p in "${PARTS[@]}"; do [ -e "$p" ] && CLASSPATH_ARGS+=(--classpath "$p"); done
 rm -rf "$OUT"; mkdir -p "$OUT"
+
+# Fingerprint of what the packages use from the app. "spi upgrade" only installs code built for the same one.
+JAVAP="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
+{
+  (cd "${PARTS[0]}" && find . -name '*.class' ! -name 'BuildConfig.class' | sort | xargs "$JAVAP" -protected -constants)
+  "$JAVAP" -protected -constants -cp "$CP" 'com.shield.app.R$drawable'
+  cat "$ROOT/app/src/main/cpp/userland/session.cpp" "$ROOT/app/src/main/cpp/userland/appvm.cpp"
+} | sha256sum | cut -c1-64 > "$OUT/api"
 for dir in "$ROOT"/packages/*/src; do
   name="$(basename "$(dirname "$dir")")"
   tmp="$(mktemp -d)"

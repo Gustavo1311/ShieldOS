@@ -20,6 +20,8 @@ int sys_gui_mode(void);
 int ksession_open(uint32_t uid);
 void ksession_close(void);
 int ksession_active(void);
+/* chooses the console of the next programs; fresh: forgets what was typed there */
+int ksession_tty(int tty, int fresh);
 /* short section with root credentials for login and creation of the first account */
 void *ksession_root_begin(void);
 void ksession_root_end(void *saved);

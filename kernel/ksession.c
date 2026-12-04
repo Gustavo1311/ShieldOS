@@ -27,6 +27,13 @@ void ksession_close(void) {
 
 int ksession_active(void) { return session != NULL && proc_current() == session; }
 
+int ksession_tty(int tty, int fresh) {
+    if (!ksession_active() || tty < 0 || tty >= KTTYS) return -EINVAL;
+    session->tty = tty;
+    if (fresh) console_reset(tty);
+    return 0;
+}
+
 void *ksession_root_begin(void) {
     kproc_t *saved = proc_current();
     root_proc = proc_adopt("login-grafico");

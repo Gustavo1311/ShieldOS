@@ -67,10 +67,49 @@ int main(int argc, char **argv) {
 
     check(sh("shield-tools") == 127, "tools do not come installed");
     check(root_("spi install nada") != 0, "unknown package");
+    // ---- repository and installation without root ----
+    std::string pk = dir + "/private/packages/";
+    auto host = [](const std::string &c) { return system(c.c_str()) == 0; };
+    check(sh("spi search tools") == 0 && has("shield-tools") && has("Cria aplicativos") && !has("[instalado]") && !has("hello-shield"), "search looks in the repository");
+    check(sh("spi list repo") == 0 && has("shield-tools") && has("hello-shield [instalado]"), "list repo marks what is installed");
+    check(sh("spi list") == 0 && has("hello-shield [instalado] 1.0.0") && !has("shield-tools"), "list shows only what is installed");
+    check(sh("spi update") == 0 && has("atualizado"), "update without root");
+    check(host("cp " + pk + "packages.idx /tmp/idx.ok && printf x | dd of=" + pk + "packages.idx bs=1 seek=90 conv=notrunc 2>/dev/null") && sh("spi update") == 1 && has("assinatura"), "tampered list refused");
+    check(host("cp " + base + "/old/packages/packages.idx " + pk) && sh("spi update") == 1 && has("mais antiga"), "older list refused");
+    check(host("cp " + base + "/new/packages/* " + pk) && sh("spi update") == 0 && has("versões novas: 1") , "update finds the new version");
+    check(sh("spi list") == 0 && has("[nova versão: 1.0.1]"), "list shows the new version");
+    check(sh("spi upgrade") == 0 && sh("spi info hello-shield") == 0 && has("1.0.1") && sh("hello-shield") == 0, "upgrade without root");
+    check(sh("spi upgrade") == 0 && has("tudo já está atualizado"), "nothing left to upgrade");
+    check(sh("spi remove hello-shield") == 3 && call({"exists", "/usr/bin/hello-shield"}) == 0, "program of the system cannot be removed without root");
+    check(sh("spi install shield-utils --reinstall") == 3 && has("roda comandos"), "package with a script needs an administrator");
+    check(sh("/sbin/spi-user trust x") != 0 && sh("/sbin/spi-user list") != 0 && sh("/sbin/spi-user preinstall") != 0, "the helper only installs");
+    sh("spi keygen");
+    auto pack = [&](const std::string &n, const std::string &file, const std::string &extra) {
+        return "rm -rf q; mkdir -p \"q/root/$(dirname " + file + ")\"; echo 'echo oi' > q/root/" + file + "; chmod 755 q/root/" + file + "; echo 'name=" + n + "\nversion=1.0\n" + extra + "' > q/manifest; spi build q q.spi > /dev/null && ";
+    };
+    check(sh(pack("p-one", "usr/bin/p-one", "") + "spi install q.spi") == 3, "unknown author needs an administrator");
+    check(sh(pack("app-p", "usr/lib/apps/p.run", "") + "spi install q.spi") == 3 && has("isolado"), "own package that is not an isolated app is refused");
+    root_("spi trust /home/ana/.spi/signing.pub");
+    check(sh(pack("p-one", "usr/bin/p-one", "") + "spi install q.spi") == 0 && sh("p-one") == 0 && has("oi"), "trusted package installs without root");
+    check(sh(pack("p-two", "etc/p-two", "") + "spi install q.spi") == 3, "package that writes in /etc is refused");
+    check(sh(pack("p-two", "usr/bin/sudo", "") + "spi install q.spi") == 3 && has("comando do sistema"), "name of a system command is refused");
+    check(sh(pack("p-two", "usr/bin/p-two", "postinstall=usr/bin/p-two\n") + "spi install q.spi") == 3, "script is refused");
+    check(sh(pack("p-two", "usr/bin/p-two", "relocatable=yes\n") + "spi install --prefix /opt/p q.spi") == 3 && sh("spi install --prefix /home/ana/p q.spi") == 0 && sh("source /etc/spi/paths; p-two") == 0, "only the person's own folder");
+    check(sh("spi install /etc/shadow") != 0 && has("permissao negada"), "files are read with the permissions of the user");
+    call({"admin", "segredo1", "segredo3\nsegredo3\n", "useradd", "bia"});
+    call({"logout"});
+    check(call({"login", "bia", "segredo3"}) == 0 && sh("spi remove p-one") == 3, "another account cannot remove it");
+    check(sh("spi keygen; " + pack("p-one", "usr/bin/p-one", "") + "spi install --reinstall q.spi") == 3, "another account cannot replace it");
+    check(sh("source /etc/spi/paths; p-two") == 127, "personal folder is not in the path of other accounts");
+    check(sh("echo x > /run/x") != 0, "nobody else writes in /run");
+    call({"logout"});
+    check(call({"login", "ana", "segredo1"}) == 0 && sh("spi remove p-one && spi remove p-two") == 0 && sh("p-one") == 127, "who installed can remove");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+
     call({"admin", "segredo1", "", "privacy", "net", "off"});
     check(root_("spi install shield-tools") != 0, "network switch blocks the download");
     call({"admin", "", "", "privacy", "net", "on"});
-    check(root_("spi install shield-tools") == 0 && call({"exists", "/usr/bin/shield-compiler"}) == 0, "tools and compiler are downloaded");
+    check(sh("spi install shield-tools") == 0 && call({"exists", "/usr/bin/shield-compiler"}) == 0, "tools and compiler are downloaded");
     if (failures) fprintf(stderr, "%s\n", out.c_str());
     check(sh("shield-tools new counter counter && shield-compiler counter") == 0 && call({"exists", "/home/ana/counter/build/app-counter.spi"}) == 0, "creates and compiles a project");
     if (failures) fprintf(stderr, "%s\n", out.c_str());

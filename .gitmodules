@@ -1,0 +1,3 @@
+[submodule "shield-tools-src"]
+	path = shield-tools-src
+	url = https://github.com/Gustavo1311/ShieldTools.git

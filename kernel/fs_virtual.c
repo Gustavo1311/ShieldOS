@@ -186,6 +186,7 @@ static int v_open(mount_t *m, const char *rel, int flags, uint32_t mode, kfile_t
     }
     if (e->console) {
         f->kind = KF_CONSOLE;
+        f->tty = proc_self()->tty;
         return 0;
     }
     f->dev = e;

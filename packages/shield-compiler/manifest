@@ -1,8 +1,0 @@
-name=shield-compiler
-version=1.0.@BUILD@
-title=Shield Compiler
-author=Shield OS Team
-license=MIT
-description=Compila aplicativos para o Shield OS
-description.en=Compiles apps for Shield OS
-download=yes

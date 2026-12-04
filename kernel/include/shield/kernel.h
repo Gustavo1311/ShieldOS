@@ -30,7 +30,10 @@ int kernel_wait(void);
 /* shutdown request from outside (e.g. app closed) */
 void kernel_shutdown(int mode);
 
-/* terminal */
+/* terminal: each tab is a console; the plain functions use the first one */
+#define KTTYS 8
+void tty_input(int tty, const char *data, size_t n);
+void tty_set_size(int tty, int cols, int rows);
 void console_input(const char *data, size_t n);
 void console_set_size(int cols, int rows);
 void console_hangup(void);

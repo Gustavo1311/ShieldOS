@@ -625,7 +625,7 @@ int cmd_wc(int argc, char **argv) {
 }
 
 int cmd_clear(int, char **) {
-    u::write_str(1, "\033[2J\033[H");
+    u::write_str(1, "\033[H\033[2J\033[3J");  // 3J also erases what had scrolled away
     return 0;
 }
 

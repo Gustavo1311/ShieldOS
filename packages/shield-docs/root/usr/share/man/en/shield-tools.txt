@@ -1,6 +1,6 @@
 SHIELD TOOLS - MAKE APPS FOR SHIELD OS
 
-  sudo spi install shield-tools      download the tools
+  spi install shield-tools           download the tools
   shield-tools new counter           create a project (choose a template)
   edit counter/main.shield           write the code
   shield-tools run counter           compile and open it to test

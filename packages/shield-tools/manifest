@@ -1,9 +1,0 @@
-name=shield-tools
-version=1.0.@BUILD@
-title=Shield Tools
-author=Shield OS Team
-license=MIT
-depends=shield-compiler
-description=Cria aplicativos para o Shield OS
-description.en=Creates apps for Shield OS
-download=yes

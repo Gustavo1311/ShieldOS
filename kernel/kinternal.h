@@ -70,6 +70,7 @@ struct kfile {
     size_t buflen;
     kpipe_t *pipe;
     int pipe_write;
+    int tty;               /* console (tab of the Terminal) */
     const void *dev;
     pthread_mutex_t lock;
 };
@@ -88,6 +89,8 @@ typedef struct kproc {
     kfile_t *fds[MAX_FDS];
     char *env[MAX_ENV];
     uint32_t umask;
+    int tty;               /* console this process belongs to */
+    uint32_t caller;       /* who started it (see /sbin/spi-user) */
     volatile uint32_t pending;  /* pending signals (bitmask) */
     uint32_t ignored;
     int killed;
@@ -184,8 +187,6 @@ void proc_set_current(kproc_t *p);
 const char *env_get(kproc_t *p, const char *name);
 int env_set(kproc_t *p, const char *name, const char *value);
 int env_unset(kproc_t *p, const char *name);
-int proc_get_fg(void);
-void proc_set_fg(int pgid);
 
 /* pipe.c */
 int pipe_create(kfile_t **r, kfile_t **w);
@@ -195,9 +196,12 @@ void pipe_close(kfile_t *f);
 
 /* console.c */
 void console_init(void);
-ssize_t console_read(void *buf, size_t n);
-ssize_t console_write(const void *buf, size_t n);
-int console_ioctl(int req, void *arg);
+void console_reset(int tty);
+int console_get_fg(int tty);
+void console_set_fg(int tty, int pgid);
+ssize_t console_read(int tty, void *buf, size_t n);
+ssize_t console_write(int tty, const void *buf, size_t n);
+int console_ioctl(int tty, int req, void *arg);
 void console_wake(void);
 
 /* user.c */

@@ -14,7 +14,6 @@ static pthread_cond_t pcond = PTHREAD_COND_INITIALIZER;
 static int next_pid = 1;
 static __thread kproc_t *t_cur = NULL;
 static kproc_t kernel_proc;
-static int fg_pgid = 0;
 
 void kernel_on_init_exit(int code);
 
@@ -33,9 +32,6 @@ void proc_init(void) {
 
 kproc_t *proc_current(void) { return t_cur; }
 kproc_t *proc_self(void) { return t_cur ? t_cur : &kernel_proc; }
-
-int proc_get_fg(void) { return fg_pgid; }
-void proc_set_fg(int pgid) { fg_pgid = pgid; }
 
 static kproc_t *find_locked(int pid) {
     int i;
@@ -206,6 +202,8 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
         p->ngroups = parent->ngroups;
         snprintf(p->cwd, sizeof p->cwd, "%s", parent->cwd);
         p->umask = parent->umask;
+        p->tty = parent->tty;
+        p->caller = parent->uid;
         for (i = 0; i < MAX_ENV; i++)
             if (parent->env[i]) p->env[i] = strdup(parent->env[i]);
         p->auth_uid = 0;

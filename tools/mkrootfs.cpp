@@ -117,7 +117,16 @@ int main(int argc, char **argv) {
     }
     add_file("/etc/spi/trusted.d/shield-official.pub", spi::encode_public_key(pk, "Shield OS oficial"), 0644);
 
-    // 5. base .spi packages
+    // what the packages need from the system they were built with (see spi.cpp)
+    std::string api = "0";
+    if (!dexdir.empty()) hostfs::read_file(dexdir + "/api", api);
+    while (!api.empty() && api.back() == '\n') api.pop_back();
+    add_file("/boot/api", api + " " + build + "\n", 0644);
+
+    // 5. .spi packages: all of them are published next to the zip, with a signed list
+    std::vector<spi::Entry> index;
+    std::string pub = (out.rfind('/') == std::string::npos ? "." : out.substr(0, out.rfind('/'))) + "/packages";
+    hostfs::mkdirs(pub);
     {
         DIR *d = opendir(pkgs.c_str());
         std::vector<std::string> names;
@@ -166,17 +175,18 @@ int main(int argc, char **argv) {
                 if (!app) entries.push_back({'f', 0755u, "usr/lib/apps/" + id, "#!native devtool\n"});
             }
             std::string blob = spi::build(raw, spi::archive_pack(entries), sk);
-            if (m.get("download") == "yes") {  // published next to the zip; "spi install" downloads it
-                std::string extra = (out.rfind('/') == std::string::npos ? "." : out.substr(0, out.rfind('/'))) + "/packages";
-                hostfs::mkdirs(extra);
-                if (!hostfs::write_file(extra + "/" + m.get("name") + ".spi", blob)) return 1;
-                continue;
-            }
+            if (!hostfs::write_file(pub + "/" + m.get("name") + ".spi", blob)) return 1;
+            uint8_t h[32];
+            sha256(blob.data(), blob.size(), h);
+            bool code = stat((dir + "/src").c_str(), &src_st) == 0;
+            index.push_back({'f', 0644u, m.get("name"), raw + "\nsha256=" + spi::to_hex(h, 32) + (code ? "\napi=" + api : "") + "\n"});
+            if (m.get("download") == "yes") continue;  // not preinstalled
             std::string name = m.get("name") + "-" + m.get("version") + ".spi";
             add_file("/var/cache/spi/" + name, blob, 0644);
             fprintf(stderr, "mkrootfs: package %s (%zu entries, signed)\n", name.c_str(), entries.size());
         }
     }
+    if (!hostfs::write_file(pub + "/packages.idx", spi::build("name=packages\nversion=" + build + "\n", spi::archive_pack(index), sk))) return 1;
     secure_zero(sk, sizeof sk);
 
     // 6. empty state files

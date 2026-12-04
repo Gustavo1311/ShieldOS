@@ -195,7 +195,7 @@ ssize_t sys_read(int fd, void *buf, size_t n) {
         if (f->pipe_write) return -EBADF;
         return pipe_read(f, buf, n);
     case KF_CONSOLE:
-        return console_read(buf, n);
+        return console_read(f->tty, buf, n);
     }
     return -EBADF;
 }
@@ -213,7 +213,7 @@ ssize_t sys_write(int fd, const void *buf, size_t n) {
         if (!f->pipe_write) return -EBADF;
         return pipe_write(f, buf, n);
     case KF_CONSOLE:
-        return console_write(buf, n);
+        return console_write(f->tty, buf, n);
     }
     return -EBADF;
 }
@@ -519,7 +519,7 @@ int sys_realpath(const char *path, char *out, size_t n) {
 int sys_ioctl(int fd, int req, void *arg) {
     kfile_t *f = fd_get(proc_self(), fd);
     if (!f) return -EBADF;
-    if (f->kind == KF_CONSOLE) return console_ioctl(req, arg);
+    if (f->kind == KF_CONSOLE) return console_ioctl(f->tty, req, arg);
     if (req == K_IOC_ISATTY) return 0;
     return -ENOTTY;
 }
@@ -583,7 +583,7 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
     size_t len = 0;
     prog_main_t entry = NULL;
     char **argv = o->argv;
-    int argc = o->argc, r, i, script = 0;
+    int argc = o->argc, r, i, script = 0, helper = 0;
     char **nargv = NULL;
 
     if (!o->path || !o->argv || o->argc < 1) return -EINVAL;
@@ -640,6 +640,9 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
         }
         audit_log("setuid", "from=%u to=%d cmd=%s", self->uid, o->uid, abs);
     }
+    /* the only program anyone starts as root: it installs packages that cannot affect the system
+     * and decides by the user the kernel reports in sys_caller() */
+    helper = self->uid != 0 && strcmp(abs, "/sbin/spi-user") == 0 && st.uid == 0 && !(st.mode & 022) && !script;
 
     label[0] = 0;
     r = security_pkg_owner(abs, label, sizeof label);
@@ -652,6 +655,7 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
     {
         spawn_opts_t real = *o;
         real.path = abs;
+        if (helper) real.uid = 0;
         r = proc_spawn(parent, &real, entry, argc, argv, label[0] ? label : NULL);
     }
     free(nargv);
@@ -668,6 +672,7 @@ int sys_kill(int pid, int sig) { return proc_kill(pid, sig, 0); }
 int sys_getpid(void) { return proc_self()->pid; }
 int sys_getppid(void) { return proc_self()->ppid; }
 uint32_t sys_getuid(void) { return proc_self()->uid; }
+uint32_t sys_caller(void) { return proc_self()->caller; }
 uint32_t sys_getgid(void) { return proc_self()->gid; }
 int sys_getpgid(void) { return proc_self()->pgid; }
 
@@ -679,11 +684,11 @@ int sys_getgroups(uint32_t *out, int max) {
 }
 
 int sys_tcsetpgrp(int pgid) {
-    proc_set_fg(pgid);
+    console_set_fg(proc_self()->tty, pgid);
     return 0;
 }
 
-int sys_tcgetpgrp(void) { return proc_get_fg(); }
+int sys_tcgetpgrp(void) { return console_get_fg(proc_self()->tty); }
 
 int sys_signal_ignore(int sig, int ignore) {
     kproc_t *p = proc_self();
@@ -835,7 +840,7 @@ int sys_net_fetch(const char *url, char **out, size_t *len) {
     return hal_net_fetch(url, out, len);
 }
 
-int sys_pkg_fetch(const char *name, char **out, size_t *len) {
+int sys_pkg_fetch(const char *name, int build, char **out, size_t *len) {
     const char *c;
     int r;
     if (proc_self()->uid != 0) return -EPERM;
@@ -843,8 +848,8 @@ int sys_pkg_fetch(const char *name, char **out, size_t *len) {
     for (c = name; *c; c++)
         if (!(*c >= 'a' && *c <= 'z') && !(*c >= '0' && *c <= '9') && *c != '-') return -EINVAL;
     if ((r = security_official_check()) < 0) return r;
-    audit_log("pkg.fetch", "name=%s", name);
-    return hal_pkg_fetch(name, out, len);
+    audit_log("pkg.fetch", "name=%s build=%d", name, build);
+    return hal_pkg_fetch(name, build, out, len);
 }
 
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {

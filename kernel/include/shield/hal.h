@@ -18,7 +18,7 @@ extern "C" {
 #define HAL_SENSOR_LIGHT 2
 #define HAL_SENSOR_MAGNETIC 3
 
-void hal_console_output(const char *data, size_t n);
+void hal_console_output(int tty, const char *data, size_t n);
 int hal_battery(int *level, int *charging, float *temp_c);
 int hal_sensor(int type, float v[3]);
 int hal_location(double *lat, double *lon, double *acc);
@@ -26,7 +26,7 @@ int hal_vibrate(int ms);
 int hal_device_info(char *buf, size_t n);
 int hal_random(uint8_t *buf, size_t n);
 int hal_net_fetch(const char *url, char **out, size_t *len);
-int hal_pkg_fetch(const char *name, char **out, size_t *len);
+int hal_pkg_fetch(const char *name, int build, char **out, size_t *len);
 int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len);
 int hal_app_key(char hex[65]);
 int hal_open_window(const char *path);

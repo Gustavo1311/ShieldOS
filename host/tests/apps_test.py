@@ -105,6 +105,16 @@ jar = f"{work}/dex/shield-compiler.dex"
 with zipfile.ZipFile(jar, "w") as z:
     for f in os.listdir(f"{work}/cls"): z.write(f"{work}/cls/{f}", f)
 subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", f"{root}/packages", f"{work}/shieldos.zip", f"{work}/keys", f"{work}/dex", "7"], check=True, stderr=subprocess.DEVNULL)
+# an older list, and a newer one with a new version of a package
+src = f"{work}/pk"
+shutil.copytree(f"{root}/packages", src, ignore=shutil.ignore_patterns("src"))
+for d, n in (("old", "5"), ("new", "9")):
+    os.makedirs(f"{work}/{d}")
+    if d == "new":
+        m = open(f"{src}/hello-shield/manifest").read()
+        open(f"{src}/hello-shield/manifest", "w").write(m.replace("version=1.0.0", "version=1.0.1"))
+    shutil.rmtree(f"{src}/shield-compiler", ignore_errors=True)
+    subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", "", n], check=True, stderr=subprocess.DEVNULL)
 r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=200)
 check(r.returncode == 0, "tools and apps on the real kernel")
 sys.exit(1 if fails else 0)

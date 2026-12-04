@@ -139,6 +139,7 @@ int sys_kill(int pid, int sig);
 int sys_getpid(void);
 int sys_getppid(void);
 uint32_t sys_getuid(void);
+uint32_t sys_caller(void); /* user of the process that started this one */
 uint32_t sys_getgid(void);
 int sys_getgroups(uint32_t *out, int max);
 int sys_tcsetpgrp(int pgid);
@@ -172,7 +173,8 @@ int sys_keyring_get(int uid, const char *name, void *out, size_t max);
 int sys_keyring_clear(const char *name);
 int sys_keyring_clear_uid(int uid, const char *name); /* root */
 int sys_net_fetch(const char *url, char **out, size_t *len); /* free with free() */
-int sys_pkg_fetch(const char *name, char **out, size_t *len); /* official package, root only; free() */
+/* official package of a build, or the newest list when build is 0; root only; free() */
+int sys_pkg_fetch(const char *name, int build, char **out, size_t *len);
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
 int sys_app_key(char hex[65]);             /* public key that signs apps and tools, from the APK */
 int sys_open_window(const char *path);     /* asks the graphical interface to open a program */
