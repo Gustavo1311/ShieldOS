@@ -57,7 +57,7 @@ void bar_step(long done, long total) {
     if (!bar.show || (done < total && bar.drawn && now - bar.drawn < 100)) return;
     bar.drawn = now;
     std::string end = u::fmt(" %3d%%", pct);
-    if (done && done < total) end += secs < 60 ? u::fmt("  resta %d s", secs) : u::fmt("  resta %d min %d s", secs / 60, secs % 60);
+    if (done && done < total) end += secs < 60 ? u::fmt("  restante: %d s", secs) : u::fmt("  restante: %d min %d s", secs / 60, secs % 60);
     int size[2] = {80, 24};
     sys_ioctl(1, K_IOC_WINSZ, size);
     int w = std::max(4, std::min(30, size[0] - 28)), full = w * pct / 100;  // 28: room for the text

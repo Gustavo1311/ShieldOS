@@ -494,5 +494,5 @@
 {"pkg=%s reason=admin uid=%d", "pkg=%s reason=admin uid=%d"},
 {"%s/%s.key", "%s/%s.key"},
 {"/run/spi-%d.spi", "/run/spi-%d.spi"},
-{"  resta %d s", "  %d s left"},
-{"  resta %d min %d s", "  %d min %d s left"},
+{"  restante: %d s", "  %d s left"},
+{"  restante: %d min %d s", "  %d min %d s left"},

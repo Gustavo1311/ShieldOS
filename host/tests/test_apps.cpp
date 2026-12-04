@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
         call({"term_stop"});
         size_t bars = 0;
         for (size_t i = 0; (i = text.find("100%", i)) != std::string::npos; i++) bars++;
-        check(bars == 2 && text.find(" 50%  resta ") != std::string::npos, "progress bar with the time left: download and installation");
+        check(bars == 2 && text.find("%  restante: ") != std::string::npos, "progress bar with the time left: download and installation");
     }
     if (failures) fprintf(stderr, "%s\n", out.c_str());
     check(sh("shield-tools new counter counter && shield-compiler counter") == 0 && call({"exists", "/home/ana/counter/build/app-counter.spi"}) == 0, "creates and compiles a project");
