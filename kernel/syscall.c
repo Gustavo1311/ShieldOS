@@ -5,6 +5,7 @@
  * and package capability labels.
  */
 #include "kinternal.h"
+#include "shield/session.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -838,6 +839,24 @@ int sys_net_fetch(const char *url, char **out, size_t *len) {
     r = security_net_check(url);
     if (r < 0) return r;
     return hal_net_fetch(url, out, len);
+}
+
+int sys_download_check(const char *url, int tor) { return url ? security_download_check(url, tor) : -EINVAL; }
+
+int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total)) {
+    kproc_t *p = proc_self();
+    if (!security_privacy_on("net") || (p->pkg[0] && !security_pkg_has_perm(p->pkg, "net"))) return -EACCES;
+    return hal_tor_start(lib, n, step);
+}
+
+void sys_tor_stop(void) { hal_tor_stop(); }
+
+int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n) {
+    int h, r;
+    if (!url) return -EINVAL;
+    if ((r = security_download_check(url, tor > 0)) < 0) return r;
+    if ((h = ksession_host_fd(fd)) < 0) return h;
+    return hal_download(url, h, tor, step, reply, n);
 }
 
 int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len) {

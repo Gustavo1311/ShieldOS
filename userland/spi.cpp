@@ -39,29 +39,10 @@ thread_local int guest = -1;
 // ---------- progress ----------
 
 std::atomic<int> working{-1};  // percentage | seconds left << 8, for the interface
-struct Bar {
-    int64_t start, drawn;
-    bool show;
-};
-thread_local Bar bar;
-
-void bar_start(bool quiet) {
-    bar = {sys_uptime(), 0, !quiet && sys_ioctl(1, K_IOC_ISATTY, nullptr) == 1};
-}
 
 void bar_step(long done, long total) {
-    if (total <= 0 || done > total) return;
-    int64_t now = sys_uptime(), left = done ? (now - bar.start) * (total - done) / done : 0;
-    int pct = (int)((int64_t)done * 100 / total), secs = (int)std::min<int64_t>((left + 999) / 1000, 99999);
-    working = pct | secs << 8;
-    if (!bar.show || (done < total && bar.drawn && now - bar.drawn < 100)) return;
-    bar.drawn = now;
-    std::string end = u::fmt(" %3d%%", pct);
-    if (done && done < total) end += secs < 60 ? u::fmt("  restante: %d s", secs) : u::fmt("  restante: %d min %d s", secs / 60, secs % 60);
-    int size[2] = {80, 24};
-    sys_ioctl(1, K_IOC_WINSZ, size);
-    int w = std::max(4, std::min(30, size[0] - 28)), full = w * pct / 100;  // 28: room for the text
-    u::write_str(1, "\r\033[K\033[42m" + std::string(full, ' ') + "\033[100m" + std::string(w - full, ' ') + C_RESET + end + (done == total ? "\n" : ""));
+    int n = u::bar_step(done, total);
+    if (n >= 0) working = n;
 }
 
 const char *kAllowedPrefixes[] = {"usr/", "opt/", "etc/", "var/lib/", "var/cache/", nullptr};
@@ -403,7 +384,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
     std::string files;
     long total = 0, written = 0;
     for (auto &e : entries) total += (long)e.data.size();
-    bar_start(quiet);
+    u::bar_start(quiet);
     for (auto &e : entries) {
         std::string abs = place(e.path, prefix);
         // records every directory created so they can be removed later
@@ -649,7 +630,7 @@ bool parse_repo(const std::string &blob, Repo &r) {
     r.build = atoi(list.manifest.get("version").c_str());
     for (auto &e : ents) {
         spi::Manifest m;
-        if (e.type == 'f' && spi::Manifest::parse(e.data, m, err)) r.pkgs[m.get("name")] = m;
+        if (e.type == 'f' && spi::Manifest::parse(e.data, m, err) && (m.get("arch").empty() || m.get("arch") == u::arch())) r.pkgs[m.get("name")] = m;
     }
     return true;
 }
@@ -764,7 +745,7 @@ int install_named(const std::string &name, bool quiet, bool reinstall, const std
         if (!m || spi::version_compare(m->get("version"), ver.substr(0, ver.size() - 4)) <= 0) return do_install(file, quiet, reinstall, prefix, true);
     }
     if (!quiet) u::out("spi: baixando %s...\n", name.c_str());
-    bar_start(quiet);
+    u::bar_start(quiet);
     int r = fetch(name, m ? repo.build : build, blob, bar_step);
     if (r < 0) {
         if (!file.empty()) return do_install(file, quiet, reinstall, prefix, true);

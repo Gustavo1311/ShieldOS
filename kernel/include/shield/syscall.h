@@ -176,6 +176,12 @@ int sys_net_fetch(const char *url, char **out, size_t *len); /* free with free()
 /* official package of a build, or the newest list when build is 0; root only; free() */
 /* progress (optional) is called by the calling thread during the download */
 int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len);
+/* hdownload. step (done, total) is called by the calling thread and cancels when it returns 0 */
+int sys_download_check(const char *url, int tor);
+int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total)); /* port; then sys_tor_stop */
+void sys_tor_stop(void);
+/* fd: read and write; tor: port of Tor, or 0 to connect directly; reply: see hal/Download.java */
+int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n);
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
 int sys_app_key(char hex[65]);             /* public key that signs apps and tools, from the APK */
 int sys_open_window(const char *path);     /* asks the graphical interface to open a program */

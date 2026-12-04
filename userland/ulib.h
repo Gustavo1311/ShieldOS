@@ -83,6 +83,11 @@ int spawn(const std::vector<std::string> &argv, int uid = -1, int fd_in = -1, in
           int pgid = -1, const std::string &path = "");
 int run(const std::vector<std::string> &argv, int uid = -1, int fd_in = -1, int fd_out = -1, int fd_err = -1);
 bool interrupted();
+const char *arch();  // processor the packages with native code are made for: arm64, arm or x64
+
+// Progress bar of the Terminal. "from" is what was already done before, which does not count for the time left.
+void bar_start(bool quiet, long from = 0, bool speed = false);
+int bar_step(long done, long total);  // percentage | seconds left << 8, or -1
 
 std::string config_get(const std::string &file, const std::string &key, const std::string &def = "");
 

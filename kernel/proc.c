@@ -169,6 +169,7 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
     pthread_t th;
     pthread_attr_t attr;
     size_t cl = 0;
+    int hidden = 0;
 
     pthread_mutex_lock(&plock);
     for (i = 0; i < MAX_PROCS; i++) {
@@ -268,7 +269,11 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
     p->argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
     for (i = 0; i < argc; i++) {
         p->argv[i] = strdup(argv[i]);
-        if (cl < sizeof p->cmdline - 2) cl += (size_t)snprintf(p->cmdline + cl, sizeof p->cmdline - cl, "%s%s", i ? " " : "", argv[i]);
+        if (!hidden && cl < sizeof p->cmdline - 2) {
+            const char *h = strstr(argv[i], "hdownload"); /* "ps" does not show what is being downloaded */
+            cl += (size_t)snprintf(p->cmdline + cl, sizeof p->cmdline - cl, "%s%.*s", i ? " " : "", h ? (int)(h - argv[i]) + 9 : (int)strlen(argv[i]), argv[i]);
+            hidden = h != NULL;
+        }
     }
     {
         const char *base = strrchr(argv[0], '/');

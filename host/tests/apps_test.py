@@ -102,6 +102,7 @@ check(not crash, "random mistakes never break the compiler", crash)
 
 # real system: packages are built, downloaded, checked and used
 jar = f"{work}/dex/shield-compiler.dex"
+for a in ("arm", "arm64", "x64"): open(f"{work}/dex/tor-{a}.gz", "w").write("not the real Tor")
 with zipfile.ZipFile(jar, "w") as z:
     for f in os.listdir(f"{work}/cls"): z.write(f"{work}/cls/{f}", f)
 subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", f"{root}/packages", f"{work}/shieldos.zip", f"{work}/keys", f"{work}/dex", "7"], check=True, stderr=subprocess.DEVNULL)

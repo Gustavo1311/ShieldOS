@@ -28,3 +28,16 @@ for dir in "$ROOT"/packages/*/src; do
   rm -rf "$tmp"
   echo "app: $name ($(wc -c < "$OUT/$name.dex") bytes)"
 done
+
+# Official Tor, built for Android by the Guardian Project. Goes into the tor-* packages, never into the APK.
+TOR=0.4.9.18.1
+SUM=85083f2e4dcffdda46849b10cda81cbfaf7e484fb0fad3c23b91ee5f7c9ab061
+AAR="$ROOT/build/tor-android-$TOR.aar"
+mkdir -p "$ROOT/build"
+if ! echo "$SUM  $AAR" | sha256sum -c --status &> /dev/null; then
+  curl -fsSL --retry 12 --retry-all-errors --retry-delay 15 -o "$AAR" "https://repo1.maven.org/maven2/info/guardianproject/tor-android/$TOR/tor-android-$TOR.aar"
+  echo "$SUM  $AAR" | sha256sum -c
+fi
+for a in arm64:arm64-v8a arm:armeabi-v7a x64:x86_64; do
+  unzip -p "$AAR" "jni/${a#*:}/libtor.so" | gzip -9n > "$OUT/tor-${a%%:*}.gz"
+done

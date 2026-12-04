@@ -255,6 +255,41 @@ int security_net_check(const char *url) {
     return 0;
 }
 
+/* hdownload: the person typed the address, so the default policy does not apply. The network switch and explicit
+ * "deny" rules do, and the address never goes to the log. Programs of packages follow the normal rules. */
+int security_download_check(const char *url, int tor) {
+    kproc_t *p = proc_self();
+    char host[256], *data, *save = NULL, *ln;
+    const char *h;
+    size_t len, i = 0;
+    int https = strncmp(url, "https://", 8) == 0, denied = 0;
+
+    h = url + (https ? 8 : 7);
+    if (!https && strncmp(url, "http://", 7) != 0) return -EINVAL;
+    for (; h[i] && !strchr("/:?#", h[i]); i++) {
+        if (i >= sizeof host - 1 || !(isalnum((unsigned char)h[i]) || strchr("._-", h[i]))) return -EINVAL;
+        host[i] = (char)tolower((unsigned char)h[i]);
+    }
+    host[i] = 0;
+    if (!i || host[i - 1] == '.') return -EINVAL;
+    /* .onion addresses only exist in Tor, which already encrypts and authenticates them */
+    if (i > 6 && strcmp(host + i - 6, ".onion") == 0) {
+        if (!tor) return -EINVAL;
+    } else if (!https) return -EPROTO;
+    if (p->pkg[0]) return security_net_check(url);
+
+    if (!security_privacy_on("net")) denied = -EACCES;
+    if (!denied && host_read_file("/etc/firewall.rules", &data, &len) == 0) {
+        for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+            char b[256];
+            if (sscanf(ln, "deny %255s", b) == 1 && host_match(b, host)) denied = -EHOSTUNREACH;
+        }
+        free(data);
+    }
+    audit_log(denied ? "net.deny" : "net.allow", "hdownload mode=%s", tor ? "tor" : "direct");
+    return denied;
+}
+
 /* ---------- keyring ---------- */
 
 typedef struct {

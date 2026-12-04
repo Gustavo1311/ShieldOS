@@ -1,0 +1,9 @@
+name=tor-@ARCH@
+version=0.4.9.18.1
+title=Tor
+author=The Tor Project
+license=BSD-3-Clause
+description=Rede Tor, usada pelo hdownload
+description.en=Tor network, used by hdownload
+arch=@ARCH@
+download=yes

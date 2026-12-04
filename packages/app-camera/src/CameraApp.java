@@ -22,6 +22,7 @@ import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.MeteringRectangle;
+import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
@@ -78,15 +79,17 @@ public final class CameraApp extends ShellApp {
     private final OrientationEventListener tilt;
     private int device;  // degrees the phone is turned, even with screen rotation locked
 
-    private boolean visible, asked, micAsked, video, front, grid, wideFormat, sound, recording, busy;
+    private boolean visible, asked, micAsked, video, grid, wideFormat, sound, recording, busy;
     private int flash = OFF, timer, quality = 1080, exposure, opening;
     private float zoom = 1;
+    private List<Lens> lenses = new ArrayList<>();
+    private Lens lens;
 
     private Page page;
     private FrameLayout frame;
     private TextureView view;
     private Lines lines;
-    private LinearLayout tools, shutterBar, modes;
+    private LinearLayout tools, shutterBar, modes, lensBar;
     private ImageView shutter, last, flashButton, timerButton, pauseButton;
     private TextView clock, countdown, zoomLabel;
     private SeekBar light;
@@ -244,6 +247,9 @@ public final class CameraApp extends ShellApp {
         modes = new LinearLayout(c);
         modes.setGravity(Gravity.CENTER);
         frame.addView(modes);
+        lensBar = new LinearLayout(c);
+        lensBar.setGravity(Gravity.CENTER);
+        frame.addView(lensBar);
 
         shutterBar = new LinearLayout(c);
         shutterBar.setGravity(Gravity.CENTER);
@@ -259,10 +265,13 @@ public final class CameraApp extends ShellApp {
         shutter.setOnClickListener(v -> shoot());
         ImageView flip = Ui.iconButton(c, R.drawable.ic_flip, T.t("Trocar de câmera"), Color.WHITE, v -> {
             if (recording || busy) return;
-            front = !front;
-            zoom = 1;
-            exposure = 0;
-            open();
+            if (lens == null) return;
+            for (int k = 1, s = lens.side; k <= 3; k++) {
+                s = s == CameraMetadata.LENS_FACING_BACK ? CameraMetadata.LENS_FACING_FRONT : s == CameraMetadata.LENS_FACING_FRONT ? CameraMetadata.LENS_FACING_EXTERNAL : CameraMetadata.LENS_FACING_BACK;
+                if (Lens.side(lenses, s).isEmpty()) continue;
+                use(Lens.side(lenses, s).get(0));
+                return;
+            }
         });
         pauseButton = Ui.iconButton(c, R.drawable.ic_pause, T.t("Pausar gravação"), Color.WHITE, v -> hold());
         FrameLayout side = new FrameLayout(c);
@@ -298,11 +307,14 @@ public final class CameraApp extends ShellApp {
         FrameLayout.LayoutParams m = new FrameLayout.LayoutParams(-2, Theme.dp(44), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         m.bottomMargin = Theme.dp(side ? 8 : 104);
         modes.setLayoutParams(m);
+        FrameLayout.LayoutParams n = new FrameLayout.LayoutParams(-2, Theme.dp(44), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        n.bottomMargin = Theme.dp(side ? 60 : 156);
+        lensBar.setLayoutParams(n);
         FrameLayout.LayoutParams k = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         k.topMargin = Theme.dp(side ? 12 : 64);
         clock.setLayoutParams(k);
         FrameLayout.LayoutParams z = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        z.bottomMargin = Theme.dp(side ? 60 : 156);
+        z.bottomMargin = Theme.dp(side ? 112 : 208);
         zoomLabel.setLayoutParams(z);
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(Theme.dp(260), Theme.dp(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         l.topMargin = Theme.dp(side ? 44 : 100);
@@ -327,6 +339,7 @@ public final class CameraApp extends ShellApp {
         android.graphics.drawable.GradientDrawable g = Ui.round(video ? 0xFFE01B24 : Color.WHITE, recording ? 16 : 38);
         if (!recording) g.setStroke(Theme.dp(5), 0x99FFFFFF);
         shutter.setBackground(g);
+        paintLenses();
         modes.removeAllViews();
         modes.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
         for (int i = 0; i < 2; i++) {
@@ -343,6 +356,50 @@ public final class CameraApp extends ShellApp {
             });
             modes.addView(t, new LinearLayout.LayoutParams(-2, -1));
         }
+    }
+
+    private void paintLenses() {
+        lensBar.removeAllViews();
+        List<Lens> all = lens == null ? new ArrayList<>() : Lens.ordered(lenses, lens.side);
+        lensBar.setVisibility(recording || all.size() < 2 ? View.GONE : View.VISIBLE);
+        for (Lens l : all) {
+            TextView t = Ui.bold(Ui.text(c, l.label, 13, l == lens ? Color.BLACK : Color.WHITE));
+            t.setGravity(Gravity.CENTER);
+            t.setMinWidth(Theme.dp(44));
+            t.setPadding(Theme.dp(8), 0, Theme.dp(8), 0);
+            t.setBackground(Ui.round(l == lens ? Color.WHITE : 0x66000000, 22));
+            t.setContentDescription(T.t("Lente %s", l.label));
+            t.setSelected(l == lens);
+            t.setOnClickListener(v -> use(l));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -1);
+            p.setMargins(Theme.dp(4), 0, Theme.dp(4), 0);
+            lensBar.addView(t, p);
+        }
+    }
+
+    private void use(Lens l) {
+        if (recording || busy) return;
+        boolean same = l.sameCamera(lens) && session != null;
+        lens = l;
+        if (same) {
+            setZoom(l.zoom);
+            paintLenses();
+            return;
+        }
+        zoom = l.zoom;
+        exposure = 0;
+        open();
+    }
+
+    /** This lens cannot be used: goes back to the main one. */
+    private boolean drop() {
+        if (lens == null || !lenses.contains(lens) || lens == Lens.side(lenses, lens.side).get(0)) return false;
+        Lens bad = lens;
+        lenses.remove(bad);
+        shell.toast(T.t("O aparelho não deixa usar esta lente"));
+        lens = null;
+        use(Lens.side(lenses, bad.side).get(0));
+        return true;
     }
 
     private static final class Lines extends View {
@@ -385,6 +442,7 @@ public final class CameraApp extends ShellApp {
     @Override
     public void resumed() {
         visible = true;
+        lenses = new ArrayList<>();  // a USB camera may have been connected
         if (tilt.canDetectOrientation()) tilt.enable();
         ready();
     }
@@ -434,14 +492,21 @@ public final class CameraApp extends ShellApp {
 
     // ---------------- camera ----------------
 
-    private String pick() throws CameraAccessException {
-        String other = null;
-        for (String id : manager.getCameraIdList()) {
-            Integer f = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-            if (f != null && f == (front ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK)) return id;
-            if (other == null) other = id;
+    private StreamConfigurationMap sizes() { return lens.optics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP); }
+
+    private boolean pick() throws CameraAccessException {
+        if (lenses.isEmpty()) {
+            Lens old = lens;
+            lenses = Lens.all(manager);
+            lens = null;
+            for (Lens l : lenses) if (l.sameCamera(old) && l.zoom == old.zoom) lens = l;
+            if (lens == null && !lenses.isEmpty()) {
+                List<Lens> back = Lens.side(lenses, CameraMetadata.LENS_FACING_BACK);
+                lens = back.isEmpty() ? lenses.get(0) : back.get(0);
+                zoom = lens.zoom;
+            }
         }
-        return other;
+        return lens != null;
     }
 
     private static Size choose(Size[] all, float ratio, int maxLong) {
@@ -460,13 +525,12 @@ public final class CameraApp extends ShellApp {
         if (!visible || !view.isAvailable() || c.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return;
         int id = ++opening;
         try {
-            String which = pick();
-            if (which == null) {
+            if (!pick()) {
                 frame.post(() -> refuse(T.t("Nenhuma câmera"), T.t("Este aparelho não tem câmera."), null, null));
                 return;
             }
-            info = manager.getCameraCharacteristics(which);
-            StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            info = lens.info;
+            StreamConfigurationMap map = sizes();
             float ratio;
             if (video) {
                 Size v = videoSize();
@@ -483,7 +547,7 @@ public final class CameraApp extends ShellApp {
             light.setProgress(exposure - ev.getLower());
             fit();
             paint();
-            manager.openCamera(which, new CameraDevice.StateCallback() {
+            manager.openCamera(lens.id, new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(CameraDevice d) {
                     if (id != opening) {
@@ -495,10 +559,18 @@ public final class CameraApp extends ShellApp {
                 }
 
                 @Override public void onDisconnected(CameraDevice d) { lost(d, id); }
-                @Override public void onError(CameraDevice d, int e) { lost(d, id); }
+
+                @Override
+                public void onError(CameraDevice d, int e) {
+                    if (id == opening && e == ERROR_CAMERA_DEVICE) {
+                        d.close();
+                        if (drop()) return;
+                    }
+                    lost(d, id);
+                }
             }, main);
         } catch (CameraAccessException | SecurityException | IllegalArgumentException e) {
-            shell.toast(T.t("Não foi possível abrir a câmera"));
+            if (!drop()) shell.toast(T.t("Não foi possível abrir a câmera"));
         }
     }
 
@@ -549,7 +621,7 @@ public final class CameraApp extends ShellApp {
                 b.addTarget(recorder.getSurface());
                 all.add(recorder.getSurface());
             } else if (reader != null) all.add(reader.getSurface());
-            camera.createCaptureSession(all, new CameraCaptureSession.StateCallback() {
+            CameraCaptureSession.StateCallback ready = new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession s) {
                     if (id != opening || camera == null) return;
@@ -565,7 +637,17 @@ public final class CameraApp extends ShellApp {
                     if (id != opening) return;
                     failed(then != null);
                 }
-            }, main);
+            };
+            if (lens.physical == null || Build.VERSION.SDK_INT < 28) camera.createCaptureSession(all, ready, main);
+            else {
+                List<OutputConfiguration> one = new ArrayList<>();
+                for (Surface s : all) {
+                    OutputConfiguration o = new OutputConfiguration(s);
+                    o.setPhysicalCameraId(lens.physical);
+                    one.add(o);
+                }
+                camera.createCaptureSessionByOutputConfigurations(one, ready, main);
+            }
         } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
             failed(then != null);
         }
@@ -573,6 +655,7 @@ public final class CameraApp extends ShellApp {
 
     private void failed(boolean record) {
         if (recorder != null) finishRecording(record);
+        if (!record && drop()) return;
         shell.toast(record ? T.t("Não foi possível gravar") : T.t("Não foi possível abrir a câmera"));
     }
 
@@ -633,7 +716,8 @@ public final class CameraApp extends ShellApp {
     private Range<Float> zoomRange() {
         if (Build.VERSION.SDK_INT >= 30) {
             Range<Float> r = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
-            if (r != null) return r;
+            // a lens inside a camera starts at its own 1×
+            if (r != null) return lens.physical == null ? r : new Range<>(1f, Math.max(1f, r.getUpper()));
         }
         Float m = info.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
         return new Range<>(1f, m == null ? 1f : Math.max(1f, m));
@@ -656,6 +740,12 @@ public final class CameraApp extends ShellApp {
         zoomLabel.removeCallbacks(hideZoom);
         zoomLabel.postDelayed(hideZoom, 1500);
         repeat();
+        Lens now = null;  // with the fingers, the button follows the zoom
+        for (Lens l : Lens.side(lenses, lens.side)) if (l.sameCamera(lens) && l.zoom <= zoom + 0.01f && (now == null || l.zoom > now.zoom)) now = l;
+        if (now != null && now != lens) {
+            lens = now;
+            paintLenses();
+        }
     }
 
     private MeteringRectangle[] spot;
@@ -797,7 +887,7 @@ public final class CameraApp extends ShellApp {
     }
 
     private Size find(int height) {
-        for (Size s : info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(MediaRecorder.class))
+        for (Size s : sizes().getOutputSizes(MediaRecorder.class))
             if (s.getHeight() == height && s.getWidth() == height * 16 / 9) return s;
         return null;
     }
@@ -806,7 +896,7 @@ public final class CameraApp extends ShellApp {
         Size s = find(quality);
         if (s == null) s = find(1080);
         if (s == null) s = find(720);
-        return s != null ? s : choose(info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(MediaRecorder.class), 4 / 3f, 1920);
+        return s != null ? s : choose(sizes().getOutputSizes(MediaRecorder.class), 4 / 3f, 1920);
     }
 
     // ---------------- photo ----------------

@@ -1,0 +1,22 @@
+HDOWNLOAD - DOWNLOAD ESCONDIDO (hidden download)
+
+  hdownload <endereco>             baixa o arquivo pela rede Tor
+  hdownload <endereco> -o nome     escolhe o nome do arquivo
+  hdownload --direct <endereco>    sem o Tor: mais rapido, mas o site ve o seu IP
+
+  No primeiro uso, o Tor e instalado sozinho (pacote oficial, cerca de 3 MB).
+
+  O QUE FICA ESCONDIDO
+  O site ve o IP da rede Tor, e nao o seu. Nada do aparelho e enviado.
+  O comando nao entra no historico, e o endereco nao vai para os logs.
+  Se o Tor falhar, nada e baixado: a conexao direta so acontece com --direct.
+
+  O QUE NAO FICA ESCONDIDO
+  O seu provedor de internet percebe que voce usa o Tor, mas nao o que baixa.
+  Entrar com a sua conta em um site tambem mostra quem voce e.
+
+  DOWNLOADS GRANDES
+  Se a conexao cair, repita o mesmo comando para continuar de onde parou.
+  Deixe o Shield App aberto: o Android pode pausar aplicativos minimizados.
+
+  O firewall so impede os sites bloqueados com 'sudo fw deny'.

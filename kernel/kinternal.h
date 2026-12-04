@@ -222,6 +222,7 @@ int security_privacy_on(const char *key);
 int security_check_cap(const char *cap);
 int security_net_check(const char *url);
 int security_official_check(void);
+int security_download_check(const char *url, int tor);
 int keyring_set(uint32_t uid, const char *name, const void *data, size_t len);
 int keyring_get(uint32_t uid, const char *name, void *out, size_t max);
 int keyring_clear(uint32_t uid, const char *name);

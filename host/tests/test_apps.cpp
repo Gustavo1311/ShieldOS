@@ -75,6 +75,28 @@ int main(int argc, char **argv) {
     auto root_ = [](const std::string &c) { return call({"admin", "segredo1", "", "sh", "-c", c + " 2>&1"}); };
 
     check(sh("shield-tools") == 127, "tools do not come installed");
+    // ---- hdownload ----
+    std::string net = dir + "/private/net/";
+    if (system(("mkdir -p '" + net + "site.org/a' '" + net + "x.onion' && echo secret > '" + net + "site.org/a/my file.bin' && cp '" + net + "site.org/a/my file.bin' '" + net + "site.org/a/my%20file.bin' && echo hidden > '" + net + "x.onion/f' && printf 'redirect http://site.org/a/my%%20file.bin' > '" + net + "site.org/go' && printf 'redirect https://bad.org/x' > '" + net + "site.org/evil'").c_str())) return 1;
+    check(sh("hdownload site.org/a/my%20file.bin?x=1") == 1 && has("404") && has("instalando o Tor"), "hdownload installs Tor without root");
+    check(sh("hdownload site.org/a/my%20file.bin && cat 'my file.bin' && ls") == 0 && has("secret") && !has(".part") && !has("instalando"), "hdownload saves the file");
+    check(sh("hdownload site.org/a/my%20file.bin") == 1 && has("já existe"), "hdownload does not overwrite");
+    check(sh("hdownload http://site.org/go -o r.bin && cat r.bin") == 0 && has("secret"), "redirects keep the encryption");
+    check(sh("hdownload x.onion/f && cat f") == 0 && has("hidden"), "onion address");
+    check(sh("hdownload --direct x.onion/f -o g") == 1 && has("só funcionam pelo Tor"), "onion address needs Tor");
+    check(sh("hdownload --direct https://site.org/go -o d.bin && cat d.bin") == 0 && has("secret") && !has("Tor"), "direct download");
+    check(sh("hdownload 'https://a@site.org/x'") == 1 && has("inválido") && sh("hdownload ftp://site.org/x") == 1, "bad addresses");
+    check(root_("fw deny bad.org") == 0 && sh("hdownload https://bad.org/x") == 1 && has("bloqueado") && sh("hdownload site.org/evil") == 1 && has("bloqueado"), "sites blocked in the firewall, also through redirects");
+    root_("cp /usr/lib/tor/libtor.sig /root/s; echo 00 > /usr/lib/tor/libtor.sig");
+    check(sh("hdownload site.org/go -o t.bin") == 1 && has("assinatura") && call({"exists", "/home/ana/t.bin"}) != 0, "changed Tor is refused and nothing is downloaded");
+    root_("cp /root/s /usr/lib/tor/libtor.sig");
+    root_("privacy net off");
+    check(sh("hdownload site.org/go -o t.bin") == 1 && has("privacidade"), "network switch");
+    root_("privacy net on; fw remove bad.org; cat /var/log/audit.log");
+    check(has("hdownload mode=tor") && !has("site.org") && !has("x.onion"), "the address does not go to the logs");
+    check(sh("hdownload site.org/a/my%20file.bin -o /tmp/x") == 1 && has("memória"), "folder that only exists in memory");
+    check(sh("sh -c 'ps aux; cat /proc/*/cmdline' hdownload site.org/zzz") >= 0 && !has("site.org/zzz"), "other programs do not see the address");
+    sh("rm -f *.bin f");
     check(root_("spi install nada") != 0, "unknown package");
     // ---- repository and installation without root ----
     std::string pk = dir + "/private/packages/";

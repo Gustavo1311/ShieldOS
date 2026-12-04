@@ -136,9 +136,22 @@ int main(int argc, char **argv) {
             closedir(d);
         }
         std::sort(names.begin(), names.end());
+        // native programs: one package for each processor, from the same folder
+        auto native = std::find(names.begin(), names.end(), "tor");
+        if (native != names.end()) {
+            names.erase(native);
+            for (const char *a : {"arm", "arm64", "x64"}) names.push_back(std::string("tor@") + a);
+        }
         for (auto &n : names) {
-            std::string dir = pkgs + "/" + n, raw, err;
+            size_t at = n.find('@');
+            std::string arch = at == std::string::npos ? "" : n.substr(at + 1), lib;
+            std::string dir = pkgs + "/" + n.substr(0, at), raw, err;
             if (!hostfs::read_file(dir + "/manifest", raw)) continue;
+            for (size_t p; (p = raw.find("@ARCH@")) != std::string::npos;) raw.replace(p, 6, arch);
+            if (!arch.empty() && (dexdir.empty() || !hostfs::read_file(dexdir + "/tor-" + arch + ".gz", lib))) {
+                fprintf(stderr, "mkrootfs: tor-%s skipped (no program)\n", arch.c_str());
+                continue;
+            }
             size_t b = raw.find("@BUILD@");
             if (b != std::string::npos) raw.replace(b, 7, build);
             spi::Manifest m;
@@ -150,6 +163,15 @@ int main(int argc, char **argv) {
             hostfs::walk(dir + "/root", "", files);
             std::vector<spi::Entry> entries;
             for (auto &f : files) entries.push_back({f.dir ? 'd' : 'f', f.dir ? 0755u : (f.exec ? 0755u : 0644u), f.rel, f.data});
+            if (!arch.empty()) {
+                std::string tag = "tor:" + arch;
+                uint8_t msg[64], sig[64];
+                sha256(tag.data(), tag.size(), msg);
+                sha256(lib.data(), lib.size(), msg + 32);
+                ed25519_sign(sig, msg, 64, sk);
+                entries.push_back({'f', 0644u, "usr/lib/tor/libtor.so.gz", lib});
+                entries.push_back({'f', 0644u, "usr/lib/tor/libtor.sig", spi::to_hex(sig, 64) + "\n"});
+            }
             struct stat src_st;
             if (stat((dir + "/src").c_str(), &src_st) == 0) {
                 // package with code: includes the compiled code and signs it together with the shortcut

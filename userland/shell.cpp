@@ -1405,7 +1405,8 @@ public:
                 if (!u::read_line(0, more)) break;
                 text += "\n" + more;
             }
-            if (history.empty() || history.back() != text) history.push_back(text);
+            if (text.find("hdownload") != std::string::npos) secure_zero(&text[0], text.size());  // leaves no trace
+            else if (history.empty() || history.back() != text) history.push_back(text);
             if (history.size() > 500) history.erase(history.begin());
         }
         for (auto &h : history) secure_zero(&h[0], h.size());

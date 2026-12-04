@@ -148,6 +148,35 @@ int hal_app_key(char hex[65]) {
     return 0;
 }
 
+/* on the host a site is a folder in <data>/net; a file that starts with "redirect " sends to another address */
+int hal_tor_start(const char *lib, size_t n, int (*step)(long done, long total)) {
+    (void)lib;
+    (void)n;
+    return step(100, 100) ? 9050 : -EINTR;
+}
+
+void hal_tor_stop(void) {}
+
+int hal_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n) {
+    char path[4400], *d;
+    size_t len;
+    (void)tor;
+    snprintf(path, sizeof path, "%s/net/%s", g_host_data_dir, strstr(url, "://") + 3);
+    if (slurp(path, &d, &len) < 0) snprintf(reply, n, "http 404");
+    else {
+        if (len > 9 && memcmp(d, "redirect ", 9) == 0) snprintf(reply, n, "%.*s", (int)len, d);
+        else if (!step((long)len / 2, (long)len)) snprintf(reply, n, "cancelled");
+        else if (pwrite(fd, d, len, 0) != (ssize_t)len || ftruncate(fd, (off_t)len) != 0) snprintf(reply, n, "disk");
+        else {
+            step((long)len, (long)len);
+            snprintf(reply, n, "ok");
+        }
+        free(d);
+    }
+    close(fd);
+    return 0;
+}
+
 /* on the host tools are .jar files run by the installed Java */
 int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {
     char jar[4200], in[4200], res[4200], cmd[16000];

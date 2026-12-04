@@ -477,6 +477,44 @@ int run(const std::vector<std::string> &argv, int uid, int fd_in, int fd_out, in
 
 bool interrupted() { return sys_interrupted() != 0; }
 
+const char *arch() {
+#if defined(__aarch64__)
+    return "arm64";
+#elif defined(__arm__)
+    return "arm";
+#else
+    return "x64";
+#endif
+}
+
+struct Bar {
+    int64_t start, drawn;
+    long from;
+    bool show, speed;
+};
+static thread_local Bar bar;
+
+void bar_start(bool quiet, long from, bool speed) {
+    bar = {sys_uptime(), 0, from, !quiet && sys_ioctl(1, K_IOC_ISATTY, nullptr) == 1, speed};
+}
+
+int bar_step(long done, long total) {
+    if (total <= 0 || done > total) return -1;
+    int64_t now = sys_uptime(), spent = now - bar.start, fresh = done - bar.from, left = fresh > 0 ? spent * (total - done) / fresh : 0;
+    int pct = (int)((int64_t)done * 100 / total), secs = (int)std::min<int64_t>((left + 999) / 1000, 99999);
+    if (bar.show && (done == total || !bar.drawn || now - bar.drawn >= 100)) {
+        bar.drawn = now;
+        std::string end = fmt(" %3d%%", pct);
+        if (bar.speed && fresh > 0 && spent > 0) end += "  " + human_size((uint64_t)(fresh * 1000 / spent)) + "/s";
+        if (fresh > 0 && done < total) end += secs < 60 ? fmt("  restante: %d s", secs) : fmt("  restante: %d min %d s", secs / 60, secs % 60);
+        int size[2] = {80, 24};
+        sys_ioctl(1, K_IOC_WINSZ, size);
+        int w = std::max(4, std::min(30, size[0] - (bar.speed ? 40 : 28))), full = w * pct / 100;  // room for the text
+        write_str(1, "\r\033[K\033[42m" + std::string(full, ' ') + "\033[100m" + std::string(w - full, ' ') + C_RESET + end + (done == total ? "\n" : ""));
+    }
+    return pct | secs << 8;
+}
+
 std::string config_get(const std::string &file, const std::string &key, const std::string &def) {
     std::string data;
     if (read_file(file, data) < 0) return def;

@@ -1,0 +1,22 @@
+HDOWNLOAD - HIDDEN DOWNLOAD
+
+  hdownload <address>             downloads the file through the Tor network
+  hdownload <address> -o name     chooses the name of the file
+  hdownload --direct <address>    without Tor: faster, but the site sees your IP
+
+  On first use, Tor is installed by itself (official package, about 3 MB).
+
+  WHAT IS HIDDEN
+  The site sees the IP of the Tor network, not yours. Nothing about the device is sent.
+  The command does not go to the history, and the address does not go to the logs.
+  If Tor fails, nothing is downloaded: it only connects directly with --direct.
+
+  WHAT IS NOT HIDDEN
+  Your internet provider notices that you use Tor, but not what you download.
+  Signing in to your account on a site also shows who you are.
+
+  LARGE DOWNLOADS
+  If the connection drops, repeat the same command to continue where it stopped.
+  Keep Shield App open: Android may pause minimized apps.
+
+  The firewall only stops sites blocked with 'sudo fw deny'.
