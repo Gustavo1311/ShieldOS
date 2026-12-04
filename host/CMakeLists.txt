@@ -53,3 +53,4 @@ add_test(NAME apps COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/tests/apps_test.py 
 set_tests_properties(apps PROPERTIES TIMEOUT 300)
 add_test(NAME command_translation COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_native.py)
 add_test(NAME interface_translation COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_ui.py)
+add_test(NAME terminal COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/termtest' '${SHIELD_CPP}/../java/com/shield/app/TerminalEmulator.java' '${CMAKE_CURRENT_LIST_DIR}/tests/TerminalTest.java' && java -cp '${CMAKE_BINARY_DIR}/termtest' com.shield.app.TerminalTest")

@@ -128,6 +128,20 @@ int main(int argc, char **argv) {
         check(out.find("sleep 400") != std::string::npos && out.find("sleep 500") == std::string::npos, "Ctrl+C only reaches its tab");
         type(0, "sleep 500\r");
         sleep(1);
+        // Tab completes names without the right case, with accents and with spaces
+        type(1, "\x03");
+        type(1, "cd; mkdir -p 'Vídeos novos' Docs; echo a > 'Vídeos novos/Um.txt'; echo b > Docs/b.txt\r");
+        type(1, "cat vid\tum\t> c1\r");
+        type(1, "cd doc\t\recho certo > ../c2; cd\r");
+        type(1, "Docs/b\t\001cat \005> c3\r");
+        type(1, "cat \"víd\tu\t > c4\r");
+        type(1, "ech\tcinco > ~/do\t/c5\r");
+        sleep(2);
+        check(call({"read", "/home/ana/c1"}) == 0 && out == "a\n", "Tab: accents and spaces");
+        check(call({"read", "/home/ana/c2"}) == 0 && out == "certo\n", "Tab: folder after cd");
+        check(call({"read", "/home/ana/c3"}) == 0 && out == "b\n", "Tab: file as the first word");
+        check(call({"read", "/home/ana/c4"}) == 0 && out == "a\n", "Tab: inside quotes");
+        check(call({"read", "/home/ana/Docs/c5"}) == 0 && out == "cinco\n", "Tab: command and folder after >");
         check(call({"term_stop", "1"}) == 0 && call({"term_alive", "1"}) == -ESRCH && call({"term_alive", "0"}) == 0, "closing a tab keeps the other");
     }
     check(call({"term_stop"}) == 0 && call({"term_alive"}) == -ESRCH, "terminal closes");

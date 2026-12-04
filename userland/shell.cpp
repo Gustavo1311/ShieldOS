@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <set>
 
+// tell the terminal where the command being typed starts, and that it ended (see TerminalEmulator)
+#define EDIT_ON "\033[?7701h"
+#define EDIT_OFF "\033[?7701l"
+
 namespace {
 
 struct Token {
@@ -1075,111 +1079,156 @@ public:
         return n;
     }
 
-    size_t row_ = 0;  // screen row of the cursor, counted from the prompt
-
-    static size_t visible(const std::string &t) {
-        size_t n = 0;
-        for (size_t i = 0; i < t.size(); i++) {
-            if (t[i] == '\033') {
-                while (i < t.size() && !isalpha((unsigned char)t[i])) i++;
-                continue;
-            }
-            if (((unsigned char)t[i] & 0xc0) != 0x80) n++;
-        }
-        return n;
-    }
+    size_t at_ = 0;  // where the cursor is, counted from the prompt
 
     // commands larger than the screen take several rows: goes back to the prompt, clears and rewrites everything
     void redraw(const std::string &pr, const std::string &buf, size_t cur) {
         int wsz[2] = {80, 24};
         sys_ioctl(1, K_IOC_WINSZ, wsz);
-        size_t w = wsz[0] > 0 ? (size_t)wsz[0] : 80, total = visible(pr) + u8len(buf), at = total - u8len(buf, cur);
+        size_t w = wsz[0] > 0 ? (size_t)wsz[0] : 80, total = u::width(pr) + u8len(buf), at = total - u8len(buf, cur);
         std::string s;
-        if (row_) s += u::fmt("\033[%zuA", row_);
-        s += "\r\033[J" + pr + buf;
-        if (total && total % w == 0) s += "\n";  // exactly at the end of the row: the cursor has to move down
+        // the terminal rearranges the rows when its width changes, so the row is only known now
+        if (at_ / w) s += u::fmt("\033[%zuA", at_ / w);
+        s += "\r\033[J" + pr + EDIT_ON + buf;
+        if (total && total % w == 0) s += " \r";  // exactly at the end of the row: the cursor has to move down
         if (total / w > at / w) s += u::fmt("\033[%zuA", total / w - at / w);
         s += "\r";
         if (at % w) s += u::fmt("\033[%zuC", at % w);
-        row_ = at / w;
+        at_ = at;
         u::write_str(1, s);
     }
 
-    std::vector<std::string> complete(const std::string &prefix, bool first_word) {
-        std::set<std::string> c;
-        if (first_word && prefix.find('/') == std::string::npos) {
-            for (int i = 0; kBuiltins[i]; i++)
-                if (u::starts_with(kBuiltins[i], prefix)) c.insert(kBuiltins[i]);
-            for (auto &a : aliases)
-                if (u::starts_with(a.first, prefix)) c.insert(a.first);
-            for (auto &dir : u::split(u::getenv("PATH", "/bin:/usr/bin"), ':')) {
-                std::vector<kdirent_t> ents;
-                if (u::list_dir(dir, ents, false) < 0) continue;
-                for (auto &e : ents)
-                    if (u::starts_with(e.name, prefix)) c.insert(e.name);
-            }
-            return std::vector<std::string>(c.begin(), c.end());
+    // characters without case and accents, so "video" finds "Vídeos"
+    static std::vector<std::string> fold(const std::string &s) {
+        static const char kPlain[] = "aaaaaaaceeeeiiiidnoooooxouuuuyts";  // U+00C0 to U+00DF, and the lowercase ones after
+        std::vector<std::string> r;
+        for (size_t i = 0; i < s.size();) {
+            size_t e = i + 1;
+            while (e < s.size() && ((unsigned char)s[e] & 0xc0) == 0x80) e++;
+            std::string c = s.substr(i, e - i);
+            if (c.size() == 1) c[0] = (char)tolower((unsigned char)c[0]);
+            else if (c.size() == 2 && (unsigned char)c[0] == 0xc3) c = kPlain[c[1] & 0x1f];
+            r.push_back(c);
+            i = e;
         }
-        std::string dirpart, base = prefix;
-        size_t sl = prefix.rfind('/');
-        if (sl != std::string::npos) {
-            dirpart = prefix.substr(0, sl + 1);
-            base = prefix.substr(sl + 1);
+        return r;
+    }
+
+    static bool starts(const std::string &name, const std::vector<std::string> &prefix) {
+        auto n = fold(name);
+        return n.size() >= prefix.size() && std::equal(prefix.begin(), prefix.end(), n.begin());
+    }
+
+    static std::string escape(const std::string &s, char quote) {
+        std::string r;
+        for (char c : s) {
+            if (quote ? quote == '"' && strchr("\"\\$`", c) : strchr(" \t'\"\\$`&;|<>*?[]#!()", c) != nullptr) r += '\\';
+            r += c;
         }
-        std::string real = dirpart.empty() ? "." : dirpart;
-        if (u::starts_with(real, "~/")) real = u::home() + real.substr(1);
-        std::vector<kdirent_t> ents;
-        if (u::list_dir(real, ents, false) < 0) return {};
-        for (auto &e : ents) {
-            if (e.name[0] == '.' && (base.empty() || base[0] != '.')) continue;
-            if (u::starts_with(e.name, base)) c.insert(dirpart + e.name + (e.type == KT_DIR ? "/" : ""));
-        }
-        return std::vector<std::string>(c.begin(), c.end());
+        return r;
     }
 
     void do_complete(const std::string &pr, std::string &buf, size_t &cur) {
-        size_t ws = buf.rfind(' ', cur ? cur - 1 : 0);
-        ws = (ws == std::string::npos || ws >= cur) ? 0 : ws + 1;
-        if (cur == 0) ws = 0;
-        std::string prefix = buf.substr(ws, cur - ws);
-        bool first = u::trim(buf.substr(0, ws)).empty() ||
-                     u::ends_with(u::trim(buf.substr(0, ws)), "|") || u::ends_with(u::trim(buf.substr(0, ws)), ";") ||
-                     u::ends_with(u::trim(buf.substr(0, ws)), "&&");
-        auto cands = complete(prefix, first);
-        if (cands.empty()) {
+        // finds the word at the cursor; "from" is where its last part (after the slash) starts
+        std::vector<std::string> before;  // previous words of this command
+        std::string word;
+        size_t from = 0, slash = std::string::npos;  // slash: position in "word"
+        char quote = 0;
+        bool closed = false;  // the word has a part between quotes: it is already complete
+        for (size_t i = 0; i < cur; i++) {
+            char c = buf[i];
+            if (quote ? c == quote : c == '\'' || c == '"') {
+                quote = quote ? 0 : c;
+                if (quote) from = i + 1;
+                else closed = true;
+            } else if (!quote && strchr(" |&;<>", c)) {
+                if (!word.empty()) before.push_back(word);
+                if (c != ' ') before.clear();
+                if (c == '<' || c == '>') before.push_back("cat");  // a file comes next
+                word.clear();
+                from = i + 1;
+                slash = std::string::npos;
+                closed = false;
+            } else {
+                if (c == '\\' && quote != '\'' && i + 1 < cur) c = buf[++i];
+                word += c;
+                if (c == '/') {
+                    slash = word.size() - 1;
+                    from = i + 1;
+                }
+            }
+        }
+        std::string dir = slash == std::string::npos ? "." : word.substr(0, slash + 1);
+        auto base = fold(slash == std::string::npos ? word : word.substr(slash + 1));
+        if (u::starts_with(dir, "~/")) dir = u::home() + dir.substr(1);
+        if (word == "~") base.clear(), dir = u::home();
+        bool command = before.empty() || (before.size() == 1 && before[0] == "sudo");
+        std::set<std::string> c;
+        std::vector<kdirent_t> ents;
+        if (command && !word.empty() && slash == std::string::npos) {
+            for (int i = 0; kBuiltins[i]; i++)
+                if (starts(kBuiltins[i], base)) c.insert(kBuiltins[i]);
+            for (auto &a : aliases)
+                if (starts(a.first, base)) c.insert(a.first);
+            for (auto &d : u::split(u::getenv("PATH", "/bin:/usr/bin"), ':')) {
+                if (u::list_dir(d, ents, false) < 0) continue;
+                for (auto &e : ents)
+                    if (starts(e.name, base)) c.insert(e.name);
+            }
+        }
+        ents.clear();
+        if (word == "~") c.insert("~/");
+        else if (u::list_dir(dir, ents, false) >= 0)
+            for (auto &e : ents) {
+                if (e.name[0] == '.' && (base.empty() || base[0] != ".")) continue;
+                bool folder = e.type == KT_DIR;
+                if (!folder && !before.empty() && before[0] == "cd") continue;
+                if (starts(e.name, base)) c.insert(std::string(e.name) + (folder ? "/" : ""));
+            }
+        if (c.empty() || closed) {
             u::write_str(1, "\a");
             return;
         }
-        std::string common = cands[0];
-        for (auto &cnd : cands) {
+        // what every option has in common
+        std::string common = *c.begin();
+        size_t same = fold(common).size();
+        for (auto &x : c) {
+            auto a = fold(common), b = fold(x);
             size_t k = 0;
-            while (k < common.size() && k < cnd.size() && common[k] == cnd[k]) k++;
-            common.resize(k);
+            while (k < same && k < b.size() && a[k] == b[k]) k++;
+            same = k;
         }
-        if (cands.size() == 1 && common.back() != '/') common += " ";
-        if (common.size() > prefix.size()) {
-            buf.insert(cur, common.substr(prefix.size()));
-            cur += common.size() - prefix.size();
+        size_t len = 0;
+        for (size_t k = 0; k < same; k++)
+            do len++;
+            while (len < common.size() && ((unsigned char)common[len] & 0xc0) == 0x80);
+        common.resize(len);
+        if (c.size() == 1 || same > base.size()) {
+            std::string text = word == "~" ? common : escape(common, quote);
+            if (c.size() == 1 && common.back() != '/') {
+                if (quote) text += quote;
+                text += ' ';
+            }
+            buf.replace(from, cur - from, text);
+            cur = from + text.size();
             redraw(pr, buf, cur);
             return;
         }
-        if (cands.size() > 1) {
-            int wsz[2] = {80, 24};
-            sys_ioctl(1, K_IOC_WINSZ, wsz);
-            size_t w = 0;
-            for (auto &cnd : cands) w = std::max(w, u::basename(cnd).size() + 2);
-            size_t per = std::max<size_t>(1, (size_t)wsz[0] / std::max<size_t>(w, 1)), k = 0;
-            std::string s = "\n";
-            for (auto &cnd : cands) {
-                std::string b = cnd.back() == '/' ? u::basename(cnd) + "/" : u::basename(cnd);
-                s += b + std::string(w > b.size() ? w - b.size() : 1, ' ');
-                if (++k % per == 0) s += "\n";
-            }
-            if (k % per) s += "\n";
-            u::write_str(1, s);
-            row_ = 0;
-            redraw(pr, buf, cur);
+        redraw(pr, buf, buf.size());
+        int wsz[2] = {80, 24};
+        sys_ioctl(1, K_IOC_WINSZ, wsz);
+        size_t w = 0, k = 0;
+        for (auto &x : c) w = std::max(w, u::width(x) + 2);
+        size_t per = std::max<size_t>(1, (size_t)wsz[0] / w);
+        std::string s = "\n";
+        for (auto &x : c) {
+            s += x;
+            if (++k % per == 0 || k == c.size()) s += "\n";
+            else s += std::string(w - u::width(x), ' ');
         }
+        u::write_str(1, s);
+        at_ = 0;
+        redraw(pr, buf, cur);
     }
 
     bool edit_line(std::string &result) {
@@ -1187,7 +1236,7 @@ public:
         int on = 1, off = 0;
         sys_ioctl(0, K_IOC_RAW, &on);
         sys_ioctl(0, K_IOC_ECHO, &on);
-        row_ = 0;
+        at_ = 0;
         redraw(pr, "", 0);
         std::string buf, saved;
         size_t cur = 0, hidx = history.size();
@@ -1260,7 +1309,7 @@ public:
                 case '\r':
                 case '\n':
                     redraw(pr, buf, buf.size());  // moves down to the end of the command
-                    u::write_str(1, "\n");
+                    u::write_str(1, EDIT_OFF "\n");
                     done = true;
                     break;
                 case 0x7f:
@@ -1274,7 +1323,7 @@ public:
                     }
                     break;
                 case 0x03:
-                    u::write_str(1, "^C\n");
+                    u::write_str(1, EDIT_OFF "^C\n");
                     buf.clear();
                     last_status = 130;
                     done = true;
@@ -1289,7 +1338,7 @@ public:
                 case 0x05: cur = buf.size(); redraw(pr, buf, cur); break;
                 case 0x15: buf.erase(0, cur); cur = 0; redraw(pr, buf, cur); break;
                 case 0x0b: buf.erase(cur); redraw(pr, buf, cur); break;
-                case 0x0c: u::write_str(1, "\033[2J\033[H"); row_ = 0; redraw(pr, buf, cur); break;
+                case 0x0c: u::write_str(1, "\033[2J\033[H"); at_ = 0; redraw(pr, buf, cur); break;
                 case 0x17: {
                     size_t s = cur;
                     while (s > 0 && buf[s - 1] == ' ') s--;

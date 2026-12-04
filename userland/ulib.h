@@ -53,6 +53,7 @@ std::string basename(const std::string &p);
 std::string dirname(const std::string &p);
 std::string join(const std::string &a, const std::string &b);
 std::string lower(const std::string &s);
+size_t width(const std::string &s);  // columns on the screen: colors take none
 
 std::string getenv(const char *name, const std::string &def = "");
 std::string cwd();

@@ -245,6 +245,18 @@ std::string lower(const std::string &s) {
     return r;
 }
 
+size_t width(const std::string &s) {
+    size_t n = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\033') {
+            while (i < s.size() && !isalpha((unsigned char)s[i])) i++;
+            continue;
+        }
+        if (((unsigned char)s[i] & 0xc0) != 0x80) n++;
+    }
+    return n;
+}
+
 std::string getenv(const char *name, const std::string &def) {
     const char *v = sys_getenv(name);
     return v ? std::string(v) : def;

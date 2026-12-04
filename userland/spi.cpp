@@ -15,8 +15,10 @@
 //  spi preinstall              installs the packages of /etc/spi/preinstall (used at boot)
 #include "ulib.h"
 #include "spi_format.h"
+#include "session.h"
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <set>
@@ -33,6 +35,34 @@ const int NEEDS_ADMIN = 3;               // exit code: the same command works wi
 std::timed_mutex busy;
 // user who asked, when the work is done by spi-user on behalf of someone without root (each program is a thread)
 thread_local int guest = -1;
+
+// ---------- progress ----------
+
+std::atomic<int> working{-1};  // percentage | seconds left << 8, for the interface
+struct Bar {
+    int64_t start, drawn;
+    bool show;
+};
+thread_local Bar bar;
+
+void bar_start(bool quiet) {
+    bar = {sys_uptime(), 0, !quiet && sys_ioctl(1, K_IOC_ISATTY, nullptr) == 1};
+}
+
+void bar_step(long done, long total) {
+    if (total <= 0 || done > total) return;
+    int64_t now = sys_uptime(), left = done ? (now - bar.start) * (total - done) / done : 0;
+    int pct = (int)((int64_t)done * 100 / total), secs = (int)std::min<int64_t>((left + 999) / 1000, 99999);
+    working = pct | secs << 8;
+    if (!bar.show || (done < total && bar.drawn && now - bar.drawn < 100)) return;
+    bar.drawn = now;
+    std::string end = u::fmt(" %3d%%", pct);
+    if (done && done < total) end += secs < 60 ? u::fmt("  resta %d s", secs) : u::fmt("  resta %d min %d s", secs / 60, secs % 60);
+    int size[2] = {80, 24};
+    sys_ioctl(1, K_IOC_WINSZ, size);
+    int w = std::max(4, std::min(30, size[0] - 28)), full = w * pct / 100;  // 28: room for the text
+    u::write_str(1, "\r\033[K\033[42m" + std::string(full, ' ') + "\033[100m" + std::string(w - full, ' ') + C_RESET + end + (done == total ? "\n" : ""));
+}
 
 const char *kAllowedPrefixes[] = {"usr/", "opt/", "etc/", "var/lib/", "var/cache/", nullptr};
 const char *kProtected[] = {"etc/passwd",  "etc/group",      "etc/shadow", "etc/spi/", "etc/shield/", "etc/firewall.rules",
@@ -371,6 +401,9 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
 
     if (!quiet) u::out("spi: instalando " C_BOLD "%s %s" C_RESET " (%s)\n", name.c_str(), ver.c_str(), trust.c_str());
     std::string files;
+    long total = 0, written = 0;
+    for (auto &e : entries) total += (long)e.data.size();
+    bar_start(quiet);
     for (auto &e : entries) {
         std::string abs = place(e.path, prefix);
         // records every directory created so they can be removed later
@@ -395,6 +428,8 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
         }
         files += u::fmt("%s %04o %s\n", u::sha256_hex(e.data).c_str(), mode, abs.c_str());
         owners[abs] = name;
+        written += (long)e.data.size();
+        if (!e.data.empty()) bar_step(written, total);
     }
     u::write_file(u::fmt("%s/%s.manifest", DB, name.c_str()), pkg.manifest_raw, false, 0644);
     u::write_file(u::fmt("%s/%s.files", DB, name.c_str()), files, false, 0644);
@@ -619,10 +654,10 @@ bool parse_repo(const std::string &blob, Repo &r) {
     return true;
 }
 
-int fetch(const std::string &name, int build, std::string &blob) {
+int fetch(const std::string &name, int build, std::string &blob, void (*progress)(long, long) = nullptr) {
     char *data = nullptr;
     size_t len = 0;
-    int r = sys_pkg_fetch(name.c_str(), build, &data, &len);
+    int r = sys_pkg_fetch(name.c_str(), build, progress, &data, &len);
     if (r == -EACCES) u::err("spi: a rede está desligada na privacidade ou bloqueada no firewall\n");
     if (r < 0) return r;
     blob.assign(data, len);
@@ -698,7 +733,11 @@ void print_package(const spi::Manifest &m, const Repo *repo) {
         if (repo && it != repo->pkgs.end() && newer(it->second))
             note += C_YELLOW + u::fmt("[nova versão: %s]", it->second.get("version").c_str()) + C_RESET + " ";
     }
-    u::write_str(1, C_BOLD + n + C_RESET " " + note + (note.empty() ? m : have).get("version") + "\n  " + local(m, "description") + "\n");
+    std::string head = C_BOLD + n + C_RESET " " + note + (note.empty() ? m : have).get("version"), about = local(m, "description");
+    int size[2] = {0, 0};  // the description only goes to the next row when it does not fit
+    if (sys_ioctl(1, K_IOC_ISATTY, nullptr) == 1) sys_ioctl(1, K_IOC_WINSZ, size);
+    bool one_row = u::width(head) + u::width(about) + 3 <= (size_t)size[0];
+    u::write_str(1, head + (one_row ? " - " : "\n  ") + about + "\n");
 }
 
 int count_updates(const Repo &r, int &blocked) {
@@ -725,7 +764,8 @@ int install_named(const std::string &name, bool quiet, bool reinstall, const std
         if (!m || spi::version_compare(m->get("version"), ver.substr(0, ver.size() - 4)) <= 0) return do_install(file, quiet, reinstall, prefix, true);
     }
     if (!quiet) u::out("spi: baixando %s...\n", name.c_str());
-    int r = fetch(name, m ? repo.build : build, blob);
+    bar_start(quiet);
+    int r = fetch(name, m ? repo.build : build, blob, bar_step);
     if (r < 0) {
         if (!file.empty()) return do_install(file, quiet, reinstall, prefix, true);
         if (r != -EACCES) u::err("spi: não foi possível baixar '%s'. Confira o nome e a internet.\n", name.c_str());
@@ -838,6 +878,8 @@ int read_input(std::string &blob) {
 
 }  // namespace
 
+int spi_progress() { return working; }
+
 int spi_trust_level(const spi::Package &pkg) {
     if (!pkg.is_signed) return -1;
     for (auto &k : trusted_keys())
@@ -886,6 +928,10 @@ static int run_spi(int argc, char **argv) {
         u::err("spi: outra instalação está em andamento\n");
         return 1;
     }
+    struct Idle {
+        bool on;
+        ~Idle() { if (on) working = -1; }
+    } idle{changes};
     if (sub == "install") {
         if (args.empty()) {
             u::err("uso: spi install <arquivo.spi>...\n");

@@ -9,6 +9,9 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <fcntl.h>
+#include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -29,6 +32,12 @@ static std::string out;
 static int call(std::vector<std::string> a) {
     out.clear();
     return session_call(a, out);
+}
+
+static void hostfs_read(const std::string &p, std::string &s) {
+    std::ostringstream o;
+    o << std::ifstream(p).rdbuf();
+    s = o.str();
 }
 
 int main(int argc, char **argv) {
@@ -110,6 +119,26 @@ int main(int argc, char **argv) {
     check(root_("spi install shield-tools") != 0, "network switch blocks the download");
     call({"admin", "", "", "privacy", "net", "on"});
     check(sh("spi install shield-tools") == 0 && call({"exists", "/usr/bin/shield-compiler"}) == 0, "tools and compiler are downloaded");
+    {
+        // the bar only shows up in the Terminal
+        check(!has("%") && spi_progress() == -1, "no progress bar outside the Terminal");
+        std::string con = dir + "/console.txt", text;
+        fflush(stdout);
+        int keep = dup(1), f = open(con.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        dup2(f, 1);
+        const char *cmd = "spi remove shield-tools; spi install shield-tools; spi install --quiet --reinstall shield-tools; echo f''im\r";
+        call({"term_start"});
+        tty_input(0, cmd, strlen(cmd));
+        for (int i = 0; i < 100 && text.find("fim") == std::string::npos; i++) {
+            usleep(100000);
+            hostfs_read(con, text);
+        }
+        dup2(keep, 1);
+        call({"term_stop"});
+        size_t bars = 0;
+        for (size_t i = 0; (i = text.find("100%", i)) != std::string::npos; i++) bars++;
+        check(bars == 2 && text.find(" 50%  resta ") != std::string::npos, "progress bar with the time left: download and installation");
+    }
     if (failures) fprintf(stderr, "%s\n", out.c_str());
     check(sh("shield-tools new counter counter && shield-compiler counter") == 0 && call({"exists", "/home/ana/counter/build/app-counter.spi"}) == 0, "creates and compiles a project");
     if (failures) fprintf(stderr, "%s\n", out.c_str());

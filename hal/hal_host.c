@@ -125,10 +125,16 @@ static int spill(const char *path, const char *data, size_t n) {
 }
 
 /* on the host the "release page" is a folder */
-int hal_pkg_fetch(const char *name, int build, char **out, size_t *len) {
+int hal_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len) {
     char path[4200];
+    int r;
     snprintf(path, sizeof path, "%s/packages/%s.%s", g_host_data_dir, name, build ? "spi" : "idx");
-    return slurp(path, out, len);
+    r = slurp(path, out, len);
+    if (r == 0 && progress) {
+        progress((long)*len / 2, (long)*len);
+        progress((long)*len, (long)*len);
+    }
+    return r;
 }
 
 int hal_app_key(char hex[65]) {

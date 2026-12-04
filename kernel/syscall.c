@@ -840,7 +840,7 @@ int sys_net_fetch(const char *url, char **out, size_t *len) {
     return hal_net_fetch(url, out, len);
 }
 
-int sys_pkg_fetch(const char *name, int build, char **out, size_t *len) {
+int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len) {
     const char *c;
     int r;
     if (proc_self()->uid != 0) return -EPERM;
@@ -849,7 +849,7 @@ int sys_pkg_fetch(const char *name, int build, char **out, size_t *len) {
         if (!(*c >= 'a' && *c <= 'z') && !(*c >= '0' && *c <= '9') && *c != '-') return -EINVAL;
     if ((r = security_official_check()) < 0) return r;
     audit_log("pkg.fetch", "name=%s build=%d", name, build);
-    return hal_pkg_fetch(name, build, out, len);
+    return hal_pkg_fetch(name, build, progress, out, len);
 }
 
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {
