@@ -24,6 +24,7 @@ import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
 import com.shield.app.ui.T;
+import com.shield.app.ui.Trash;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -82,6 +83,7 @@ public final class GalleryApp extends ShellApp {
         root = page(T.t("Galeria"));
         root.action(R.drawable.ic_folder_new, T.t("Novo álbum"), v -> newAlbum(d -> refresh()));
         root.action(R.drawable.ic_download, T.t("Importar do Android"), v -> bring(base()));
+        root.action(R.drawable.ic_trash, T.t("Lixeira"), v -> Trash.open(this, this::refresh, Media.PHOTO, Media.VIDEO));
         root.onBack = this::unpick;
         albumPage = viewer = null;
         album = null;
@@ -233,14 +235,15 @@ public final class GalleryApp extends ShellApp {
                     });
                 }),
                 () -> {
-                    List<Item> in = albums.get(dir);
-                    shell.dialog(T.t("Apagar o álbum “%s”?", label(dir)), T.t("%s serão apagados. Não é possível desfazer.", count(in == null ? 0 : in.size())), null)
-                            .button(T.t("Apagar"), Ui.DESTRUCTIVE, () -> Session.call(r -> {
-                                if (!r.ok()) shell.toast(r.error());
-                                back();
-                                refresh();
-                            }, "run", "", "rm", "-r", "--", dir))
-                            .button(T.t("Cancelar"), Ui.FLAT, null);
+                    // the photos go to the trash; the folder only goes away if nothing else is left in it
+                    List<String> files = new ArrayList<>();
+                    for (Item x : albums.getOrDefault(dir, new ArrayList<>())) files.add(x.path);
+                    Runnable gone = () -> Session.call(r -> {
+                        back();
+                        refresh();
+                    }, "run", "", "rmdir", "--", dir);
+                    if (files.isEmpty()) gone.run();
+                    else Trash.delete(shell, files, gone);
                 }});
     }
 
@@ -348,18 +351,11 @@ public final class GalleryApp extends ShellApp {
     }
 
     private void delete(List<String> files) {
-        shell.dialog(files.size() == 1 ? T.t("Apagar “%s”?", leaf(files.get(0))) : T.t("Apagar %s itens?", files.size()), T.t("Não é possível desfazer."), null)
-                .button(T.t("Apagar"), Ui.DESTRUCTIVE, () -> {
-                    Object[] a = new Object[4 + files.size()];
-                    System.arraycopy(new Object[] {"run", "", "rm", "--"}, 0, a, 0, 4);
-                    for (int i = 0; i < files.size(); i++) a[4 + i] = files.get(i);
-                    Session.call(r -> {
-                        if (!r.ok()) shell.toast(r.error());
-                        picked.clear();
-                        if (viewer != null) closeViewer();
-                        refresh();
-                    }, a);
-                }).button(T.t("Cancelar"), Ui.FLAT, null);
+        Trash.delete(shell, files, () -> {
+            picked.clear();
+            if (viewer != null) closeViewer();
+            refresh();
+        });
     }
 
     private void info(Item x) {

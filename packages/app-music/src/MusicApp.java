@@ -23,6 +23,7 @@ import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
 import com.shield.app.ui.T;
+import com.shield.app.ui.Trash;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -60,6 +61,7 @@ public final class MusicApp extends ShellApp {
         root = page(T.t("Música"));
         root.action(R.drawable.ic_download, T.t("Importar do Android"), v ->
                 shell.platform.importFiles(new String[] {"audio/*"}, n -> shell.home() + "/Midia", saved -> refresh()));
+        root.action(R.drawable.ic_trash, T.t("Lixeira"), v -> Trash.open(this, this::refresh, Media.AUDIO));
         LinearLayout col = Ui.column(c), tabs = new LinearLayout(c);
         EditText search = Ui.entry(c, T.t("Buscar músicas"), false);
         search.setText(query);
@@ -234,10 +236,16 @@ public final class MusicApp extends ShellApp {
                 public View getView(int i, View old, ViewGroup p) {
                     Music.Track t = in.get(i);
                     String sub = t.artist.isEmpty() ? "" : t.artist + "  ·  ";
-                    return Ui.row(c, R.drawable.ic_music, t.title, sub + Media.time(t.duration), null, v -> {
+                    View r = Ui.row(c, R.drawable.ic_music, t.title, sub + Media.time(t.duration), null, v -> {
                         shell.hideKeyboard();
                         music.play(in, i);
                     });
+                    r.setOnLongClickListener(v -> {
+                        shell.menu(t.title, new String[] {T.t("Tocar"), T.t("Apagar")}, new int[] {R.drawable.ic_play, R.drawable.ic_trash},
+                                new Runnable[] {() -> music.play(in, i), () -> Trash.delete(shell, java.util.Collections.singletonList(t.path), MusicApp.this::refresh)});
+                        return true;
+                    });
+                    return r;
                 }
             });
         }

@@ -24,6 +24,7 @@ import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
 import com.shield.app.ui.T;
+import com.shield.app.ui.Trash;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -68,6 +69,7 @@ public final class VideoApp extends ShellApp {
         root = page(T.t("Vídeo"));
         root.action(R.drawable.ic_download, T.t("Importar do Android"), v ->
                 shell.platform.importFiles(new String[] {"video/*"}, n -> shell.home() + "/Midia", saved -> refresh()));
+        root.action(R.drawable.ic_trash, T.t("Lixeira"), v -> Trash.open(this, this::refresh, Media.VIDEO));
         push(root);
         refresh();
     }
@@ -111,6 +113,11 @@ public final class VideoApp extends ShellApp {
                     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Theme.dp(96), Theme.dp(56));
                     p.setMarginEnd(Theme.dp(14));
                     r.addView(i, 0, p);
+                    r.setOnLongClickListener(v -> {
+                        shell.menu(x[0], new String[] {T.t("Assistir"), T.t("Apagar")}, new int[] {R.drawable.ic_play, R.drawable.ic_trash},
+                                new Runnable[] {() -> play(x[5], false), () -> Trash.delete(shell, java.util.Collections.singletonList(x[5]), this::refresh)});
+                        return true;
+                    });
                     g.add(r);
                 }
                 root.body(Ui.page(c, g));

@@ -13,6 +13,7 @@ import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
 import com.shield.app.ui.ShellApp;
 import com.shield.app.ui.T;
+import com.shield.app.ui.Trash;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
@@ -95,6 +96,7 @@ public final class FilesApp extends ShellApp {
             mine.add(Ui.nextRow(c, R.drawable.ic_home, T.t("Pasta pessoal"), h, v -> place(h)));
             Ui.Group places = new Ui.Group(c, T.t("Locais"), null)
                     .add(Ui.nextRow(c, R.drawable.ic_lock, T.t("Cofre"), T.t("Visível quando está aberto"), v -> place(h + "/Vault")))
+                    .add(Ui.nextRow(c, R.drawable.ic_trash, T.t("Lixeira"), T.t("Apagados há menos de 30 dias"), v -> Trash.open(this, () -> {})))
                     .add(Ui.nextRow(c, R.drawable.ic_restart, T.t("Temporários"), T.t("Apagados ao desligar"), v -> place("/tmp")))
                     .add(Ui.nextRow(c, R.drawable.ic_shield, T.t("Sistema"), "/", v -> place("/")));
             root.body(Ui.page(c, tiles, mine, places));
@@ -306,13 +308,12 @@ public final class FilesApp extends ShellApp {
     }
 
     private void delete(List<String> names) {
-        shell.dialog(names.size() == 1 ? T.t("Apagar “%s”?", names.get(0)) : T.t("Apagar %s itens?", names.size()), T.t("Não é possível desfazer."), null)
-                .button(T.t("Apagar"), Ui.DESTRUCTIVE, () -> {
-                    Object[] a = new Object[5 + names.size()];
-                    System.arraycopy(new Object[] {"run", "", "rm", "-r", "--"}, 0, a, 0, 5);
-                    for (int i = 0; i < names.size(); i++) a[5 + i] = child(names.get(i));
-                    Session.call(this::finish, a);
-                }).button(T.t("Cancelar"), Ui.FLAT, null);
+        List<String> paths = new ArrayList<>();
+        for (String n : names) paths.add(child(n));
+        Trash.delete(shell, paths, () -> {
+            picked.clear();
+            go(dir);
+        });
     }
 
     private void finish(Session.Result r) {
