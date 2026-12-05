@@ -8,15 +8,17 @@ SRC="$ROOT/packages/java"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}"
 mkdir -p "$ROOT/build"
 
-download() {  # name, SHA-256, address
+download() {  # name, SHA-256, address and an optional mirror
   if ! echo "$2  $ROOT/build/$1" | sha256sum -c --status &> /dev/null; then
-    curl -fsSL --retry 12 --retry-all-errors --retry-delay 15 -o "$ROOT/build/$1" "$3"
+    { [ -n "${4:-}" ] && curl -fsSL --retry 2 -o "$ROOT/build/$1" "$4"; } ||
+      curl -fsSL --retry 12 --retry-all-errors --retry-delay 15 -o "$ROOT/build/$1" "$3"
     echo "$2  $ROOT/build/$1" | sha256sum -c
   fi
 }
 ECJ=3.26.0
 R8=8.7.18
-download "ecj-$ECJ.jar" ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5 "https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/$ECJ/ecj-$ECJ.jar"
+download "ecj-$ECJ.jar" ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5 "https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/$ECJ/ecj-$ECJ.jar" \
+  "https://maven-central.storage-download.googleapis.com/maven2/org/eclipse/jdt/ecj/$ECJ/ecj-$ECJ.jar"
 ECJ="$ROOT/build/ecj-$ECJ.jar"
 
 TMP="$(mktemp -d)"
