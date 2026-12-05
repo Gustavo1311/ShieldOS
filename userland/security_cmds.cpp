@@ -468,7 +468,7 @@ int cmd_perms(int argc, char **argv) {
             for (auto &p : u::split_ws(granted)) g += p + " ";
             u::out("%-18s %-28s %s\n", n.c_str(), m.get("permissions", "-").c_str(), g.empty() ? "-" : g.c_str());
         }
-        u::out("\nPermissoes: net, location, sensors, vibrator. Programas fora de pacotes usam as do usuario.\n");
+        u::out("\nPermissoes: net, location, sensors, vibrator, files, commands. Programas fora de pacotes usam as do usuario.\n");
         return 0;
     }
     if ((sub == "grant" || sub == "revoke") && argc >= 4) {

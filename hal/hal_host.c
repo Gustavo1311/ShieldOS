@@ -10,8 +10,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 
 extern char g_host_data_dir[];
 extern int g_host_raw_tty;
@@ -187,6 +190,34 @@ int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **o
     snprintf(cmd, sizeof cmd, "java -cp '%s' Main < '%s' > '%s'", jar, in, res);
     if (system(cmd) != 0) return -EIO;
     return slurp(res, out, len);
+}
+
+/* on the host a program is a .jar run by the installed Java, connected in the same way */
+int hal_java_start(const char *code, size_t n, int *sock) {
+    static int next = 0;
+    char jar[4200];
+    int s[2], pid;
+    snprintf(jar, sizeof jar, "%s/program-%d.jar", g_host_data_dir, __sync_fetch_and_add(&next, 1));
+    if (spill(jar, code, n) < 0 || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, s) < 0) return -EIO;
+    pid = fork();
+    if (pid == 0) {
+        dup2(s[1], 0);
+        dup2(s[1], 1);
+        execlp("java", "java", "-XX:TieredStopAtLevel=1", "-cp", jar, "shield.Start", (char *)NULL);
+        _exit(127);
+    }
+    close(s[1]);
+    if (pid < 0) {
+        close(s[0]);
+        return -EAGAIN;
+    }
+    *sock = s[0];
+    return pid;
+}
+
+void hal_java_stop(int id) {
+    kill(id, SIGKILL);
+    waitpid(id, NULL, 0);
 }
 
 int hal_open_window(const char *path) {

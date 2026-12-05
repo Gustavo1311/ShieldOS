@@ -38,8 +38,24 @@ static int resolve(const char *path, char *abs) {
     return vfs_normalize(proc_self()->cwd, path, abs);
 }
 
+/* what programs made by other people never see, even with permission for files */
+static int private_path(const char *abs) {
+    static const char *names[] = {"/.spi", "/.vault"};
+    const char *rel, *s;
+    mount_t *m = vfs_lookup(abs, &rel);
+    size_t i;
+    if (m && strcmp(m->source, "vault") == 0) return 1;
+    for (i = 0; i < 2; i++)
+        for (s = abs; (s = strstr(s, names[i])) != NULL; s++) {
+            char end = s[strlen(names[i])];
+            if (!end || end == '/') return 1;
+        }
+    return 0;
+}
+
 /* paths no process may touch directly */
 static int check_hard(const char *abs) {
+    if (proc_self()->confined && private_path(abs)) return -EACCES;
     if (strcmp(abs, "/var/lib/meta.db") == 0 || strncmp(abs, "/var/lib/meta.db.", 17) == 0) return -EACCES;
     return 0;
 }
@@ -53,7 +69,7 @@ static int append_only(const char *abs) {
  * those commands would run later without the restrictions of the package */
 static int startup_denied(kproc_t *p, const char *abs) {
     size_t l = strlen(abs);
-    return p->pkg[0] && l > 6 && strcmp(abs + l - 6, "/.shrc") == 0;
+    return (p->pkg[0] || p->confined) && l > 6 && strcmp(abs + l - 6, "/.shrc") == 0;
 }
 
 static int traverse(kproc_t *p, const char *abs) {
@@ -324,6 +340,7 @@ int sys_readdir(const char *path, kdirent_t **list, int *count) {
     dcol_t c;
     int r;
     if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
     if ((r = traverse(p, abs)) < 0) return r;
     if ((r = vfs_stat(abs, &st)) < 0) return r;
     if (st.type != KT_DIR) return -ENOTDIR;
@@ -368,6 +385,7 @@ int sys_rmdir(const char *path) {
     mount_t *m;
     int r;
     if ((r = resolve(path, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
     if ((r = traverse(p, abs)) < 0) return r;
     if ((r = vfs_stat(abs, &st)) < 0) return r;
     if (st.type != KT_DIR) return -ENOTDIR;
@@ -563,6 +581,7 @@ int sys_umount(const char *target) {
     mount_t *m;
     int r;
     if ((r = resolve(target, abs)) < 0) return r;
+    if ((r = check_hard(abs)) < 0) return r;
     m = vfs_lookup(abs, &rel);
     if (!m || strcmp(m->path, abs) != 0) return -EINVAL;
     if (m->flags & MNT_VIRTUAL || strcmp(abs, "/") == 0) return -EBUSY;
@@ -626,6 +645,11 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
 
     /* user switching: free for root; others must have authenticated */
     if (o->uid >= 0 && (uint32_t)o->uid != self->uid) {
+        if (self->confined) {
+            audit_log("setuid.deny", "target_uid=%d cmd=%s reason=confined", o->uid, abs);
+            free(nargv);
+            return -EPERM;
+        }
         if (self->uid != 0) {
             int64_t now = mono_ms();
             int recent = self->auth_time && now - self->auth_time <= (int64_t)(g_kernel.auth_timeout > 0 ? g_kernel.auth_timeout : 60) * 1000;
@@ -643,7 +667,7 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
     }
     /* the only program anyone starts as root: it installs packages that cannot affect the system
      * and decides by the user the kernel reports in sys_caller() */
-    helper = self->uid != 0 && strcmp(abs, "/sbin/spi-user") == 0 && st.uid == 0 && !(st.mode & 022) && !script;
+    helper = self->uid != 0 && !self->confined && strcmp(abs, "/sbin/spi-user") == 0 && st.uid == 0 && !(st.mode & 022) && !script;
 
     label[0] = 0;
     r = security_pkg_owner(abs, label, sizeof label);
@@ -811,23 +835,26 @@ int sys_audit(const char *event, const char *detail) {
     return 0;
 }
 
-int sys_device_key(uint8_t out[32]) { return security_device_key(proc_self()->uid, out); }
+int sys_device_key(uint8_t out[32]) { return proc_self()->confined ? -EACCES : security_device_key(proc_self()->uid, out); }
 
 int sys_keyring_set(const char *name, const void *data, size_t len) {
+    if (proc_self()->confined) return -EACCES;
     return keyring_set(proc_self()->uid, name, data, len);
 }
 
 int sys_keyring_get(int uid, const char *name, void *out, size_t max) {
+    if (proc_self()->confined) return -EACCES;
     kproc_t *p = proc_self();
     if (uid < 0) uid = (int)p->uid;
     if ((uint32_t)uid != p->uid && p->uid != 0) return -EPERM;
     return keyring_get((uint32_t)uid, name, out, max);
 }
 
-int sys_keyring_clear(const char *name) { return keyring_clear(proc_self()->uid, name); }
+int sys_keyring_clear(const char *name) { return proc_self()->confined ? -EACCES : keyring_clear(proc_self()->uid, name); }
 
 int sys_keyring_clear_uid(int uid, const char *name) {
     kproc_t *p = proc_self();
+    if (p->confined) return -EACCES;
     if (uid < 0) uid = (int)p->uid;
     if ((uint32_t)uid != p->uid && p->uid != 0) return -EPERM;
     return keyring_clear((uint32_t)uid, name);
@@ -875,6 +902,9 @@ int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **o
     return hal_tool_run(dex, n, req, rn, out, len);
 }
 
+int sys_java_start(const char *code, size_t n, int *sock) { return hal_java_start(code, n, sock); }
+void sys_java_stop(int id) { hal_java_stop(id); }
+
 int sys_app_key(char hex[65]) { return hal_app_key(hex); }
 
 int sys_open_window(const char *path) {
@@ -892,6 +922,13 @@ int sys_exe(char *path, size_t n, char *pkg, size_t pn) {
 int sys_getrandom(void *buf, size_t n) {
     csprng_bytes(buf, n);
     return (int)n;
+}
+
+void sys_confine(void) { proc_self()->confined = 1; }
+
+int sys_allowed(const char *permission) {
+    kproc_t *p = proc_self();
+    return !p->pkg[0] || security_pkg_has_perm(p->pkg, permission);
 }
 
 /* ---------- system ---------- */

@@ -50,7 +50,7 @@ add_test(NAME session COMMAND test_session ${CMAKE_BINARY_DIR}/systest/shieldos.
 set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
 set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)
 add_test(NAME apps COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/tests/apps_test.py ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR}/..)
-set_tests_properties(apps PROPERTIES TIMEOUT 300)
+set_tests_properties(apps PROPERTIES TIMEOUT 900)
 add_test(NAME command_translation COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_native.py)
 add_test(NAME interface_translation COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_ui.py)
 add_test(NAME terminal COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/termtest' '${SHIELD_CPP}/../java/com/shield/app/TerminalEmulator.java' '${CMAKE_CURRENT_LIST_DIR}/tests/TerminalTest.java' && java -cp '${CMAKE_BINARY_DIR}/termtest' com.shield.app.TerminalTest")

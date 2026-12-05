@@ -1,0 +1,9 @@
+The "java" package includes, without changes to their code (only the parts in use):
+
+Eclipse Compiler for Java 3.26.0, (c) Eclipse contributors, Eclipse Public License 2.0
+  https://www.eclipse.org/legal/epl-2.0/
+  Source: https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.26.0/ecj-3.26.0-sources.jar
+
+D8 (R8 8.7.18), (c) The R8 project authors, BSD 3-Clause License
+  https://r8.googlesource.com/r8/+/refs/tags/8.7.18/LICENSE
+  The full text is in LICENSE-r8, inside /usr/lib/apps/java.lib (a .zip file)

@@ -1,4 +1,4 @@
-// Shield OS - runs developer tools that come in signed packages (the Shield Compiler).
+// Shield OS - runs developer tools that come in signed packages (the Java compiler).
 // The tool is Java code downloaded with its package. It receives the arguments and the files of
 // the project, and answers with a message and the files to write. It never touches the system.
 #include "ulib.h"
@@ -59,7 +59,7 @@ std::string wrap(const std::string &text, int width) {
 
 int cmd_devtool(int argc, char **argv) {
     char exe[SHIELD_PATH_MAX], pkg[64], key[65] = "";
-    std::string dex, sig, req, res;
+    std::string dex, lib, sig, req, res;
     uint8_t pk[32], s[64], msg[64];
     sys_exe(exe, sizeof exe, pkg, sizeof pkg);
     std::string base = exe, tag = "tool:" + u::basename(base);
@@ -67,13 +67,17 @@ int cmd_devtool(int argc, char **argv) {
         u::err("%s: ferramenta incompleta. Instale o pacote de novo.\n", u::basename(base).c_str());
         return 1;
     }
+    u::read_file(base + ".lib", lib);  // not every tool has one
+    std::string all = dex + lib;
     sha256(tag.data(), tag.size(), msg);
-    sha256(dex.data(), dex.size(), msg + 32);
+    sha256(all.data(), all.size(), msg + 32);
+    all.clear();
     if (sys_app_key(key) < 0 || !spi::from_hex(key, pk, 32) || !spi::from_hex(u::trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
         sys_audit("tool.reject", base.c_str());
         u::err("%s: recusado, a assinatura não confere.\n", u::basename(base).c_str());
         return 1;
     }
+    put(req, lib);
     put(req, u::locale());
     put(req, u::username(sys_getuid()));
     put(req, std::to_string(argc - 1));

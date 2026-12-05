@@ -31,6 +31,8 @@ int hal_tor_start(const char *lib, size_t n, int (*step)(long done, long total))
 void hal_tor_stop(void);
 int hal_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n); /* closes fd */
 int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len);
+int hal_java_start(const char *code, size_t n, int *sock);
+void hal_java_stop(int id);
 int hal_app_key(char hex[65]);
 int hal_open_window(const char *path);
 int hal_device_secret(uint8_t out[32]);

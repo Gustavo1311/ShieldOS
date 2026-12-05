@@ -188,9 +188,14 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "mkrootfs: %s has no shortcut\n", n.c_str());
                     return 1;
                 }
+                std::string lib, all = dex;  // a tool may need a library, signed together
+                if (!app && hostfs::read_file(dexdir + "/" + n + ".lib", lib)) {
+                    entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".lib", lib});
+                    all += lib;
+                }
                 uint8_t msg[64], sig[64];
                 sha256(desk.data(), desk.size(), msg);
-                sha256(dex.data(), dex.size(), msg + 32);
+                sha256(all.data(), all.size(), msg + 32);
                 ed25519_sign(sig, msg, 64, sk);
                 entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".dex", dex});
                 entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".sig", spi::to_hex(sig, 64) + "\n"});

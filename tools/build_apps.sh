@@ -17,7 +17,7 @@ JAVAP="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
 {
   (cd "${PARTS[0]}" && find . -name '*.class' ! -name 'BuildConfig.class' | sort | xargs "$JAVAP" -protected -constants)
   "$JAVAP" -protected -constants -cp "$CP" 'com.shield.app.R$drawable'
-  cat "$ROOT/app/src/main/cpp/userland/session.cpp" "$ROOT/app/src/main/cpp/userland/appvm.cpp"
+  cat "$ROOT/app/src/main/cpp/userland/session.cpp" "$ROOT/app/src/main/cpp/userland/javavm.cpp"
 } | sha256sum | cut -c1-64 > "$OUT/api"
 for dir in "$ROOT"/packages/*/src; do
   name="$(basename "$(dirname "$dir")")"
@@ -28,6 +28,8 @@ for dir in "$ROOT"/packages/*/src; do
   rm -rf "$tmp"
   echo "app: $name ($(wc -c < "$OUT/$name.dex") bytes)"
 done
+
+"$ROOT/tools/build_java.sh" "$OUT/java.lib" "$JAR"
 
 # Official Tor, built for Android by the Guardian Project. Goes into the tor-* packages, never into the APK.
 TOR=0.4.9.18.1

@@ -10,7 +10,7 @@ extern "C" {
 
 namespace spi {
 
-const char *kValidPerms[] = {"net", "location", "sensors", "vibrator", nullptr};
+const char *kValidPerms[] = {"net", "location", "sensors", "vibrator", "files", "commands", nullptr};
 
 bool valid_perm(const std::string &p) {
     for (int i = 0; kValidPerms[i]; i++)

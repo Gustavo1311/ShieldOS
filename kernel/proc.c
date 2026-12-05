@@ -205,6 +205,7 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
         p->umask = parent->umask;
         p->tty = parent->tty;
         p->caller = parent->uid;
+        p->confined = parent->confined;
         for (i = 0; i < MAX_ENV; i++)
             if (parent->env[i]) p->env[i] = strdup(parent->env[i]);
         p->auth_uid = 0;
@@ -235,7 +236,8 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
         }
     }
     if (o && o->path) snprintf(p->exe, sizeof p->exe, "%s", o->path);
-    if (label && *label) snprintf(p->pkg, sizeof p->pkg, "%s", label);
+    /* a confined program does not borrow the permissions of other packages */
+    if (label && *label && !(p->confined && parent->pkg[0])) snprintf(p->pkg, sizeof p->pkg, "%s", label);
     else if (parent) snprintf(p->pkg, sizeof p->pkg, "%s", parent->pkg);
 
     /* only stdin/stdout/stderr are inherited */

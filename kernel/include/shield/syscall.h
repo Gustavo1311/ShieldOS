@@ -183,10 +183,17 @@ void sys_tor_stop(void);
 /* fd: read and write; tor: port of Tor, or 0 to connect directly; reply: see hal/Download.java */
 int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n);
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
+/* runs Java code in an isolated Android process; sock is the only thing it has. Then sys_java_stop */
+int sys_java_start(const char *code, size_t n, int *sock);
+void sys_java_stop(int id);
 int sys_app_key(char hex[65]);             /* public key that signs apps and tools, from the APK */
 int sys_open_window(const char *path);     /* asks the graphical interface to open a program */
 int sys_exe(char *path, size_t n, char *pkg, size_t pn); /* program file and package of this process */
 int sys_getrandom(void *buf, size_t n);
+/* From here on this process, and all it starts, cannot reach the open vault, the keys of the person
+ * or another user. There is no way back. */
+void sys_confine(void);
+int sys_allowed(const char *permission); /* does the package of this process have it? Programs outside packages do */
 
 /* system */
 int sys_reboot(int mode);

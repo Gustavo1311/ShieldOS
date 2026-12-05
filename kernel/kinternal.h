@@ -91,6 +91,7 @@ typedef struct kproc {
     uint32_t umask;
     int tty;               /* console this process belongs to */
     uint32_t caller;       /* who started it (see /sbin/spi-user) */
+    int confined;          /* program made by someone (Java) and everything it starts */
     volatile uint32_t pending;  /* pending signals (bitmask) */
     uint32_t ignored;
     int killed;

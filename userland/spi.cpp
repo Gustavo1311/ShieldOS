@@ -269,7 +269,8 @@ const char *sensitive(const spi::Package &pkg, const std::vector<spi::Entry> &en
             continue;
         }
         if (!trusted) {  // own apps: only the isolated programs that Shield Compiler creates
-            bool run = e.path == "usr/lib/apps/" + id + ".run" && u::starts_with(e.data, "#!native appvm\n");
+            bool run = (e.path == "usr/lib/apps/" + id + ".run" && u::starts_with(e.data, "#!native javavm\n")) ||
+                       (e.path == "usr/bin/" + id && u::starts_with(e.data, "#!native javavm console\n"));
             bool icon = e.path == "usr/share/applications/" + id + ".app" && ("\n" + e.data).find("\ntype=program\n") != std::string::npos;
             if (!u::starts_with(name, "app-") || (!run && !icon)) return u::tr("ele não é um aplicativo isolado do Shield Tools");
         }

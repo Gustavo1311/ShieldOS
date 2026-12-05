@@ -468,7 +468,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         std::string head;
         int r = u::read_file(path, head);
         if (r < 0) return r;
-        if (!u::starts_with(head, "#!native appvm\n")) return -ENOEXEC;
+        if (!u::starts_with(head, "#!native javavm\n")) return -ENOEXEC;
         int64_t win = appwin::create();
         int pid = u::spawn({u::basename(path), std::to_string(win)}, -1, -1, -1, -1, 0, path);
         if (pid < 0) {
