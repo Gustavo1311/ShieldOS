@@ -5,7 +5,7 @@
 set -u
 HOST="$1"; MKROOTFS="$2"; ROOT="$3"; WORK="$4"
 rm -rf "$WORK"; mkdir -p "$WORK/keys"
-mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"
+mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"; echo modulo > "$WORK/dex/shield-security.dex"
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 
 run() { timeout 120 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
@@ -124,7 +124,7 @@ expect out2.txt "^1$" "sudo reads /etc/shadow with PBKDF2 hash"
 expect out2.txt "R:jail=/" "path jail"
 expect out2.txt "R:meta=1" "meta.db is inaccessible"
 expect out2.txt "R:audit_write=1" "audit log is immutable even for root"
-expect out2.txt "R:pkgs= *8 *$" "spi list"
+expect out2.txt "R:pkgs= *10 *$" "spi list"
 expect out2.txt "R:hello=ok" "program from a .spi package"
 expect out2.txt "R:cap_denied=ok" "package without permission cannot read sensors"
 expect out2.txt "R:location=1" "location off for privacy"

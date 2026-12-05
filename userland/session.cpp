@@ -259,6 +259,31 @@ void list_packages(std::string &out) {
 
 }  // namespace
 
+// Shortcut and code of an app with a window, only if the signature matches the key of the APK.
+// module: only the parts of the system, always from /usr.
+static int signed_app(const std::string &id, const std::string &key, bool module, std::string &out) {
+    std::string desk, dex, sig;
+    uint8_t pk[32], s[64], msg[64];
+    if (!spi::valid_pkg_name(id) || key.size() != 64 || !spi::from_hex(key, pk, 32)) return -EINVAL;
+    int r = u::read_file("/usr/share/applications/" + id + ".app", desk);
+    if (r == 0 && module && ("\n" + desk).find("\nmodule=") == std::string::npos) return -EPERM;
+    // the package may have been installed in another folder
+    std::string base = "/usr", pre;
+    if (!module && u::read_file("/var/lib/spi/installed/app-" + id + ".prefix", pre) == 0 && !u::trim(pre).empty()) base = u::trim(pre);
+    if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".dex", dex);
+    if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".sig", sig);
+    if (r < 0) return r;
+    sha256(desk.data(), desk.size(), msg);
+    sha256(dex.data(), dex.size(), msg + 32);
+    if (!spi::from_hex(u::trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
+        sys_audit("app.reject", ("id=" + id).c_str());
+        return -EPERM;
+    }
+    field(out, desk);
+    out += dex;
+    return 0;
+}
+
 int session_call(const std::vector<std::string> &a, std::string &out) {
     if (a.empty()) return -EINVAL;
     const std::string &op = a[0];
@@ -289,6 +314,14 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         int r = sys_useradd(arg(1).c_str(), arg(2).c_str(), 1);
         ksession_root_end(saved);
         return r < 0 ? r : 0;
+    }
+    if (op == "module") {
+        // module <id> <key>: parts of the system itself (lock screen, home screen, touch), needed
+        // before anyone logs in. Only signed code whose shortcut says it is a module.
+        void *saved = ksession_root_begin();
+        int r = signed_app(arg(1), arg(2), true, out);
+        ksession_root_end(saved);
+        return r;
     }
     if (op == "login") return login(arg(1), arg(2));
     if (op == "biologin") return arg(2).empty() ? -EACCES : login(arg(1), "", arg(2));
@@ -437,25 +470,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
     if (op == "app") {
         // app <id> <public key in hexadecimal>: returns shortcut and code, only if the
         // signature matches. The key comes from the APK, so not even root here can replace it.
-        std::string id = arg(1), desk, dex, sig;
-        uint8_t pk[32], s[64], msg[64];
-        if (!spi::valid_pkg_name(id) || arg(2).size() != 64 || !spi::from_hex(arg(2), pk, 32)) return -EINVAL;
-        int r = u::read_file("/usr/share/applications/" + id + ".app", desk);
-        // the package may have been installed in another folder
-        std::string base = "/usr", pre;
-        if (u::read_file("/var/lib/spi/installed/app-" + id + ".prefix", pre) == 0 && !u::trim(pre).empty()) base = u::trim(pre);
-        if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".dex", dex);
-        if (r == 0) r = u::read_file(base + "/lib/apps/" + id + ".sig", sig);
-        if (r < 0) return r;
-        sha256(desk.data(), desk.size(), msg);
-        sha256(dex.data(), dex.size(), msg + 32);
-        if (!spi::from_hex(u::trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
-            sys_audit("app.reject", ("id=" + id).c_str());
-            return -EPERM;
-        }
-        field(out, desk);
-        out += dex;
-        return 0;
+        return signed_app(arg(1), arg(2), false, out);
     }
     if (op == "win_open") {  // win_open <app or file>: starts a program and returns its window
         std::string path = arg(1), pre;

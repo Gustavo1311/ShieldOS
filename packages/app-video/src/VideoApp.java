@@ -60,6 +60,9 @@ public final class VideoApp extends ShellApp {
     public VideoApp(Shell s) { super(s); }
 
     @Override
+    public boolean rotates() { return true; }
+
+    @Override
     protected boolean splits() { return false; }
 
     @Override

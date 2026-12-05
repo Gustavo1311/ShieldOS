@@ -1,0 +1,9 @@
+name=shield-ui
+version=1.0.@BUILD@
+title=shieldUI
+author=Shield OS Team
+license=MIT
+description=Interface do sistema: tela inicial, barra, menu de aplicativos e janelas abertas
+relocatable=no
+title.en=shieldUI
+description.en=System interface: home screen, bar, app menu and open windows

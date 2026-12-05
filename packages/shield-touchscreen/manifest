@@ -1,0 +1,9 @@
+name=shield-touchscreen
+version=1.0.@BUILD@
+title=Toque e gestos
+author=Shield OS Team
+license=MIT
+description=Toques e gestos na tela: linha de baixo, barra de cima e trocar de aplicativo
+relocatable=no
+title.en=Touch and gestures
+description.en=Touches and gestures on the screen: bottom line, top bar and switching apps

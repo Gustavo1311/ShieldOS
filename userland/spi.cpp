@@ -287,6 +287,15 @@ int refuse(const std::string &name, const char *why) {
     return NEEDS_ADMIN;
 }
 
+// parts of the system itself (lock screen, home screen, touch): they cannot be removed and come back at boot
+bool required(const std::string &name) {
+    std::string list;
+    u::read_file("/etc/spi/required", list);
+    for (auto &l : u::split(list, '\n'))
+        if (u::trim(l) == name) return true;
+    return false;
+}
+
 // names of the packages that come with the system only accept the official key
 bool impostor(const spi::Package &pkg) {
     std::string list, key;
@@ -939,8 +948,14 @@ static int run_spi(int argc, char **argv) {
     }
     if (sub == "remove" || sub == "uninstall") {
         int st = 0;
-        for (auto &n : args)
+        for (auto &n : args) {
+            if (required(n)) {
+                u::err("spi: %s faz parte do sistema e não pode ser removido\n", n.c_str());
+                st = 1;
+                continue;
+            }
             if (int r = do_remove(n, quiet, false)) st = r;
+        }
         sys_sync();
         return st;
     }
@@ -1070,7 +1085,7 @@ static int run_spi(int argc, char **argv) {
                     if (!seen) u::write_file(OFFERED, name + "\n", true, 0644);
                     continue;
                 }
-            } else if (seen) {
+            } else if (seen && !required(name)) {
                 continue;
             }
             if (do_install(f, true, false) == 0) {

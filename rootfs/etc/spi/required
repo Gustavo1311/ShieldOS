@@ -1,0 +1,4 @@
+# parts of the system: they cannot be removed and are installed again at boot if missing
+shield-security
+shield-touchscreen
+shield-ui

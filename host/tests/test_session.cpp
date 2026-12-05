@@ -56,6 +56,18 @@ int main(int argc, char **argv) {
     check(out[0] == '1', "full graphical boot, without text login");
     check(call({"read", "/etc/passwd"}) == -EACCES, "nothing is accessible without login");
     check(call({"admin", "", "", "whoami"}) == -EACCES, "no administration without login");
+    {
+        // parts of the system (the lock screen) come out before login, only signed with the key of the APK
+        std::string z = argv[1], key;
+        FILE *f = fopen((z.substr(0, z.rfind('/')) + "/keys/shield-official.pub").c_str(), "r");
+        char k[65] = "";
+        if (f && fread(k, 1, 64, f) == 64) key = k;
+        if (f) fclose(f);
+        check(call({"module", "shield-security", key}) == 0 && out.find("modulo") != std::string::npos && out.find("module=security") != std::string::npos, "lock screen comes out before login");
+        check(call({"module", "calculator", key}) == -EPERM, "before login only the parts of the system come out");
+        check(call({"module", "shield-security", std::string(64, 'a')}) < 0, "part of the system with another key is refused");
+        check(call({"module", "../etc/shadow", key}) < 0, "module only accepts package names");
+    }
     check(call({"setup", "ana", "segredo1"}) == 0, "creates the first account");
     check(call({"setup", "eva", "segredo2"}) == -EPERM, "a second account cannot be created without login");
     check(call({"login", "ana", "errada"}) < 0, "wrong password refused");

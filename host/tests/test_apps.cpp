@@ -117,6 +117,7 @@ int main(int argc, char **argv) {
     check(sh("spi upgrade") == 0 && sh("spi info hello-shield") == 0 && has("1.0.1") && sh("hello-shield") == 0, "upgrade without root");
     check(sh("spi upgrade") == 0 && has("tudo já está atualizado"), "nothing left to upgrade");
     check(sh("spi remove hello-shield") == 3 && call({"exists", "/usr/bin/hello-shield"}) == 0, "program of the system cannot be removed without root");
+    check(root_("spi remove shield-security") != 0 && call({"exists", "/usr/share/applications/shield-security.app"}) == 0, "parts of the system cannot be removed, not even by root");
     check(sh("spi install shield-utils --reinstall") == 3 && has("roda comandos"), "package with a script needs an administrator");
     check(sh("/sbin/spi-user trust x") != 0 && sh("/sbin/spi-user list") != 0 && sh("/sbin/spi-user preinstall") != 0, "the helper only installs");
     sh("spi keygen");

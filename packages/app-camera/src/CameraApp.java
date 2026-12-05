@@ -108,6 +108,9 @@ public final class CameraApp extends ShellApp {
     private Runnable afterMetering;
     private long meteringUntil;
 
+    @Override
+    public boolean rotates() { return true; }
+
     public CameraApp(Shell s) {
         super(s);
         tilt = new OrientationEventListener(c) {

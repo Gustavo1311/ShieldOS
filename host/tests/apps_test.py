@@ -90,6 +90,7 @@ check(not crash, "random mistakes never break the compiler", crash)
 # real system: packages are built, downloaded, checked and used
 jar = f"{work}/dex/java.dex"
 for a in ("arm", "arm64", "x64"): open(f"{work}/dex/tor-{a}.gz", "w").write("not the real Tor")
+open(f"{work}/dex/shield-security.dex", "w").write("modulo")  # a part of the system, for "cannot be removed"
 with zipfile.ZipFile(jar, "w") as z:
     for f in os.listdir(f"{work}/cls"): z.write(f"{work}/cls/{f}", f)
 subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", f"{root}/packages", f"{work}/shieldos.zip", f"{work}/keys", f"{work}/dex", "7"], check=True, stderr=subprocess.DEVNULL)
@@ -101,7 +102,8 @@ for d, n in (("old", "5"), ("new", "9")):
     if d == "new":
         m = open(f"{src}/hello-shield/manifest").read()
         open(f"{src}/hello-shield/manifest", "w").write(m.replace("version=1.0.0", "version=1.0.1"))
-    shutil.rmtree(f"{src}/java", ignore_errors=True)
+    for x in ("java", "shield-security", "shield-ui", "shield-touchscreen", "shield-calendar"):  # code that is not built here
+        shutil.rmtree(f"{src}/{x}", ignore_errors=True)
     subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", "", n], check=True, stderr=subprocess.DEVNULL)
 r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=600)
 check(r.returncode == 0, "tools and apps on the real kernel")

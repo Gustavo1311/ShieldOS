@@ -66,6 +66,9 @@ public final class GalleryApp extends ShellApp {
     public GalleryApp(Shell s) { super(s); }
 
     @Override
+    public boolean rotates() { return true; }
+
+    @Override
     protected boolean splits() { return false; }
 
     private String base() { return shell.home() + "/Midia"; }

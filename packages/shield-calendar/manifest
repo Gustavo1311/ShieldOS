@@ -1,0 +1,9 @@
+name=shield-calendar
+version=1.0.@BUILD@
+title=Calendário
+author=Shield OS Team
+license=MIT
+description=Mês, semana e dia, eventos com lembrete e feriados do Brasil
+relocatable=no
+title.en=Calendar
+description.en=Month, week and day, events with reminders and holidays of Brazil

@@ -176,8 +176,11 @@ int main(int argc, char **argv) {
             if (stat((dir + "/src").c_str(), &src_st) == 0) {
                 // package with code: includes the compiled code and signs it together with the shortcut
                 // "app-x" has a window and a shortcut; any other name is a tool for the Terminal
-                bool app = n.compare(0, 4, "app-") == 0;
-                std::string dex, id = app ? n.substr(4) : n, desk = app ? "" : "tool:" + n;
+                // a part of the system (shield-ui...) has a window too: its shortcut has the name of the package
+                bool part = false;
+                for (auto &e : entries) part |= e.path == "usr/share/applications/" + n + ".app";
+                bool app = n.compare(0, 4, "app-") == 0 || part;
+                std::string dex, id = app && !part ? n.substr(4) : n, desk = app ? "" : "tool:" + n;
                 if (dexdir.empty() || !hostfs::read_file(dexdir + "/" + n + ".dex", dex)) {
                     fprintf(stderr, "mkrootfs: %s skipped (no compiled code)\n", n.c_str());
                     continue;

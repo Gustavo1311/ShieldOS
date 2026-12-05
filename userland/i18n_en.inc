@@ -186,6 +186,7 @@
 {"spi: chave publica invalida: %s\n", "spi: invalid public key: %s\n"},
 {"spi: chave %s... agora e confiavel\n", "spi: key %s... is now trusted\n"},
 {"spi: pre-instalado %s\n", "spi: preinstalled %s\n"},
+{"spi: %s faz parte do sistema e não pode ser removido\n", "spi: %s is part of the system and cannot be removed\n"},
 {"spi: subcomando desconhecido: %s\n", "spi: unknown subcommand: %s\n"},
 {"assinatura Ed25519 confiavel", "trusted Ed25519 signature"},
 {"pasta invalida", "invalid folder"},

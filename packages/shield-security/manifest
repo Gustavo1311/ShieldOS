@@ -1,0 +1,9 @@
+name=shield-security
+version=1.0.@BUILD@
+title=Segurança
+author=Shield OS Team
+license=MIT
+description=Tela de bloqueio, senha, digital e rosto, com espera após muitas tentativas erradas
+relocatable=no
+title.en=Security
+description.en=Lock screen, password, fingerprint and face, with a wait after many wrong tries
