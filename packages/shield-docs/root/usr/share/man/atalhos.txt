@@ -1,0 +1,20 @@
+ATALHOS - TECLADO E MOUSE
+
+  Com teclado e mouse USB (adaptador OTG) ou Bluetooth:
+
+  Alt + Tab                volta para a janela anterior
+  Ctrl + W, Alt + F4       fecha a janela (no Terminal, so Alt + F4)
+  Super                    abre e fecha os aplicativos
+  Ctrl + Alt + T           abre o Terminal
+  Ctrl + Alt + L           bloqueia a tela
+
+  No Arquivos:
+  Ctrl + C / X / V         copia, recorta e cola
+  Ctrl + A                 seleciona tudo
+  Delete                   manda para a Lixeira
+  F2                       renomeia o item selecionado
+
+  Mouse: o botao direito abre o menu do item (como tocar e segurar);
+  a rodinha rola as listas.
+
+  Veja tambem: lsusb (lista os dispositivos USB conectados)

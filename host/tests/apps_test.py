@@ -103,7 +103,7 @@ for d, n in (("old", "5"), ("new", "9")):
         m = open(f"{src}/hello-shield/manifest").read()
         open(f"{src}/hello-shield/manifest", "w").write(m.replace("version=1.0.0", "version=1.0.1"))
     for x in ("java", "shield-security", "shield-ui", "shield-touchscreen", "shield-calendar", "shield-notify", "shield-net", "system-locales",
-              "system-update", "update-center"):  # code that is not built here
+              "system-update", "update-center", "shield-usb"):  # code that is not built here
         shutil.rmtree(f"{src}/{x}", ignore_errors=True)
     subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", "", n], check=True, stderr=subprocess.DEVNULL)
 r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=600)

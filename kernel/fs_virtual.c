@@ -106,6 +106,11 @@ static int gen_model(kfile_t *f) {
     if (hal_device_info(buf, sizeof buf) < 0) snprintf(buf, sizeof buf, "desconhecido\n");
     return vbuf_set(f, buf, strlen(buf));
 }
+static int gen_usb(kfile_t *f) {
+    char buf[4096];
+    if (hal_usb_devices(buf, sizeof buf) < 0) buf[0] = 0;
+    return vbuf_set(f, buf, strlen(buf));
+}
 static int gen_kversion(kfile_t *f) {
     return setf(f, "%s %s (%s)\n", SHIELD_KERNEL_NAME, SHIELD_OS_VERSION, SHIELD_CODENAME);
 }
@@ -149,6 +154,7 @@ static const vent_t sys_table[] = {
     {"/class/power_supply/battery/status", KT_REG, 0444, gen_bat_status, NULL, NULL, NULL, 0},
     {"/class/power_supply/battery/temp", KT_REG, 0444, gen_bat_temp, NULL, NULL, NULL, 0},
     {"/devices/model", KT_REG, 0444, gen_model, NULL, NULL, NULL, 0},
+    {"/bus/usb/devices", KT_REG, 0444, gen_usb, NULL, NULL, NULL, 0},
     {"/kernel/version", KT_REG, 0444, gen_kversion, NULL, NULL, NULL, 0},
     {"/kernel/hostname", KT_REG, 0444, gen_hostname, NULL, NULL, NULL, 0},
     {"/kernel/security", KT_REG, 0444, gen_security, NULL, NULL, NULL, 0},

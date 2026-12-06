@@ -31,7 +31,7 @@ import java.util.Locale;
 
 /**
  * Calendar of Shield OS: month, week and day, events with repetition and reminder, and the national
- * holidays of Brazil. The events stay in /data/System/<account>/shield-calendar/eventos.tsv; the reminders
+ * holidays of the country of the device (/usr/share/holidays, every country). The events stay in /data/System/<account>/shield-calendar/eventos.tsv; the reminders
  * are notifications of Shield OS (shield-notify).
  */
 public final class CalendarApp extends ShellApp {
@@ -91,9 +91,10 @@ public final class CalendarApp extends ShellApp {
                         show();
                     }
                 }));
+        page.action(R.drawable.ic_language, T.t("Feriados"), v -> holidayMenu());
         page.action(R.drawable.ic_plus, T.t("Novo evento"), v -> edit(null));
         push(page);
-        if (loaded) show();
+        if (loaded) loadHolidays(this::show);
         else load();
     }
 
@@ -118,6 +119,13 @@ public final class CalendarApp extends ShellApp {
 
     private void load() {
         page.body(Ui.status(c, R.drawable.ic_calendar, T.t("Abrindo…"), null));
+        Session.call(a -> {
+            if (a.ok()) for (String l : a.text().split("\n")) if (l.startsWith("feriados=")) holidayChoice = l.substring(9).trim();
+            loadHolidays(this::loadEvents);
+        }, "read", dir() + "/ajustes");
+    }
+
+    private void loadEvents() {
         Session.call(r -> {
             events.clear();
             if (r.ok()) for (String l : r.text().split("\n")) {
@@ -236,34 +244,100 @@ public final class CalendarApp extends ShellApp {
         return between(evs, a, k.getTimeInMillis());
     }
 
-    /** Easter Sunday (anonymous Gregorian algorithm). */
-    static Calendar easter(int y) {
-        int a = y % 19, b = y / 100, cc = y % 100, d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3;
-        int h = (19 * a + b - d - g + 15) % 30, i = cc / 4, k = cc % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = (a + 11 * h + 22 * l) / 451;
-        int month = (h + l - 7 * m + 114) / 31, dd = (h + l - 7 * m + 114) % 31 + 1;
-        Calendar c = Calendar.getInstance();
-        c.clear();
-        c.set(y, month - 1, dd);
-        return c;
+    /** Portuguese-speaking countries: their holidays keep the local name in Portuguese. */
+    private static final List<String> PORTUGUESE = java.util.Arrays.asList("BR", "PT", "AO", "MZ", "CV", "GW", "ST", "TL");
+    private static final java.util.Map<String, List<String>> HOLIDAYS = new java.util.HashMap<>();
+    private static String loadedHolidays;  // country and language of HOLIDAYS
+    /** auto (country of "Idioma e região" or of the device), none, or a country (two letters). */
+    private String holidayChoice = "auto";
+
+    private String holidayCountry() {
+        return holidayChoice.equals("auto") ? T.country() : holidayChoice.equals("none") ? "" : holidayChoice;
     }
 
-    /** National holidays of Brazil on the day, or an empty list. */
-    static List<String> holidays(long t) {
-        List<String> out = new ArrayList<>();
-        Calendar k = midnight(t);
-        int y = k.get(Calendar.YEAR), m = k.get(Calendar.MONTH) + 1, d = k.get(Calendar.DAY_OF_MONTH);
-        String[][] fixed = /* translate */ {{"1/1", "Confraternização Universal"}, {"21/4", "Tiradentes"}, {"1/5", "Dia do Trabalho"},
-                {"7/9", "Independência do Brasil"}, {"12/10", "Nossa Senhora Aparecida"}, {"2/11", "Finados"},
-                {"15/11", "Proclamação da República"}, {"20/11", "Dia da Consciência Negra"}, {"25/12", "Natal"}};
-        for (String[] f : fixed) if (f[0].equals(d + "/" + m)) out.add(T.t(f[1]));
-        long day = k.getTimeInMillis();
-        Object[][] moving = {{-47, "Carnaval"}, {-2, "Sexta-feira Santa"}, {60, "Corpus Christi"}};
-        for (Object[] mv : moving) {
-            Calendar e = easter(y);
-            e.add(Calendar.DAY_OF_MONTH, (Integer) mv[0]);
-            if (e.getTimeInMillis() == day) out.add(T.t((String) mv[1]));
+    /** Reads the holidays of the country in use (/usr/share/holidays/<CC>.tsv), once per country and language. */
+    private void loadHolidays(Runnable then) {
+        String cc = holidayCountry(), key = cc + "/" + T.lang();
+        if (key.equals(loadedHolidays) || cc.isEmpty()) {
+            if (cc.isEmpty()) {
+                HOLIDAYS.clear();
+                loadedHolidays = key;
+            }
+            then.run();
+            return;
         }
-        return out;
+        Session.call(r -> {
+            HOLIDAYS.clear();
+            loadedHolidays = key;
+            boolean local = T.lang().equals("pt") && PORTUGUESE.contains(cc);
+            if (r.ok()) for (String l : r.text().split("\n")) {
+                String[] f = l.split("\t");
+                if (f.length < 3) continue;
+                String name = local ? f[1] : f[2];
+                List<String> day = HOLIDAYS.get(f[0]);
+                if (day == null) HOLIDAYS.put(f[0], day = new ArrayList<>());
+                if (!day.contains(name)) day.add(name);
+            }
+            then.run();
+        }, "read", "/usr/share/holidays/" + cc + ".tsv");
+    }
+
+    /** National holidays of the chosen country on the day, or an empty list. */
+    static List<String> holidays(long t) {
+        List<String> day = HOLIDAYS.get(new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(midnight(t).getTimeInMillis())));
+        return day == null ? new ArrayList<>() : day;
+    }
+
+    private String holidayLabel() {
+        String cc = holidayCountry();
+        return cc.isEmpty() ? T.t("Feriado nacional") : T.t("Feriado nacional · %s", T.countryName(cc));
+    }
+
+    /** Choice of the country of the holidays, with search. */
+    private void holidayMenu() {
+        Page p = page(T.t("Feriados"));
+        p.action(R.drawable.ic_search, T.t("Buscar país"), v -> shell.ask(T.t("Buscar país"), T.t("Exemplo: Portugal, Japão, Argentina"), T.t("País"), null, false, T.t("Buscar"), q -> holidayList(p, q)));
+        push(p);
+        holidayList(p, null);
+    }
+
+    private static String strip(String s) {
+        return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+    }
+
+    private void holidayList(Page p, String filter) {
+        Session.call(r -> {
+            String f = filter == null ? "" : strip(filter.trim());
+            List<String[]> all = new ArrayList<>();
+            if (r.ok()) for (String l : r.text().split("\n")) {
+                String[] x = l.split("\t");
+                if (x.length < 2) continue;
+                String name = T.countryName(x[0]);
+                if (f.isEmpty() || strip(name + " " + x[1] + " " + x[0]).contains(f)) all.add(new String[] {x[0], name});
+            }
+            java.text.Collator col = java.text.Collator.getInstance(T.locale());
+            java.util.Collections.sort(all, (a, b) -> col.compare(a[1], b[1]));
+            Ui.Group top = new Ui.Group(c, null, null);
+            String device = T.country();
+            top.add(Ui.row(c, 0, T.t("Automático"), device.isEmpty() ? T.t("Região do aparelho desconhecida") : T.countryName(device),
+                    holidayChoice.equals("auto") ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 20) : null, v -> pickHolidays("auto")));
+            top.add(Ui.row(c, 0, T.t("Não mostrar feriados"), null, holidayChoice.equals("none") ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 20) : null, v -> pickHolidays("none")));
+            Ui.Group list = new Ui.Group(c, f.isEmpty() ? T.t("Países") : T.t("Resultados para “%s”", filter), null);
+            for (String[] x : all)
+                list.add(Ui.row(c, 0, x[1], x[0], holidayChoice.equals(x[0]) ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 20) : null, v -> pickHolidays(x[0])));
+            p.body(Ui.page(c, f.isEmpty() ? top : null, all.isEmpty() ? Ui.status(c, R.drawable.ic_search, T.t("Nenhum país encontrado"), null) : list));
+        }, "read", "/usr/share/holidays/index.tsv");
+    }
+
+    private void pickHolidays(String choice) {
+        holidayChoice = choice;
+        Session.call(null, "write", dir() + "/ajustes", "feriados=" + choice + "\n");
+        pop();
+        loadHolidays(() -> {
+            String cc = holidayCountry();
+            if (!cc.isEmpty() && HOLIDAYS.isEmpty()) shell.toast(T.t("Sem feriados para %s", T.countryName(cc)));
+            show();
+        });
     }
 
     private String pattern(String skeleton) { return android.text.format.DateFormat.getBestDateTimePattern(T.locale(), skeleton); }
@@ -484,7 +558,7 @@ public final class CalendarApp extends ShellApp {
         int n = 0;
         for (String h : holidays(dayStart)) {
             n++;
-            LinearLayout r = Ui.row(c, R.drawable.ic_calendar, h, T.t("Feriado nacional"), null, v -> shell.toast(T.t("Feriado nacional")));
+            LinearLayout r = Ui.row(c, R.drawable.ic_calendar, h, holidayLabel(), null, v -> shell.toast(holidayLabel()));
             ((TextView) ((LinearLayout) r.getChildAt(1)).getChildAt(0)).setTextColor(Theme.danger());
             g.add(r);
         }

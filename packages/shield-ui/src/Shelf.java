@@ -40,6 +40,17 @@ final class Shelf {
                 ids.clear();
                 for (String l : r.text().split("\n")) if (!l.trim().isEmpty()) ids.add(l.trim());
             }
+            if (r.ok() && file.equals("dock")) {
+                // Programas left the bar once; put back by the person, it stays
+                Session.call(m -> {
+                    if (m.ok()) return;
+                    Session.call(null, "write", dir() + "/dock.v2", "");
+                    if (ids.remove("software")) save();
+                }, "exists", dir() + "/dock.v2");
+            } else if (file.equals("dock")) {
+                Session.call(null, "run", "", "mkdir", "-p", dir());
+                Session.call(null, "write", dir() + "/dock.v2", "");
+            }
             changed.run();
         }, "read", dir() + "/" + file);
     }

@@ -109,13 +109,30 @@ int cmd_su(int argc, char **argv) {
         u::err("su: usuario '%s' nao existe\n", target.c_str());
         return 1;
     }
-    if (!u::is_root()) {
+    if (!u::is_root() && pw.uid == 0) {
+        // the root account has no password: administrators become root with their own, as with sudo
+        uint32_t me = sys_getuid();
+        std::string user = u::username(me);
+        if (!sys_in_group("wheel")) {
+            u::err("su: %s nao esta no grupo wheel. Este incidente foi registrado.\n", user.c_str());
+            sys_audit("su.deny", ("user=" + user).c_str());
+            return 1;
+        }
+        if (!sys_auth_valid(me)) {
+            std::string pass = u::read_password(u::fmt("[su] senha de %s: ", user.c_str()));
+            int r = sys_auth(user.c_str(), pass.c_str());
+            secure_zero(&pass[0], pass.size());
+            if (r < 0) {
+                u::err("su: falha na autenticacao\n");
+                return 1;
+            }
+        }
+    } else if (!u::is_root()) {
         std::string pass = u::read_password("Senha: ");
         int r = sys_auth(target.c_str(), pass.c_str());
         secure_zero(&pass[0], pass.size());
         if (r < 0) {
-            if (pw.uid == 0) u::err("su: falha na autenticacao (a conta root fica bloqueada; use sudo)\n");
-            else u::err("su: falha na autenticacao\n");
+            u::err("su: falha na autenticacao\n");
             return 1;
         }
     } else if (account_locked(target) && pw.uid != 0) {
@@ -355,6 +372,43 @@ int cmd_free(int, char **) {
     u::out("%-8s %10s %10s %10s\n", "Swap:", u::human_size((uint64_t)m["SwapTotal"] * 1024).c_str(),
            u::human_size((uint64_t)(m["SwapTotal"] - m["SwapFree"]) * 1024).c_str(),
            u::human_size((uint64_t)m["SwapFree"] * 1024).c_str());
+    return 0;
+}
+
+static std::string usb_kind(const std::string &k) {
+    static const char *names[][2] = {{"keyboard", "teclado"}, {"mouse", "mouse"}, {"storage", "armazenamento"}, {"gamepad", "controle"},
+                                     {"audio", "audio"}, {"camera", "camera"}, {"hub", "hub"}, {"printer", "impressora"}, {"network", "rede"}};
+    for (auto &n : names)
+        if (k == n[0]) return u::tr(n[1]);
+    return u::tr("outro");
+}
+
+int cmd_lsusb(int argc, char **argv) {
+    bool verbose = argc > 1 && !strcmp(argv[1], "-v");
+    std::string data;
+    if (u::read_file("/sys/bus/usb/devices", data) < 0) data.clear();
+    int n = 0;
+    for (auto &ln : u::split(data, '\n')) {
+        auto f = u::split(ln, '\t', false);
+        if (f.size() < 4 || f[0].empty()) continue;
+        n++;
+        std::string name = f[2].empty() ? f[3] : f[3].empty() ? f[2] : f[2] + " " + f[3];
+        std::string kind = usb_kind(f[1]);
+        std::string line = "Bus 001 Device " + std::string(n < 10 ? "00" : n < 100 ? "0" : "") + std::to_string(n) + ": ID " + f[0] + " " + name + " (" + kind + ")";
+        u::out("%s\n", line.c_str());
+        if (verbose) {
+            std::string label = u::tr("  Fabricante: ");
+            label += f[2];
+            u::out("%s\n", label.c_str());
+            label = u::tr("  Produto: ");
+            label += f[3];
+            u::out("%s\n", label.c_str());
+            label = u::tr("  Tipo: ");
+            label += kind;
+            u::out("%s\n", label.c_str());
+        }
+    }
+    if (n == 0) u::out("Nenhum dispositivo USB conectado\n");
     return 0;
 }
 

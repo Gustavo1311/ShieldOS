@@ -1,0 +1,9 @@
+name=shield-usb
+version=1.0.@BUILD@
+title=Dispositivos USB
+author=Shield OS Team
+license=MIT
+description=Dispositivos USB: lista o que está conectado, avisa ao conectar e dá acesso a pen drives e HDs externos
+relocatable=no
+title.en=USB devices
+description.en=USB devices: lists what is connected, tells when something is plugged in and opens pen drives and external disks

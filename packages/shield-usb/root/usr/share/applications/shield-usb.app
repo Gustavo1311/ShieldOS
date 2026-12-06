@@ -1,0 +1,9 @@
+name=Dispositivos USB
+icon=usb
+color=5E5C64
+package=shield-usb
+module=usb
+module.class=com.shield.os.usb.UsbWatch
+class=com.shield.os.usb.UsbApp
+api=3
+name.en=USB devices

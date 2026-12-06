@@ -27,7 +27,7 @@ final class Dock extends LinearLayout {
         super(s.getContext());
         shell = s;
         overview = o;
-        shelf = new Shelf(s, "dock", 5, this::rebuild, "files", "terminal", "software");
+        shelf = new Shelf(s, "dock", 5, this::rebuild, "files", "terminal", "settings");
         setGravity(Gravity.CENTER);
         setBackground(Ui.round(0x52000000, 24));
         setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));

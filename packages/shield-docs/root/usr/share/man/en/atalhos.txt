@@ -1,0 +1,20 @@
+ATALHOS - KEYBOARD AND MOUSE
+
+  With a USB (OTG adapter) or Bluetooth keyboard and mouse:
+
+  Alt + Tab                goes back to the previous window
+  Ctrl + W, Alt + F4       closes the window (in the Terminal, only Alt + F4)
+  Super                    opens and closes the apps
+  Ctrl + Alt + T           opens the Terminal
+  Ctrl + Alt + L           locks the screen
+
+  In Files:
+  Ctrl + C / X / V         copies, cuts and pastes
+  Ctrl + A                 selects everything
+  Delete                   sends to the Trash
+  F2                       renames the selected item
+
+  Mouse: the right button opens the menu of the item (like touching and
+  holding); the wheel scrolls lists.
+
+  See also: lsusb (lists the connected USB devices)

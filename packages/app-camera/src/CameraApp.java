@@ -16,12 +16,15 @@ import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraExtensionCharacteristics;
+import android.hardware.camera2.CameraExtensionSession;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.MeteringRectangle;
+import android.hardware.camera2.params.ExtensionSessionConfiguration;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
@@ -80,6 +83,15 @@ public final class CameraApp extends ShellApp {
     private int device;  // degrees the phone is turned, even with screen rotation locked
 
     private boolean visible, asked, micAsked, video, grid, wideFormat, sound, recording, busy;
+    /** Night photos: the night mode of the phone (extension) when it has one, else several frames added (NightShot). */
+    private boolean night, ownNight, lowLightTold, noExtension;
+    private static final int NIGHT_FRAMES = 8;
+    private CameraExtensionSession extension;
+    private NightShot shot;
+    private android.os.HandlerThread nightThread;
+    private long lastExposure;  // of the live image, for the night frames and the low light hint
+    private int lastIso;
+    private TextView notice;
     private int flash = OFF, timer, quality = 1080, exposure, opening;
     private float zoom = 1;
     private List<Lens> lenses = new ArrayList<>();
@@ -204,6 +216,11 @@ public final class CameraApp extends ShellApp {
         countdown = Ui.text(c, "", 110, Color.WHITE);
         countdown.setShadowLayer(10, 0, 2, 0x99000000);
         frame.addView(countdown, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        notice = Ui.bold(Ui.text(c, "", 15, Color.WHITE));
+        notice.setBackground(Ui.round(0xB3000000, 18));
+        notice.setPadding(Theme.dp(16), Theme.dp(8), Theme.dp(16), Theme.dp(8));
+        notice.setVisibility(View.GONE);
+        frame.addView(notice, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         clock = Ui.bold(Ui.text(c, "", 15, Color.WHITE));
         clock.setBackground(Ui.round(0xCCE01B24, 14));
         clock.setPadding(Theme.dp(12), Theme.dp(4), Theme.dp(12), Theme.dp(4));
@@ -231,7 +248,12 @@ public final class CameraApp extends ShellApp {
 
         tools = new LinearLayout(c);
         tools.setGravity(Gravity.CENTER);
-        flashButton = Ui.iconButton(c, R.drawable.ic_flash, "", Color.WHITE, v -> chooseFlash());
+        // a tap lights the lamp at once; holding shows every flash option
+        flashButton = Ui.iconButton(c, R.drawable.ic_flash, "", Color.WHITE, v -> toggleFlash());
+        flashButton.setOnLongClickListener(v -> {
+            chooseFlash();
+            return true;
+        });
         timerButton = Ui.iconButton(c, R.drawable.ic_timer, "", Color.WHITE, v -> {
             timer = timer == 0 ? 3 : timer == 3 ? 10 : 0;
             shell.toast(timer == 0 ? T.t("Temporizador desligado") : T.t("Temporizador de %s segundos", timer));
@@ -333,28 +355,34 @@ public final class CameraApp extends ShellApp {
         timerButton.setImageTintList(android.content.res.ColorStateList.valueOf(timer == 0 ? Color.WHITE : on));
         lines.setVisibility(grid ? View.VISIBLE : View.GONE);
         tools.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
+        flashButton.setVisibility(night ? View.GONE : View.VISIBLE);
         last.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
         pauseButton.setVisibility(recording ? View.VISIBLE : View.GONE);
         ((View) pauseButton.getTag()).setVisibility(recording ? View.GONE : View.VISIBLE);
         pauseButton.setImageResource(held ? R.drawable.ic_play : R.drawable.ic_pause);
         pauseButton.setContentDescription(held ? T.t("Continuar gravação") : T.t("Pausar gravação"));
-        shutter.setContentDescription(!video ? T.t("Tirar foto") : recording ? T.t("Parar gravação") : T.t("Gravar vídeo"));
+        shutter.setContentDescription(night ? T.t("Tirar foto noturna") : !video ? T.t("Tirar foto") : recording ? T.t("Parar gravação") : T.t("Gravar vídeo"));
         android.graphics.drawable.GradientDrawable g = Ui.round(video ? 0xFFE01B24 : Color.WHITE, recording ? 16 : 38);
         if (!recording) g.setStroke(Theme.dp(5), 0x99FFFFFF);
         shutter.setBackground(g);
         paintLenses();
         modes.removeAllViews();
         modes.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
-        for (int i = 0; i < 2; i++) {
-            boolean v = i == 1;
-            TextView t = Ui.bold(Ui.text(c, v ? T.t("Vídeo") : T.t("Foto"), 15, Color.WHITE));
+        boolean back = info != null && !facingFront();
+        for (int i = 0; i < 3; i++) {
+            boolean v = i == 2, n = i == 1;
+            if (n && !back) continue;
+            boolean chosen = n ? night : v ? video : !video && !night;
+            TextView t = Ui.bold(Ui.text(c, v ? T.t("Vídeo") : n ? T.t("Noite") : T.t("Foto"), 15, Color.WHITE));
             t.setGravity(Gravity.CENTER);
             t.setPadding(Theme.dp(18), 0, Theme.dp(18), 0);
-            t.setBackground(Ui.round(video == v ? 0x99000000 : 0x33000000, 22));
+            t.setBackground(Ui.round(chosen ? 0x99000000 : 0x33000000, 22));
+            t.setSelected(chosen);
             t.setOnClickListener(x -> {
-                if (video == v || busy) return;
+                if (chosen || busy) return;
                 video = v;
-                if (flash == AUTO || flash == ON) flash = OFF;
+                night = n;
+                if (flash == AUTO || flash == ON || night) flash = OFF;
                 open();
             });
             modes.addView(t, new LinearLayout.LayoutParams(-2, -1));
@@ -462,6 +490,8 @@ public final class CameraApp extends ShellApp {
         visible = false;
         tilt.disable();
         close();
+        if (nightThread != null) nightThread.quitSafely();
+        nightThread = null;
     }
 
     private void ready() {
@@ -533,18 +563,37 @@ public final class CameraApp extends ShellApp {
                 return;
             }
             info = lens.info;
+            if (night && (facingFront() || video)) night = false;
+            ownNight = night && (noExtension || !hasNightMode());
             StreamConfigurationMap map = sizes();
             float ratio;
             if (video) {
                 Size v = videoSize();
                 ratio = (float) v.getWidth() / v.getHeight();
+            } else if (night && !ownNight) {
+                CameraExtensionCharacteristics x = manager.getCameraExtensionCharacteristics(lens.id);
+                Size photo = choose(x.getExtensionSupportedSizes(CameraExtensionCharacteristics.EXTENSION_NIGHT, ImageFormat.JPEG).toArray(new Size[0]), wideFormat ? 16 / 9f : 4 / 3f, Integer.MAX_VALUE);
+                ratio = (float) photo.getWidth() / photo.getHeight();
+                reader = ImageReader.newInstance(photo.getWidth(), photo.getHeight(), ImageFormat.JPEG, 2);
+                reader.setOnImageAvailableListener(this::save, main);
+                previewSize = choose(x.getExtensionSupportedSizes(CameraExtensionCharacteristics.EXTENSION_NIGHT, SurfaceTexture.class).toArray(new Size[0]), ratio, 1920);
+            } else if (night) {
+                // own night photo: frames of moderate size, added one at a time
+                Size frame = choose(map.getOutputSizes(ImageFormat.YUV_420_888), wideFormat ? 16 / 9f : 4 / 3f, 3264);
+                ratio = (float) frame.getWidth() / frame.getHeight();
+                reader = ImageReader.newInstance(frame.getWidth(), frame.getHeight(), ImageFormat.YUV_420_888, 3);
+                if (nightThread == null) {
+                    nightThread = new android.os.HandlerThread("noite");
+                    nightThread.start();
+                }
+                reader.setOnImageAvailableListener(this::nightFrame, new Handler(nightThread.getLooper()));
             } else {
                 Size photo = choose(map.getOutputSizes(ImageFormat.JPEG), wideFormat ? 16 / 9f : 4 / 3f, Integer.MAX_VALUE);
                 ratio = (float) photo.getWidth() / photo.getHeight();
                 reader = ImageReader.newInstance(photo.getWidth(), photo.getHeight(), ImageFormat.JPEG, 2);
                 reader.setOnImageAvailableListener(this::save, main);
             }
-            previewSize = choose(map.getOutputSizes(SurfaceTexture.class), ratio, 1920);
+            if (!night || ownNight) previewSize = choose(map.getOutputSizes(SurfaceTexture.class), ratio, 1920);
             Range<Integer> ev = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
             light.setMax(ev.getUpper() - ev.getLower());
             light.setProgress(exposure - ev.getLower());
@@ -594,6 +643,16 @@ public final class CameraApp extends ShellApp {
         if (recorder != null) finishRecording(false);
         if (session != null) session.close();
         session = null;
+        if (extension != null) {
+            try {
+                extension.close();
+            } catch (CameraAccessException | IllegalStateException ignored) {
+                // already closed
+            }
+        }
+        extension = null;
+        shot = null;
+        if (notice != null) notice.setVisibility(View.GONE);
         preview = null;
         if (camera != null) camera.close();
         camera = null;
@@ -624,6 +683,10 @@ public final class CameraApp extends ShellApp {
                 b.addTarget(recorder.getSurface());
                 all.add(recorder.getSurface());
             } else if (reader != null) all.add(reader.getSurface());
+            if (night && !ownNight && then == null && Build.VERSION.SDK_INT >= 31) {
+                startNight(show, b, id);
+                return;
+            }
             CameraCaptureSession.StateCallback ready = new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession s) {
@@ -698,6 +761,17 @@ public final class CameraApp extends ShellApp {
             session.setRepeatingRequest(preview.build(), new CameraCaptureSession.CaptureCallback() {
                 @Override
                 public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest q, TotalCaptureResult r) {
+                    Long exp = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                    Integer iso = r.get(CaptureResult.SENSOR_SENSITIVITY);
+                    if (exp != null && iso != null) {
+                        lastExposure = exp;
+                        lastIso = iso;
+                        // a dark scene in the photo mode: suggests the night mode once
+                        if (!night && !video && !lowLightTold && !facingFront() && (exp >= 60_000_000L || iso >= 3200)) {
+                            lowLightTold = true;
+                            hint(T.t("Pouca luz: toque em Noite"), 4000);
+                        }
+                    }
                     if (afterMetering == null) return;
                     Integer ae = r.get(CaptureResult.CONTROL_AE_STATE);
                     long now = SystemClock.uptimeMillis();
@@ -836,12 +910,22 @@ public final class CameraApp extends ShellApp {
 
     // ---------------- options ----------------
 
+    private boolean hasFlash() {
+        if (info == null) return false;
+        if (Boolean.TRUE.equals(info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) return true;
+        shell.toast(T.t("Esta câmera não tem flash"));
+        return false;
+    }
+
+    private void toggleFlash() {
+        if (!hasFlash()) return;
+        flash = flash == OFF ? TORCH : OFF;
+        paint();
+        repeat();
+    }
+
     private void chooseFlash() {
-        if (info == null) return;
-        if (!Boolean.TRUE.equals(info.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
-            shell.toast(T.t("Esta câmera não tem flash"));
-            return;
-        }
+        if (!hasFlash()) return;
         int[] kinds = video ? new int[] {OFF, TORCH} : new int[] {OFF, AUTO, ON, TORCH};
         String[] all = {T.t("Flash desligado"), T.t("Flash automático"), T.t("Flash ligado"), T.t("Lanterna")}, names = new String[kinds.length];
         int[] icons = new int[kinds.length];
@@ -909,7 +993,7 @@ public final class CameraApp extends ShellApp {
             if (SystemClock.elapsedRealtime() - started > 1000 || held) finishRecording(true);  // there is no video before that
             return;
         }
-        if (busy || session == null) return;
+        if (busy || (session == null && extension == null)) return;
         busy = true;
         count(timer);
     }
@@ -918,6 +1002,7 @@ public final class CameraApp extends ShellApp {
         countdown.setText(n > 0 ? String.valueOf(n) : "");
         if (n > 0) timers.postDelayed(() -> count(n - 1), 1000);
         else if (video) record();
+        else if (night) nightCapture();
         else if (flash == AUTO || flash == ON) meter();
         else capture();
     }
@@ -961,6 +1046,169 @@ public final class CameraApp extends ShellApp {
         }
     }
 
+    // ---------------- night ----------------
+
+    /** The phone has a night mode of its own for this camera (Android 12+). */
+    private boolean hasNightMode() {
+        if (Build.VERSION.SDK_INT < 31 || lens.physical != null) return false;
+        try {
+            CameraExtensionCharacteristics x = manager.getCameraExtensionCharacteristics(lens.id);
+            return x.getSupportedExtensions().contains(CameraExtensionCharacteristics.EXTENSION_NIGHT)
+                    && !x.getExtensionSupportedSizes(CameraExtensionCharacteristics.EXTENSION_NIGHT, ImageFormat.JPEG).isEmpty()
+                    && !x.getExtensionSupportedSizes(CameraExtensionCharacteristics.EXTENSION_NIGHT, SurfaceTexture.class).isEmpty();
+        } catch (CameraAccessException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Live image and photos through the night mode of the phone. */
+    private void startNight(Surface show, CaptureRequest.Builder b, int id) throws CameraAccessException {
+        List<OutputConfiguration> outs = new ArrayList<>();
+        outs.add(new OutputConfiguration(show));
+        outs.add(new OutputConfiguration(reader.getSurface()));
+        java.util.concurrent.Executor run = main::post;
+        camera.createExtensionSession(new ExtensionSessionConfiguration(CameraExtensionCharacteristics.EXTENSION_NIGHT, outs, run, new CameraExtensionSession.StateCallback() {
+            @Override
+            public void onConfigured(CameraExtensionSession s) {
+                if (id != opening || camera == null) {
+                    try {
+                        s.close();
+                    } catch (CameraAccessException | IllegalStateException ignored) {
+                        // closing anyway
+                    }
+                    return;
+                }
+                extension = s;
+                preview = b;
+                releaseEnded();
+                try {
+                    s.setRepeatingRequest(b.build(), run, new CameraExtensionSession.ExtensionCaptureCallback() {});
+                } catch (CameraAccessException | IllegalStateException e) {
+                    useOwnNight();
+                }
+            }
+
+            @Override
+            public void onConfigureFailed(CameraExtensionSession s) {
+                if (id == opening) useOwnNight();
+            }
+        }));
+    }
+
+    /** The night mode of the phone failed: Shield OS makes the night photo itself. */
+    private void useOwnNight() {
+        noExtension = true;
+        open();
+    }
+
+    private void nightCapture() {
+        if (camera == null || reader == null) {
+            busy = false;
+            return;
+        }
+        hint(T.t("Fique parado…"), 0);
+        try {
+            if (!ownNight) {
+                if (extension == null) throw new IllegalStateException();
+                CaptureRequest.Builder b = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                b.addTarget(reader.getSurface());
+                if (Build.VERSION.SDK_INT >= 33 && manager.getCameraExtensionCharacteristics(lens.id)
+                        .getAvailableCaptureRequestKeys(CameraExtensionCharacteristics.EXTENSION_NIGHT).contains(CaptureRequest.JPEG_ORIENTATION))
+                    b.set(CaptureRequest.JPEG_ORIENTATION, photoAngle());
+                extension.capture(b.build(), main::post, new CameraExtensionSession.ExtensionCaptureCallback() {
+                    @Override
+                    public void onCaptureFailed(CameraExtensionSession s, CaptureRequest q) {
+                        busy = false;
+                        hint(null, 0);
+                        shell.toast(T.t("A foto falhou. Tente de novo."));
+                    }
+                });
+                return;
+            }
+            if (session == null) throw new IllegalStateException();
+            shot = new NightShot(reader.getWidth(), reader.getHeight(), NIGHT_FRAMES);
+            List<CaptureRequest> burst = new ArrayList<>();
+            CaptureRequest.Builder b = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+            b.addTarget(reader.getSurface());
+            tune(b);
+            int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+            boolean manual = false;
+            if (caps != null) for (int k : caps) if (k == CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) manual = true;
+            Range<Long> times = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+            Range<Integer> isos = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+            if (manual && times != null && isos != null && lastExposure > 0 && lastIso > 0) {
+                // longer frames than the live image, up to 1/4 s, at least as bright: the sum takes the noise away
+                long t = Math.min(times.getUpper(), Math.max(lastExposure, 250_000_000L));
+                double light = (double) lastExposure * lastIso * 2.5;
+                int iso = isos.clamp((int) Math.round(light / t));
+                b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
+                b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, times.clamp(t));
+                b.set(CaptureRequest.SENSOR_SENSITIVITY, iso);
+                b.set(CaptureRequest.SENSOR_FRAME_DURATION, times.clamp(t));
+            } else {
+                Range<Integer> ev = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+                if (ev != null) b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev.getUpper());
+            }
+            for (int i = 0; i < NIGHT_FRAMES; i++) burst.add(b.build());
+            session.captureBurst(burst, new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureFailed(CameraCaptureSession s, CaptureRequest q, android.hardware.camera2.CaptureFailure f) {
+                    main.post(() -> nightFailed());
+                }
+            }, main);
+        } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+            nightFailed();
+        }
+    }
+
+    private void nightFailed() {
+        if (!busy) return;
+        busy = false;
+        shot = null;
+        hint(null, 0);
+        shell.toast(T.t("A foto falhou. Tente de novo."));
+    }
+
+    /** A frame of the own night photo (thread "noite"). The last one makes the photo. */
+    private void nightFrame(ImageReader r) {
+        NightShot s = shot;
+        try (Image i = r.acquireNextImage()) {
+            if (i == null || s == null || s.added() >= s.frames) return;
+            s.add(i);
+        } catch (IllegalStateException e) {
+            return;  // the camera closed
+        }
+        if (s.added() < s.frames) return;
+        int angle = photoAngle();
+        byte[] data;
+        try {
+            data = s.jpeg(angle);
+        } catch (OutOfMemoryError e) {
+            main.post(this::nightFailed);
+            return;
+        }
+        main.post(() -> {
+            if (shot != s) return;
+            shot = null;
+            hint(null, 0);
+            store(data);
+        });
+    }
+
+    private final Runnable hideHint = () -> notice.setVisibility(View.GONE);
+
+    /** A short message over the image; null hides it, ms 0 keeps it. */
+    private void hint(String text, long ms) {
+        timers.removeCallbacks(hideHint);
+        if (text == null) {
+            notice.setVisibility(View.GONE);
+            return;
+        }
+        notice.setText(text);
+        notice.setVisibility(View.VISIBLE);
+        if (ms > 0) timers.postDelayed(hideHint, ms);
+    }
+
     private static String stamp() { return new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(new Date()); }
 
     private void save(ImageReader r) {
@@ -973,8 +1221,13 @@ public final class CameraApp extends ShellApp {
         } catch (IllegalStateException e) {
             return;  // the camera closed before
         }
+        if (night) hint(null, 0);
+        store(data);
+    }
+
+    private void store(byte[] data) {
         busy = false;
-        String d = folder(), name = "IMG_" + stamp() + ".jpg";
+        String d = folder(), name = (night ? "NIGHT_" : "IMG_") + stamp() + ".jpg";
         Media.async(() -> {
             String p = Media.unused(d, name), error = null;
             try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(Session.open(p, true))) {

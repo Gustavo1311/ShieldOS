@@ -55,6 +55,8 @@ public final class LocalesApp extends ShellApp {
         String[] days = {T.t("Automático"), T.t("Domingo"), T.t("Segunda-feira")};
         int[] dayKeys = {0, Calendar.SUNDAY, Calendar.MONDAY};
         Ui.Group region = new Ui.Group(c, T.t("Região"), T.t("Valem para o aparelho todo, até na tela de bloqueio."))
+                .add(Ui.nextRow(c, R.drawable.ic_language, T.t("País"), T.region().isEmpty()
+                        ? (T.deviceCountry().isEmpty() ? T.t("Automático") : T.t("Automático: %s", T.countryName(T.deviceCountry()))) : T.countryName(T.region()), v -> countries(null, null)))
                 .add(Ui.nextRow(c, R.drawable.ic_timer, T.t("Fuso horário"), zone.isEmpty() ? T.t("Automático (do celular): %s", name(TimeZone.getDefault().getID())) : name(zone) + "  ·  " + offset(zone), v -> zones()))
                 .add(Ui.nextRow(c, R.drawable.ic_timer, T.t("Formato da hora"), hours[index(hourKeys, T.hours())] + "  ·  " + T.time(c).format(new Date()), v ->
                         shell.menu(T.t("Formato da hora"), hours, new int[] {R.drawable.ic_timer, R.drawable.ic_timer, R.drawable.ic_timer}, new Runnable[] {
@@ -83,6 +85,36 @@ public final class LocalesApp extends ShellApp {
 
     private void day(int d) {
         T.firstDay(d);
+        fill();
+    }
+
+    // ---------- country ----------
+
+    /** Country of the region: the holidays of the Calendar follow it. */
+    private void countries(Page reuse, String filter) {
+        Page p = reuse != null ? reuse : page(T.t("País"));
+        if (reuse == null) {
+            p.action(R.drawable.ic_search, T.t("Buscar país"), v -> shell.ask(T.t("Buscar país"), T.t("Exemplo: Portugal, Japão, Argentina"), T.t("País"), null, false, T.t("Buscar"), q -> countries(p, q)));
+            push(p);
+        }
+        String f = filter == null ? "" : strip(filter.trim()), now = T.region(), device = T.deviceCountry();
+        List<String[]> all = new ArrayList<>();
+        for (String cc : Locale.getISOCountries()) {
+            String n = T.countryName(cc);
+            if (f.isEmpty() || strip(n + " " + new Locale("", cc).getDisplayCountry(Locale.ENGLISH) + " " + cc).contains(f)) all.add(new String[] {cc, n});
+        }
+        java.text.Collator col = java.text.Collator.getInstance(T.locale());
+        java.util.Collections.sort(all, (a, b) -> col.compare(a[1], b[1]));
+        Ui.Group auto = new Ui.Group(c, null, T.t("Os feriados do Calendário seguem o país."))
+                .add(Ui.row(c, 0, T.t("Automático (do celular)"), device.isEmpty() ? null : T.countryName(device), now.isEmpty() ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 20) : null, v -> country("")));
+        Ui.Group list = new Ui.Group(c, f.isEmpty() ? T.t("Países") : T.t("Resultados para “%s”", filter), null);
+        for (String[] x : all) list.add(Ui.row(c, 0, x[1], x[0], x[0].equals(now) ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 20) : null, v -> country(x[0])));
+        p.body(Ui.page(c, f.isEmpty() ? auto : null, all.isEmpty() ? Ui.status(c, R.drawable.ic_search, T.t("Nenhum país encontrado"), null) : list));
+    }
+
+    private void country(String cc) {
+        T.region(cc);
+        pop();
         fill();
     }
 

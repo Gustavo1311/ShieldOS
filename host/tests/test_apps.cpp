@@ -92,6 +92,9 @@ int main(int argc, char **argv) {
     check(sh("hdownload --direct https://site.org/go -o d.bin && cat d.bin") == 0 && has("secret") && !has("Tor"), "direct download");
     check(sh("cat /var/lib/net-usage") == 0 && has("system ") && has("updates "), "the kernel counts what each one downloaded");
     check(sh("echo x > /var/lib/net-usage") != 0, "only the kernel writes the data usage");
+    check(sh("lsusb") == 0 && has("ID 046d:c52b Logitech USB Receiver") && has("0781:5583"), "lsusb lists the USB devices of the HAL");
+    check(sh("lsusb -v") == 0 && has("SanDisk"), "lsusb -v shows the details");
+    check(sh("echo x > /sys/bus/usb/devices") != 0, "the USB list is read only");
     check(sh("hdownload 'https://a@site.org/x'") == 1 && has("inválido") && sh("hdownload ftp://site.org/x") == 1, "bad addresses");
     check(root_("fw deny bad.org") == 0 && sh("hdownload https://bad.org/x") == 1 && has("bloqueado") && sh("hdownload site.org/evil") == 1 && has("bloqueado"), "sites blocked in the firewall, also through redirects");
     root_("cp /usr/lib/tor/libtor.sig /root/s; echo 00 > /usr/lib/tor/libtor.sig");

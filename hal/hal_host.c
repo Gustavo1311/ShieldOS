@@ -92,6 +92,12 @@ int hal_device_info(char *buf, size_t n) {
     return 0;
 }
 
+int hal_usb_devices(char *buf, size_t n) {
+    /* fixed devices, so the tests see something */
+    snprintf(buf, n, "046d:c52b\tkeyboard\tLogitech\tUSB Receiver\n0781:5583\tstorage\tSanDisk\tUltra Fit\n");
+    return 0;
+}
+
 int hal_random(uint8_t *buf, size_t n) {
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     ssize_t r;

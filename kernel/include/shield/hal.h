@@ -24,6 +24,7 @@ int hal_sensor(int type, float v[3]);
 int hal_location(double *lat, double *lon, double *acc);
 int hal_vibrate(int ms);
 int hal_device_info(char *buf, size_t n);
+int hal_usb_devices(char *buf, size_t n); /* one line per device: vid:pid TAB kind TAB maker TAB name */
 int hal_random(uint8_t *buf, size_t n);
 int hal_net_fetch(const char *url, char **out, size_t *len);
 int hal_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len);

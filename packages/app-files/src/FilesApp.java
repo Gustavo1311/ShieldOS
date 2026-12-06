@@ -99,12 +99,130 @@ public final class FilesApp extends ShellApp {
                     .add(Ui.nextRow(c, R.drawable.ic_trash, T.t("Lixeira"), T.t("Apagados há menos de 30 dias"), v -> Trash.open(this, () -> {})))
                     .add(Ui.nextRow(c, R.drawable.ic_restart, T.t("Temporários"), T.t("Apagados ao desligar"), v -> place("/tmp")))
                     .add(Ui.nextRow(c, R.drawable.ic_shield, T.t("Sistema"), "/", v -> place("/")));
+            for (String[] u : shell.platform.usbVolumes())
+                places.add(Ui.nextRow(c, R.drawable.ic_usb, u[1], Long.parseLong(u[2]) > 0 ? T.t("Pen drive  ·  %s livres", Ui.size(Long.parseLong(u[3]))) : T.t("Pen drive"), v -> usb(u[0])));
             root.body(Ui.page(c, tiles, mine, places));
         }, "ls", h);
     }
 
     @Override
-    public void open(Object arg) { place((String) arg); }
+    public void open(Object arg) {
+        String a = String.valueOf(arg);
+        if (a.startsWith("usb:")) usb(a.substring(4));
+        else place(a);
+    }
+
+    // ---------- USB drives (reached through Android: never a folder of Shield OS) ----------
+
+    /** Opens a drive; an empty id opens the only one, or asks which. */
+    private void usb(String id) {
+        List<String[]> all = shell.platform.usbVolumes();
+        if (all.isEmpty()) {
+            shell.toast(T.t("Nenhum pen drive conectado"));
+            return;
+        }
+        if (id.isEmpty() && all.size() > 1) {
+            String[] names = new String[all.size()];
+            int[] icons = new int[all.size()];
+            Runnable[] acts = new Runnable[all.size()];
+            for (int i = 0; i < all.size(); i++) {
+                String[] u = all.get(i);
+                names[i] = u[1];
+                icons[i] = R.drawable.ic_usb;
+                acts[i] = () -> usb(u[0]);
+            }
+            shell.menu(T.t("Pen drives"), names, icons, acts);
+            return;
+        }
+        String[] vol = all.get(0);
+        for (String[] u : all) if (u[0].equals(id)) vol = u;
+        String label = vol[1];
+        shell.platform.usbAccess(vol[0], tree -> {
+            if (tree == null) shell.toast(T.t("Sem acesso ao pen drive. Permita quando o Android perguntar."));
+            else usbFolder(tree, null, label);
+        });
+    }
+
+    private void usbFolder(String tree, String doc, String title) {
+        Page p = page(title);
+        p.title(title, T.t("Pen drive"));
+        p.body(Ui.status(c, R.drawable.ic_usb, T.t("Abrindo…"), null));
+        if (doc == null) detail(p);
+        else push(p);
+        shell.platform.usbList(tree, doc, items -> {
+            if (items == null) {
+                p.body(Ui.status(c, R.drawable.ic_usb, T.t("Pen drive indisponível"), T.t("Ele foi removido ou o Android tirou o acesso.")));
+                return;
+            }
+            items.removeIf(x -> x[1].startsWith("."));
+            items.sort((a, b) -> a[2].equals(b[2]) ? a[1].compareToIgnoreCase(b[1]) : a[2].equals("d") ? -1 : 1);
+            Ui.Group g = new Ui.Group(c, null, null);
+            for (String[] x : items) {
+                boolean d = x[2].equals("d");
+                long when = Long.parseLong(x[4]);
+                String date = when > 0 ? DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(when)) : "";
+                String[] ls = {x[1], d ? "d" : "f"};
+                View end = d ? null : Ui.iconButton(c, R.drawable.ic_more, T.t("Opções de %s", x[1]), Theme.dim(), v -> usbItemMenu(tree, x));
+                g.add(Ui.row(c, iconOf(ls), x[1], d ? date : Ui.size(Long.parseLong(x[3])) + (date.isEmpty() ? "" : "  ·  " + date), end, v -> {
+                    if (d) usbFolder(tree, x[0], x[1]);
+                    else usbOpen(tree, x);
+                }));
+            }
+            p.body(items.isEmpty() ? Ui.status(c, R.drawable.ic_folder, T.t("Pasta vazia"), null) : Ui.page(c, g));
+        });
+    }
+
+    /** A file of the drive opens from a copy in the temporary folder. */
+    private void usbOpen(String tree, String[] x) {
+        Session.call(r -> shell.platform.usbImport(tree, Arrays.asList(x[0]), "/tmp/usb", saved -> {
+            if (!saved.isEmpty()) openFile(saved.get(0), name(saved.get(0)));
+        }), "run", "", "mkdir", "-p", "/tmp/usb");
+    }
+
+    private void usbItemMenu(String tree, String[] x) {
+        String h = shell.home();
+        String[] to = {h + "/" + MAIN[0], h + "/" + MAIN[1], h + "/" + MAIN[2], h};
+        shell.menu(x[1], new String[] {T.t("Abrir"), T.t("Copiar para %s", mainLabel(0)), T.t("Copiar para %s", mainLabel(1)), T.t("Copiar para %s", mainLabel(2)), T.t("Copiar para a pasta pessoal")},
+                new int[] {R.drawable.ic_file, R.drawable.ic_download, R.drawable.ic_media, R.drawable.ic_text, R.drawable.ic_home}, new Runnable[] {
+                        () -> usbOpen(tree, x),
+                        () -> usbCopy(tree, x, to[0]), () -> usbCopy(tree, x, to[1]), () -> usbCopy(tree, x, to[2]), () -> usbCopy(tree, x, to[3])});
+    }
+
+    private void usbCopy(String tree, String[] x, String folder) {
+        shell.platform.usbImport(tree, Arrays.asList(x[0]), folder, saved -> {
+            if (!saved.isEmpty()) shell.toast(T.t("Copiado para %s", saved.get(0)));
+        });
+    }
+
+    /** Sends the chosen files of Shield OS to the top of a drive. */
+    private void sendToUsb(List<String> names) {
+        List<String[]> all = shell.platform.usbVolumes();
+        if (all.isEmpty()) {
+            shell.toast(T.t("Nenhum pen drive conectado"));
+            return;
+        }
+        List<String> paths = new ArrayList<>();
+        for (String n : names) {
+            for (String[] x : rows) if (x[0].equals(n) && x[1].equals("d")) {
+                shell.toast(T.t("Pastas não podem ser enviadas: compacte antes"));
+                return;
+            }
+            paths.add(child(n));
+        }
+        String[] vol = all.get(0);
+        shell.platform.usbAccess(vol[0], tree -> {
+            if (tree == null) {
+                shell.toast(T.t("Sem acesso ao pen drive. Permita quando o Android perguntar."));
+                return;
+            }
+            shell.toast(T.t("Enviando para %s…", vol[1]));
+            shell.platform.usbExport(tree, null, paths, () -> {
+                shell.toast(T.t("Enviado para %s", vol[1]));
+                picked.clear();
+                fill();
+            });
+        });
+    }
 
     private void place(String at) {
         base = at;
@@ -223,6 +341,7 @@ public final class FilesApp extends ShellApp {
         b.addView(Ui.iconButton(c, R.drawable.ic_copy, T.t("Copiar"), Theme.fg(), v -> take(false, picked)));
         b.addView(Ui.iconButton(c, R.drawable.ic_move, T.t("Recortar"), Theme.fg(), v -> take(true, picked)));
         b.addView(Ui.iconButton(c, R.drawable.ic_archive, T.t("Compactar"), Theme.fg(), v -> compress(new ArrayList<>(picked))));
+        if (!shell.platform.usbVolumes().isEmpty()) b.addView(Ui.iconButton(c, R.drawable.ic_usb, T.t("Enviar para o pen drive"), Theme.fg(), v -> sendToUsb(new ArrayList<>(picked))));
         b.addView(Ui.iconButton(c, R.drawable.ic_trash, T.t("Apagar"), Theme.danger(), v -> delete(new ArrayList<>(picked))));
         b.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar seleção"), Theme.fg(), v -> {
             picked.clear();
@@ -273,16 +392,22 @@ public final class FilesApp extends ShellApp {
     }
 
     private void openItem(String[] x) {
-        String p = child(x[0]), e = ext(x[0]);
+        String p = child(x[0]);
         if (x[1].equals("d")) go(p);
         else if (dir.equals("/usr/share/applications") && x[0].endsWith(".app")) shell.launch(x[0].substring(0, x[0].length() - 4), null);
-        else if (x[0].endsWith(".spi")) shell.launch("installer", p);
         else if (isArchive(x[0])) shell.dialog(T.t("Extrair “%s”?", x[0]), T.t("O conteúdo vai para uma pasta nova aqui mesmo."), null)
                 .button(T.t("Extrair"), Ui.SUGGESTED, () -> extract(p)).button(T.t("Cancelar"), Ui.FLAT, null);
+        else openFile(p, x[0]);
+    }
+
+    /** Opens a file with the app of its type. */
+    private void openFile(String p, String n) {
+        String e = ext(n);
+        if (n.endsWith(".spi")) shell.launch("installer", p);
         else if (Media.kind(e) == Media.PHOTO) shell.launch("gallery", p);
         else if (Media.kind(e) == Media.VIDEO) shell.launch("video", p);
         else if (Media.kind(e) == Media.AUDIO) shell.launch("music", p);
-        else if (MEDIA.contains(e) || NO_APP.contains(e)) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), x[0], null).button(T.t("Fechar"), Ui.FLAT, null);
+        else if (MEDIA.contains(e) || NO_APP.contains(e)) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), n, null).button(T.t("Fechar"), Ui.FLAT, null);
         else shell.launch("editor", p);
     }
 
@@ -377,13 +502,7 @@ public final class FilesApp extends ShellApp {
                             if (arc) extract(p);
                             else compress(one);
                         },
-                        () -> shell.ask(T.t("Renomear"), null, T.t("Novo nome"), x[0], false, T.t("Renomear"), n -> {
-                            if (badName(n) || n.equals(x[0])) return;
-                            Session.call(r -> {
-                                if (r.ok()) shell.toast(T.t("Já existe um item com esse nome"));
-                                else Session.call(this::finish, "run", "", "mv", "--", p, child(n));
-                            }, "exists", child(n));
-                        }),
+                        () -> rename(x),
                         () -> take(false, one),
                         () -> take(true, one),
                         () -> {
@@ -392,6 +511,41 @@ public final class FilesApp extends ShellApp {
                             shell.dialog(x[0], null, t).button(T.t("Fechar"), Ui.FLAT, null);
                         },
                         () -> delete(one)});
+    }
+
+    /** Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Delete and F2 in a folder. */
+    @Override
+    public boolean key(android.view.KeyEvent e) {
+        if (dir == null || list == null) return false;
+        int k = e.getKeyCode();
+        boolean ctrl = e.isCtrlPressed();
+        if (ctrl && k == android.view.KeyEvent.KEYCODE_A) {
+            for (String[] x : rows) picked.add(x[0]);
+            fill();
+        } else if (ctrl && (k == android.view.KeyEvent.KEYCODE_C || k == android.view.KeyEvent.KEYCODE_X)) {
+            if (!picked.isEmpty()) take(k == android.view.KeyEvent.KEYCODE_X, new ArrayList<>(picked));
+        } else if (ctrl && k == android.view.KeyEvent.KEYCODE_V) {
+            if (!clip.isEmpty()) paste(new ArrayList<>(clip), dir);
+        } else if (k == android.view.KeyEvent.KEYCODE_FORWARD_DEL || (k == android.view.KeyEvent.KEYCODE_DEL && !picked.isEmpty())) {
+            if (!picked.isEmpty()) delete(new ArrayList<>(picked));
+        } else if (k == android.view.KeyEvent.KEYCODE_F2) {
+            if (picked.size() == 1) {
+                String n = picked.iterator().next();
+                for (String[] x : rows) if (x[0].equals(n)) rename(x);
+            }
+        } else return false;
+        return true;
+    }
+
+    private void rename(String[] x) {
+        String p = child(x[0]);
+        shell.ask(T.t("Renomear"), null, T.t("Novo nome"), x[0], false, T.t("Renomear"), n -> {
+            if (badName(n) || n.equals(x[0])) return;
+            Session.call(r -> {
+                if (r.ok()) shell.toast(T.t("Já existe um item com esse nome"));
+                else Session.call(this::finish, "run", "", "mv", "--", p, child(n));
+            }, "exists", child(n));
+        });
     }
 
     @Override
