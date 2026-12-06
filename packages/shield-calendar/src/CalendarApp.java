@@ -567,6 +567,8 @@ public final class CalendarApp extends ShellApp {
             grid.addView(line, ll);
         }
         LinearLayout days = new LinearLayout(c);
+        int firstHour = start <= System.currentTimeMillis() && System.currentTimeMillis() < start + 7 * 86400000L
+                ? Calendar.getInstance().get(Calendar.HOUR_OF_DAY) : 8;  // opens at the first event, or now, or the morning
         for (int i = 0; i < 7; i++) {
             Calendar d = midnight(start);
             d.add(Calendar.DAY_OF_MONTH, i);
@@ -574,6 +576,9 @@ public final class CalendarApp extends ShellApp {
             long t0 = d.getTimeInMillis();
             for (Occurrence o : on(events, t0)) {
                 if (o.e.allDay) continue;
+                Calendar h = Calendar.getInstance();
+                h.setTimeInMillis(Math.max(o.start, t0));
+                firstHour = Math.min(firstHour, h.get(Calendar.HOUR_OF_DAY));
                 long a = Math.max(o.start, t0), b = Math.min(Math.max(o.end, o.start + 1800000L), t0 + 86400000L);
                 TextView ev = chip(o.e.title, Theme.accent, v -> edit(o.e));
                 ev.setGravity(Gravity.TOP | Gravity.START);
@@ -590,7 +595,8 @@ public final class CalendarApp extends ShellApp {
         grid.addView(days, dl);
         ScrollView sc = new ScrollView(c);
         sc.addView(grid, new FrameLayout.LayoutParams(-1, 24 * hourH));
-        sc.post(() -> sc.scrollTo(0, 7 * hourH));  // the morning
+        int top = Math.max(0, firstHour - 1) * hourH;
+        sc.post(() -> sc.scrollTo(0, top));
         col.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
         return col;
     }
