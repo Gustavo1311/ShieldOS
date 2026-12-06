@@ -58,7 +58,7 @@ public final class UpdateCenter extends ShellApp {
             Map<String, String> titles = new HashMap<>();
             for (String[] x : pk.rows(9)) titles.put(x[0], x[5].isEmpty() ? x[0] : x[5]);
             long when = u.checked();
-            String sub = looking ? T.t("Procurando…") : when == 0 ? T.t("Ainda não procurou") : T.t("Última procura: %s", DateUtils.getRelativeTimeSpanString(when, System.currentTimeMillis(), 60000));
+            String sub = looking ? T.t("Procurando…") : when == 0 ? T.t("Ainda não procurou") : T.t("Última procura: %s", (DateUtils.isToday(when) ? "" : DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(when)) + " ") + T.time(c).format(new Date(when)));
             Ui.Group top = new Ui.Group(c, null, null).add(Ui.row(c, R.drawable.ic_shield, T.t("Shield App build-%s", ApkUpdate.installed(c)), sub, null, null));
             if (!looking && u.error() != null) top.add(Ui.row(c, R.drawable.ic_info, T.t("Não foi possível procurar"), u.error(), null, null));
             android.view.View search = Ui.button(c, looking ? T.t("Procurando…") : T.t("Procurar atualizações"), Ui.FLAT, v -> {

@@ -257,7 +257,7 @@ public final class Notifications implements Modules.Notify {
             TextView t = Ui.bold(Ui.text(c, i.title, 15, Color.WHITE));
             t.setMaxLines(2);
             col.addView(t);
-            String sub = (i.text.isEmpty() ? "" : i.text + "  ·  ") + android.text.format.DateUtils.getRelativeTimeSpanString(i.when, System.currentTimeMillis(), 60000);
+            String sub = (i.text.isEmpty() ? "" : i.text + "  ·  ") + when(c, i.when);
             TextView s = Ui.text(c, sub, 13, 0xCCFFFFFF);
             s.setMaxLines(3);
             col.addView(s);
@@ -275,6 +275,14 @@ public final class Notifications implements Modules.Notify {
             box.addView(r, Ui.wide(8));
         }
         return box;
+    }
+
+    /** "now", the hour today, or the date. */
+    static String when(Context c, long t) {
+        long now = System.currentTimeMillis();
+        if (now - t < 60000) return T.t("agora");
+        if (android.text.format.DateUtils.isToday(t)) return T.time(c).format(new java.util.Date(t));
+        return java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, T.locale()).format(new java.util.Date(t)) + " " + T.time(c).format(new java.util.Date(t));
     }
 
     // ---------- settings ----------
