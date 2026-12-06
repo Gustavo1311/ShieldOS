@@ -1,0 +1,9 @@
+name=update-center
+version=1.0.@BUILD@
+title=Centro de atualização
+author=Shield OS Team
+license=MIT
+description=Mostra as atualizações disponíveis do sistema e dos aplicativos e as últimas atualizações feitas
+relocatable=no
+title.en=Update center
+description.en=Shows the available updates of the system and the apps, and the latest updates made

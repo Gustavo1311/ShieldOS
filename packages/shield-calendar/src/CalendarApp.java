@@ -31,8 +31,8 @@ import java.util.Locale;
 
 /**
  * Calendar of Shield OS: month, week and day, events with repetition and reminder, and the national
- * holidays of Brazil. The events stay in ~/.config/calendario/eventos.tsv; the reminders ring as
- * Android notifications even with the app closed.
+ * holidays of Brazil. The events stay in /data/System/<account>/shield-calendar/eventos.tsv; the reminders
+ * are notifications of Shield OS (shield-notify).
  */
 public final class CalendarApp extends ShellApp {
     static final int MONTH = 0, WEEK = 1, DAY = 2;
@@ -72,7 +72,7 @@ public final class CalendarApp extends ShellApp {
     @Override
     protected boolean splits() { return false; }
 
-    private String dir() { return shell.home() + "/.config/calendario"; }
+    private String dir() { return shell.dataDir("shield-calendar"); }
 
     private String file() { return dir() + "/eventos.tsv"; }
 
@@ -270,7 +270,7 @@ public final class CalendarApp extends ShellApp {
 
     private String fmt(String skeleton, long t) { return new SimpleDateFormat(pattern(skeleton), T.locale()).format(new Date(t)); }
 
-    private String time(long t) { return android.text.format.DateFormat.getTimeFormat(c).format(new Date(t)); }
+    private String time(long t) { return T.time(c).format(new Date(t)); }
 
     static String date(long t) { return new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(new Date(t)); }
 
@@ -359,7 +359,7 @@ public final class CalendarApp extends ShellApp {
 
     private Calendar weekStart() {
         Calendar k = midnight(day.getTimeInMillis());
-        int first = Calendar.getInstance(T.locale()).getFirstDayOfWeek();
+        int first = T.firstDayOfWeek();
         while (k.get(Calendar.DAY_OF_WEEK) != first) k.add(Calendar.DAY_OF_MONTH, -1);
         return k;
     }
@@ -407,7 +407,7 @@ public final class CalendarApp extends ShellApp {
         first.set(Calendar.DAY_OF_MONTH, 1);
         int month = first.get(Calendar.MONTH);
         Calendar k = (Calendar) first.clone();
-        int fdow = Calendar.getInstance(T.locale()).getFirstDayOfWeek();
+        int fdow = T.firstDayOfWeek();
         while (k.get(Calendar.DAY_OF_WEEK) != fdow) k.add(Calendar.DAY_OF_MONTH, -1);
         // initials of the days of the week
         LinearLayout names = new LinearLayout(c);
@@ -790,7 +790,7 @@ public final class CalendarApp extends ShellApp {
         if (old == null) shell.showKeyboard(title);
     }
 
-    /** The next warning of the event, as an Android notification. */
+    /** The next warning of the event, as a notification of Shield OS. */
     private void schedule(Event e) {
         String id = "cal-" + e.id;
         if (e.remind < 0) {
@@ -810,7 +810,6 @@ public final class CalendarApp extends ShellApp {
             shell.forget(id);
             return;
         }
-        shell.notifications();
         String text = (e.allDay ? T.t("Dia inteiro") : time(when + before - base)) + (e.place.isEmpty() ? "" : "  ·  " + e.place);
         shell.remind(id, when, e.title, text, "shield-calendar", e.id, e.repeat);
     }

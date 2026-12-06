@@ -121,7 +121,7 @@ final class LockScreen extends FrameLayout implements Modules.Lock {
     @Override
     public void tick() {
         Date now = new Date();
-        time.setText(android.text.format.DateFormat.getTimeFormat(getContext()).format(now));
+        time.setText(T.time(getContext()).format(now));
         date.setText(DateFormat.getDateInstance(DateFormat.FULL, T.locale()).format(now));
     }
 

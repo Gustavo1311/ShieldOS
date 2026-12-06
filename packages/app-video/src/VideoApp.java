@@ -415,7 +415,7 @@ public final class VideoApp extends ShellApp {
 
     // ---------------- continue where it stopped ----------------
 
-    private String store() { return shell.home() + "/.config/video"; }
+    private String store() { return shell.dataDir("app-video") + "/posicoes"; }
 
     private static Map<String, Integer> positions(String s) {
         Map<String, Integer> m = new LinkedHashMap<>();
@@ -438,7 +438,7 @@ public final class VideoApp extends ShellApp {
             int skip = m.size() - 50;
             for (Map.Entry<String, Integer> e : m.entrySet()) if (skip-- <= 0) s.append(e.getValue()).append('\t').append(e.getKey()).append('\n');
             Session.call(null, "write", store(), s.toString());
-        }, "read", store()), "run", "", "mkdir", "-p", "--", shell.home() + "/.config");
+        }, "read", store()), "run", "", "mkdir", "-p", "--", shell.dataDir("app-video"));
     }
 
     private void release() {

@@ -338,7 +338,12 @@ int cmd_javavm(int argc, char **argv) {
         if (name == "run") name = u::basename(u::dirname(u::dirname(exe)));
         else if (u::ends_with(name, ".run")) name.resize(name.size() - 4);
     }
-    p->data = u::home() + "/.appdata/" + (*pkg ? std::string(pkg) : "test-" + u::sha256_hex(exe).substr(0, 12));
+    // data of the apps: /data/System/<account>/<package> for the ones that come with the system, /data/user/... for the others
+    std::string list, id = *pkg ? std::string(pkg) : "test-" + u::sha256_hex(exe).substr(0, 12);
+    bool base = false;
+    u::read_file("/etc/spi/preinstall", list);
+    for (auto &l : u::split(list, '\n')) base |= *pkg && u::trim(l) == id;
+    p->data = "/data/" + std::string(base ? "System" : "user") + "/" + u::username(sys_getuid()) + "/" + id;
     u::mkdir_p(p->data, 0700);
     Fields info = {"0", u::username(sys_getuid()), u::home(), p->data, u::locale(), name};
     if (console)

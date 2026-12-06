@@ -17,6 +17,7 @@
 #include "spi_format.h"
 #include "session.h"
 #include <cstring>
+#include <ctime>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,7 @@ const char *DB = "/var/lib/spi/installed";
 const char *OWNERS = "/var/lib/spi/owners.db";
 const char *CACHE = "/var/cache/spi";
 const char *REPO = "/var/lib/spi/repo";  // signed list of the official repository
+const char *HISTORY = "/var/log/spi.history";  // what was installed, updated and removed, for the Update center
 const int NEEDS_ADMIN = 3;               // exit code: the same command works with sudo
 
 // Everything runs in one process, so a mutex is enough to keep two tabs from installing at once.
@@ -296,6 +298,18 @@ bool required(const std::string &name) {
     return false;
 }
 
+// one line per change: time, action (install, update, remove, system), package, old version, new version
+void history(const char *action, const std::string &name, const std::string &old, const std::string &now) {
+    std::string data;
+    u::read_file(HISTORY, data);
+    auto lines = u::split(data, '\n');
+    std::string keep;
+    for (size_t i = lines.size() > 499 ? lines.size() - 499 : 0; i < lines.size(); i++)
+        if (!lines[i].empty()) keep += lines[i] + "\n";
+    keep += u::fmt("%lld\t%s\t%s\t%s\t%s\n", (long long)time(nullptr), action, name.c_str(), old.c_str(), now.c_str());
+    u::write_file(HISTORY, keep, false, 0644);
+}
+
 // names of the packages that come with the system only accept the official key
 bool impostor(const spi::Package &pkg) {
     std::string list, key;
@@ -383,8 +397,11 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
             return 1;
         }
     }
-    std::string by = installed(name) ? record(name, "by") : std::to_string(guest < 0 ? 0 : guest);
+    std::string by = installed(name) ? record(name, "by") : std::to_string(guest < 0 ? 0 : guest), before;
     if (installed(name)) {
+        spi::Manifest old;
+        load_installed_manifest(name, old);
+        before = old.get("version");
         if (!quiet) u::out("spi: atualizando %s...\n", name.c_str());
         if (do_remove(name, true, true)) return 1;
         owners = load_owners();
@@ -438,6 +455,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
     }
     run_script(name, pkg.manifest.get("postinstall"), prefix);
     sys_audit("spi.install", ("pkg=" + name + " version=" + ver).c_str());
+    history(before.empty() ? "install" : "update", name, before, ver);
     if (!quiet) u::out("spi: %s instalado com sucesso\n", name.c_str());
     return 0;
 }
@@ -462,6 +480,7 @@ int do_remove(const std::string &name, bool quiet, bool upgrading) {
     spi::Manifest m;
     load_installed_manifest(name, m);
     if (!upgrading) run_script(name, m.get("preremove"), prefix_of(name));
+    if (!upgrading) history("remove", name, m.get("version"), "");
     auto files = load_files(name);
     auto owners = load_owners();
     for (auto &f : files) {
@@ -975,6 +994,18 @@ static int run_spi(int argc, char **argv) {
         sys_sync();
         return st;
     }
+    if (sub == "list" && !args.empty() && args[0] == "updates") {
+        // for the Update center: name, installed version, new version, title (with the saved list)
+        Repo r;
+        if (u::read_file(REPO, blob) == 0) parse_repo(blob, r);
+        for (auto &kv : r.pkgs) {
+            spi::Manifest have;
+            if (!newer(kv.second) || !load_installed_manifest(kv.first, have)) continue;
+            std::string title = local(kv.second, "title"), state = fits(kv.second) ? "ok" : "build-" + std::to_string(r.build);
+            u::out("%s\t%s\t%s\t%s\t%s\n", kv.first.c_str(), have.get("version").c_str(), kv.second.get("version").c_str(), title.c_str(), state.c_str());
+        }
+        return 0;
+    }
     if (sub == "list" || sub == "search") {
         Repo r;
         bool repo = sub == "search" || (!args.empty() && args[0] == "repo");
@@ -1064,8 +1095,14 @@ static int run_spi(int argc, char **argv) {
     }
     if (sub == "preinstall") {
         // each base package is offered only once: if the person removes it, it does not come back
-        const char *OFFERED = "/var/lib/spi/offered";
-        std::string list, data;
+        const char *OFFERED = "/var/lib/spi/offered", *BUILT = "/var/lib/spi/build";
+        std::string list, data, api, was;
+        int build;
+        system_api(api, build);
+        if (u::read_file(BUILT, was) < 0 || atoi(was.c_str()) != build) {  // a new Shield App brought a new system
+            if (!u::trim(was).empty()) history("system", "Shield OS", "build-" + u::trim(was), "build-" + std::to_string(build));
+            u::write_file(BUILT, std::to_string(build) + "\n", false, 0644);
+        }
         u::read_file("/etc/spi/preinstall", list);
         u::read_file(OFFERED, data);
         auto offered = u::split_ws(data);

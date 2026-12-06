@@ -215,6 +215,7 @@ int login(const std::string &user, const std::string &pass, const std::string &t
     logout();
     void *saved = ksession_root_begin();
     u::write_file(LAST_USER, user + "\n");
+    sys_user_data(user.c_str());  // /data/System/<user> and /data/user/<user>
     ksession_root_end(saved);
     if (sys_getpwnam(user.c_str(), &pw) < 0) return -EACCES;
     r = ksession_open(pw.uid);

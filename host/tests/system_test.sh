@@ -57,6 +57,11 @@ spi keygen > /dev/null && spi build p > /dev/null && sudo spi trust ~/.spi/signi
 sudo spi install t-app-1.0.spi > /dev/null; t-app
 spi verify --all --quiet; echo "R:verify=$?"
 sudo spi remove hello-shield > /dev/null
+echo "R:history=$(grep -c hello-shield /var/log/spi.history)"
+sudo spi remove shield-notify > /dev/null 2>&1; echo "R:required=$?"
+stat /data/user/teste | grep -q "(0700/" && echo "R:datamode=ok"
+ls /data/user > /dev/null 2>&1; echo "R:datalist=$?"
+echo x > /data/System/teste/f && echo "R:datawrite=ok"
 H=/var/cache/spi/hello-shield-1.0.0.spi
 sudo spi install --prefix /opt/hello $H > /dev/null; /opt/hello/bin/hello-shield | grep -q Ed25519 && echo "R:opt=ok"
 sudo spi remove hello-shield > /dev/null; ls /opt | grep -q hello; echo "R:optgone=$?"
@@ -138,6 +143,11 @@ expect out2.txt "R:notfound=127" "missing command"
 expect out2.txt "R:unsigned=1" "unsigned package refused"
 expect out2.txt "R:tapp=ok" "signed and trusted package installed"
 expect out2.txt "R:verify=0" "package integrity"
+expect out2.txt "R:history=2" "installing and removing go to the update history"
+expect out2.txt "R:required=1" "shield-notify is a part of the system"
+expect out2.txt "R:datamode=ok" "only the account sees its folder in /data"
+expect out2.txt "R:datalist=1" "/data does not show who has an account"
+expect out2.txt "R:datawrite=ok" "the account writes the data of its apps"
 expect out2.txt "Shield OS is off" "clean shutdown"
 expect out2.txt "R:opt=ok" "package installed in /opt works"
 expect out2.txt "R:optgone=1" "removing cleans the chosen folder"

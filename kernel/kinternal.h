@@ -213,6 +213,7 @@ int user_in_group(const char *name, const char *group);
 int user_verify(const char *name, const char *password);
 int user_set_password(const char *name, const char *password);
 int user_add(const char *name, const char *password, int wheel);
+int user_data_dirs(const char *name);
 int user_del(const char *name);
 
 /* security.c */

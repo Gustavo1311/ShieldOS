@@ -1,0 +1,9 @@
+name=system-update
+version=1.0.@BUILD@
+title=Atualizações do sistema
+author=Shield OS Team
+license=MIT
+description=Procura uma vez por dia versões novas do sistema, dos aplicativos e do Shield App, e instala quando você pedir
+relocatable=no
+title.en=System updates
+description.en=Looks once a day for new versions of the system, the apps and Shield App, and installs them when you ask

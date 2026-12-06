@@ -32,7 +32,7 @@ final class Shelf {
         ids = new ArrayList<>(Arrays.asList(initial));
     }
 
-    private String dir() { return shell.home() + "/.config"; }
+    private String dir() { return shell.dataDir("shield-ui"); }
 
     void load() {
         Session.call(r -> {

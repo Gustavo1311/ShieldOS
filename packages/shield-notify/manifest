@@ -1,0 +1,9 @@
+name=shield-notify
+version=1.0.@BUILD@
+title=Notificações
+author=Shield OS Team
+license=MIT
+description=Notificações do sistema: aviso na tela, lista no painel, lembretes na hora e ajustes por aplicativo
+relocatable=no
+title.en=Notifications
+description.en=System notifications: banner on the screen, list in the panel, reminders on time and settings for each app

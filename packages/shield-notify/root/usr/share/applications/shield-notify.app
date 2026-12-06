@@ -1,0 +1,9 @@
+name=Notificações
+icon=bell
+color=E5A50A
+package=shield-notify
+class=com.shield.os.notify.NotifySettings
+module=notify
+module.class=com.shield.os.notify.Notifications
+api=3
+name.en=Notifications

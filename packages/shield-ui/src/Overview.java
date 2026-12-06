@@ -194,7 +194,7 @@ public final class Overview extends LinearLayout implements Modules.Home {
     public void tick() {
         if (time == null) return;
         Date now = new Date();
-        time.setText(android.text.format.DateFormat.getTimeFormat(getContext()).format(now));
+        time.setText(T.time(getContext()).format(now));
         date.setText(java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL, T.locale()).format(now));
     }
 

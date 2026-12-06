@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <sys/stat.h>
 
 /* ---------- permission helpers ---------- */
 
@@ -813,6 +815,12 @@ int sys_useradd(const char *name, const char *password, int wheel) {
     return r;
 }
 
+/* creates the folders of the account in /data when they are missing (systems from before /data) */
+int sys_user_data(const char *name) {
+    if (proc_self()->uid != 0) return -EPERM;
+    return name ? user_data_dirs(name) : -EINVAL;
+}
+
 int sys_userdel(const char *name) {
     int r;
     if (proc_self()->uid != 0) return -EPERM;
@@ -860,12 +868,44 @@ int sys_keyring_clear_uid(int uid, const char *name) {
     return keyring_clear((uint32_t)uid, name);
 }
 
+/* bytes downloaded by each package ("system" for the Terminal and the system, "updates" for packages), for the
+ * Network app. Only the kernel writes the file; an administrator may delete it to start again. */
+#define NET_USAGE "/var/lib/net-usage"
+static pthread_mutex_t usage_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void net_count(const char *who, long long bytes) {
+    char *data = NULL, *ln, *save = NULL, out[8192];
+    size_t len, o = 0;
+    int found = 0;
+    if (bytes <= 0) return;
+    if (!who || !*who) who = "system";
+    pthread_mutex_lock(&usage_lock);
+    if (host_read_file(NET_USAGE, &data, &len) == 0) {
+        for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+            char name[64];
+            long long n;
+            if (sscanf(ln, "%63s %lld", name, &n) != 2) continue;
+            if (strcmp(name, who) == 0) {
+                n += bytes;
+                found = 1;
+            }
+            if (o < sizeof out - 100) o += (size_t)snprintf(out + o, sizeof out - o, "%s %lld\n", name, n);
+        }
+        free(data);
+    }
+    if (!found && o < sizeof out - 100) o += (size_t)snprintf(out + o, sizeof out - o, "%s %lld\n", who, bytes);
+    if (host_write_file(NET_USAGE, out, o, 0) == 0) perm_set(NET_USAGE, 0, 0, 0644);
+    pthread_mutex_unlock(&usage_lock);
+}
+
 int sys_net_fetch(const char *url, char **out, size_t *len) {
     int r;
     if (!url) return -EINVAL;
     r = security_net_check(url);
     if (r < 0) return r;
-    return hal_net_fetch(url, out, len);
+    r = hal_net_fetch(url, out, len);
+    if (r >= 0 && len) net_count(proc_self()->pkg, (long long)*len);
+    return r;
 }
 
 int sys_download_check(const char *url, int tor) { return url ? security_download_check(url, tor) : -EINVAL; }
@@ -883,7 +923,12 @@ int sys_download(const char *url, int fd, int tor, int (*step)(long done, long t
     if (!url) return -EINVAL;
     if ((r = security_download_check(url, tor > 0)) < 0) return r;
     if ((h = ksession_host_fd(fd)) < 0) return h;
-    return hal_download(url, h, tor, step, reply, n);
+    r = hal_download(url, h, tor, step, reply, n);
+    if (r == 0 && reply && strcmp(reply, "ok") == 0) {
+        struct stat st;
+        if (fstat(h, &st) == 0) net_count(proc_self()->pkg, (long long)st.st_size);
+    }
+    return r;
 }
 
 int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len) {
@@ -895,7 +940,9 @@ int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long 
         if (!(*c >= 'a' && *c <= 'z') && !(*c >= '0' && *c <= '9') && *c != '-') return -EINVAL;
     if ((r = security_official_check()) < 0) return r;
     audit_log("pkg.fetch", "name=%s build=%d", name, build);
-    return hal_pkg_fetch(name, build, progress, out, len);
+    r = hal_pkg_fetch(name, build, progress, out, len);
+    if (r >= 0 && len) net_count("updates", (long long)*len);
+    return r;
 }
 
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len) {

@@ -290,6 +290,7 @@ int cmd_userdel(int argc, char **argv) {
             u::read_file("/var/lib/spi/installed/" + f, p);
             if (u::starts_with(u::trim(p) + "/", home + "/")) u::run({"spi", "remove", f.substr(0, f.size() - 7)}, -1, -1, -1, -1);
         }
+        for (const char *k : {"System", "user"}) u::remove_tree("/data/" + std::string(k) + "/" + name);  // data of the apps
         r = u::remove_tree(home);
         if (r < 0 && r != -ENOENT) {
             u::err("userdel: %s: %s\n", home.c_str(), u::strerr(r).c_str());

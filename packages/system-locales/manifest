@@ -1,0 +1,9 @@
+name=system-locales
+version=1.0.@BUILD@
+title=Idioma e região
+author=Shield OS Team
+license=MIT
+description=Idioma do sistema, fuso horário, formato da hora e primeiro dia da semana
+relocatable=no
+title.en=Language and region
+description.en=System language, time zone, hour format and first day of the week

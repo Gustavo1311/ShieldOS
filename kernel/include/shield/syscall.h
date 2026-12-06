@@ -164,6 +164,7 @@ int sys_auth(const char *user, const char *password);
 int sys_auth_valid(uint32_t uid);
 int sys_passwd(const char *user, const char *oldpw, const char *newpw);
 int sys_useradd(const char *name, const char *password, int wheel);
+int sys_user_data(const char *name);
 int sys_userdel(const char *name);
 int sys_in_group(const char *group);
 int sys_audit(const char *event, const char *detail);

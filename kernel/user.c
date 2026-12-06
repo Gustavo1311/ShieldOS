@@ -358,6 +358,29 @@ static uint32_t last_uid(void) {
     return v < 60000 ? v : 0;
 }
 
+/* /data/System/<name> and /data/user/<name>: data of the apps of the system and of the ones the person installed.
+ * The folders above can be crossed but not listed, so nobody sees who has an account. */
+static void data_dir(const char *path, uint32_t uid, uint32_t mode) {
+    char hp[KPATH * 2];
+    snprintf(hp, sizeof hp, "%s%s", g_kernel.root, path);
+    if (mkdir(hp, 0700) == 0) perm_set(path, uid, uid, mode);
+}
+
+int user_data_dirs(const char *name) {
+    kpasswd_t pw;
+    char p[KPATH];
+    if (!valid_username(name) || user_by_name(name, &pw) < 0) return -ENOENT;
+    data_dir("/data", 0, 0711);
+    data_dir("/data/System", 0, 0711);
+    data_dir("/data/user", 0, 0711);
+    snprintf(p, sizeof p, "/data/System/%s", name);
+    data_dir(p, pw.uid, 0700);
+    snprintf(p, sizeof p, "/data/user/%s", name);
+    data_dir(p, pw.uid, 0700);
+    perm_flush();
+    return 0;
+}
+
 int user_add(const char *name, const char *password, int wheel) {
     kpasswd_t pw;
     maxuid_t m = {999};
@@ -390,6 +413,7 @@ int user_add(const char *name, const char *password, int wheel) {
     perm_set(home, uid, uid, 0700);
     copy_skel(home, uid);
     perm_flush();
+    user_data_dirs(name);
     return (int)uid;
 }
 

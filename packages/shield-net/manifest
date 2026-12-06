@@ -1,0 +1,9 @@
+name=shield-net
+version=1.0.@BUILD@
+title=Rede
+author=Shield OS Team
+license=MIT
+description=Gerenciamento de rede: estado da conexão, acesso de cada aplicativo, uso de dados e firewall
+relocatable=no
+title.en=Network
+description.en=Network management: connection status, access of each app, data usage and firewall
