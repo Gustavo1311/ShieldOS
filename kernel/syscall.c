@@ -11,7 +11,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
-#include <sys/stat.h>
 
 /* ---------- permission helpers ---------- */
 
@@ -918,16 +917,25 @@ int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total))
 
 void sys_tor_stop(void) { hal_tor_stop(); }
 
+/* the HAL keeps the file (Android closes it at the end), so the size comes from the progress */
+static __thread int (*t_dl_step)(long done, long total);
+static __thread long t_dl_done;
+
+static int dl_step(long done, long total) {
+    if (done > t_dl_done) t_dl_done = done;
+    return t_dl_step ? t_dl_step(done, total) : 1;
+}
+
 int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n) {
     int h, r;
     if (!url) return -EINVAL;
     if ((r = security_download_check(url, tor > 0)) < 0) return r;
     if ((h = ksession_host_fd(fd)) < 0) return h;
-    r = hal_download(url, h, tor, step, reply, n);
-    if (r == 0 && reply && strcmp(reply, "ok") == 0) {
-        struct stat st;
-        if (fstat(h, &st) == 0) net_count(proc_self()->pkg, (long long)st.st_size);
-    }
+    t_dl_step = step;
+    t_dl_done = 0;
+    r = hal_download(url, h, tor, dl_step, reply, n);
+    t_dl_step = NULL;
+    if (r == 0 && reply && strcmp(reply, "ok") == 0) net_count(proc_self()->pkg, (long long)t_dl_done);
     return r;
 }
 

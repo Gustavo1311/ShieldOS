@@ -90,7 +90,8 @@ public final class UpdateCenter extends ShellApp {
                 if (f.length < 5) continue;
                 n++;
                 String what = f[1].equals("install") ? T.t("Instalado: versão %s", f[4]) : f[1].equals("update") ? T.t("Atualizado: %s → %s", f[3], f[4])
-                        : f[1].equals("remove") ? T.t("Removido: versão %s", f[3]) : T.t("Sistema atualizado: %s → %s", f[3], f[4]);
+                        : f[1].equals("reinstall") ? T.t("Reinstalado: versão %s", f[4]) : f[1].equals("remove") ? T.t("Removido: versão %s", f[3])
+                        : T.t("Sistema atualizado: %s → %s", f[3], f[4]);
                 long t = 0;
                 try {
                     t = Long.parseLong(f[0]) * 1000;

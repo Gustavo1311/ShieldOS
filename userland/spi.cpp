@@ -298,7 +298,7 @@ bool required(const std::string &name) {
     return false;
 }
 
-// one line per change: time, action (install, update, remove, system), package, old version, new version
+// one line per change: time, action (install, update, reinstall, remove, system), package, old version, new version
 void history(const char *action, const std::string &name, const std::string &old, const std::string &now) {
     std::string data;
     u::read_file(HISTORY, data);
@@ -455,7 +455,7 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
     }
     run_script(name, pkg.manifest.get("postinstall"), prefix);
     sys_audit("spi.install", ("pkg=" + name + " version=" + ver).c_str());
-    history(before.empty() ? "install" : "update", name, before, ver);
+    history(before.empty() ? "install" : before == ver ? "reinstall" : "update", name, before, ver);
     if (!quiet) u::out("spi: %s instalado com sucesso\n", name.c_str());
     return 0;
 }

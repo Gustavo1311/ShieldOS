@@ -90,6 +90,8 @@ int main(int argc, char **argv) {
     check(sh("hdownload x.onion/f && cat f") == 0 && has("hidden"), "onion address");
     check(sh("hdownload --direct x.onion/f -o g") == 1 && has("só funcionam pelo Tor"), "onion address needs Tor");
     check(sh("hdownload --direct https://site.org/go -o d.bin && cat d.bin") == 0 && has("secret") && !has("Tor"), "direct download");
+    check(sh("cat /var/lib/net-usage") == 0 && has("system ") && has("updates "), "the kernel counts what each one downloaded");
+    check(sh("echo x > /var/lib/net-usage") != 0, "only the kernel writes the data usage");
     check(sh("hdownload 'https://a@site.org/x'") == 1 && has("inválido") && sh("hdownload ftp://site.org/x") == 1, "bad addresses");
     check(root_("fw deny bad.org") == 0 && sh("hdownload https://bad.org/x") == 1 && has("bloqueado") && sh("hdownload site.org/evil") == 1 && has("bloqueado"), "sites blocked in the firewall, also through redirects");
     root_("cp /usr/lib/tor/libtor.sig /root/s; echo 00 > /usr/lib/tor/libtor.sig");
