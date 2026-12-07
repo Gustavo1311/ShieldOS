@@ -2,7 +2,7 @@ ATALHOS - KEYBOARD AND MOUSE
 
   With a USB (OTG adapter) or Bluetooth keyboard and mouse:
 
-  Ctrl + Tab               goes back to the previous window
+  Alt + Esc                goes back to the previous window
   Ctrl + W, Alt + F4       closes the window (in the Terminal, only Alt + F4)
   Super                    opens and closes the apps
   Ctrl + Alt + T           opens the Terminal

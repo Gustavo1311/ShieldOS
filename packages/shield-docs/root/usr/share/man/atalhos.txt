@@ -2,7 +2,7 @@ ATALHOS - TECLADO E MOUSE
 
   Com teclado e mouse USB (adaptador OTG) ou Bluetooth:
 
-  Ctrl + Tab               volta para a janela anterior
+  Alt + Esc                volta para a janela anterior
   Ctrl + W, Alt + F4       fecha a janela (no Terminal, so Alt + F4)
   Super                    abre e fecha os aplicativos
   Ctrl + Alt + T           abre o Terminal
