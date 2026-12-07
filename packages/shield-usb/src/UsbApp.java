@@ -103,7 +103,7 @@ public final class UsbApp extends ShellApp {
         Page p = page(T.t("Atalhos de teclado e mouse"));
         push(p);
         String[][] keys = {
-            {"Alt + Tab", T.t("Volta para a janela anterior")},
+            {"Ctrl + Tab", T.t("Volta para a janela anterior")},
             {"Ctrl + W  ·  Alt + F4", T.t("Fecha a janela")},
             {T.t("Tecla Super"), T.t("Abre e fecha os aplicativos")},
             {"Ctrl + Alt + T", T.t("Abre o Terminal")},
