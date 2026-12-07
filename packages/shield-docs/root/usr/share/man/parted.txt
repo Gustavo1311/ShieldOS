@@ -1,0 +1,11 @@
+PARTED - PARTICOES EM UMA LINHA
+
+  sudo parted /dev/vda print
+  sudo parted /dev/vda mklabel gpt            (ou msdos)
+  sudo parted /dev/vda mkpart dados ext4 1MiB 50%
+  sudo parted /dev/vda resizepart 1 80%       (encolher so se os arquivos couberem)
+  sudo parted /dev/vda rm 2
+  sudo parted /dev/vda name 1 fotos           (so GPT)
+  sudo parted /dev/vda set 1 fat              (linux, fat, swap, efi)
+
+  Varios comandos podem ir na mesma linha. -s nao pergunta nada.

@@ -80,6 +80,32 @@ sudo locale en; cat /nada; man fw | head -1; sudo locale pt; cat /nada
 for f in t.tar.gz py.zip; do extract meu/$f > /dev/null; done; cat meu/t/d/oi.txt meu/py/d/oi.txt
 for f in slip.zip slip.tar bomba.zip corta.zip mente.zip; do extract meu/$f; echo "R:$f=$?"; done
 ls / | grep -q invadiu; echo "R:slip=$?"
+sudo disk create d1 64M > /dev/null; lsblk | grep -q "^vda" && echo "R:lsblk=ok"
+sudo parted /dev/vda mklabel gpt mkpart dados ext4 1MiB 9MiB mkpart outra fat32 9MiB 100% > /dev/null
+echo "R:parts=$(sudo fdisk -l /dev/vda | grep -c "^/dev/vda")"
+sudo mkfs.ext4 -L dados /dev/vda1 > /dev/null; blkid /dev/vda1 | grep -q 'LABEL="dados"' && echo "R:blkid=ok"
+ls -l /dev/vda1 | grep -q "^b" && echo "R:blk=ok"
+sudo mkdir -p /mnt/dados; sudo mount /dev/vda1 /mnt/dados; sudo chown teste /mnt/dados
+echo guardado > /mnt/dados/a.txt
+seq 1 20000 > /tmp/k; for i in 1 2 3 4 5 6 7 8 9 10; do cat /tmp/k /tmp/k > /tmp/k2 && mv /tmp/k2 /tmp/k; done
+cp /tmp/k /mnt/dados/grande.txt 2> /dev/null; echo "R:full=$?"
+rm -f /mnt/dados/grande.txt /tmp/k
+sudo parted /dev/vda resizepart 1 2MiB > /dev/null 2>&1; echo "R:busyshrink=$?"
+sudo umount /mnt/dados; sudo mount /dev/vda1 /mnt/dados; echo "R:kept=$(cat /mnt/dados/a.txt)"
+sudo umount /mnt/dados
+disk create x 10M > /dev/null 2>&1; echo "R:diskuser=$?"
+sudo useradd bia > /dev/null
+senha-bia1
+senha-bia1
+echo "Oi bia, From aqui" | mail -s "Ola" bia; echo "R:mailsend=$?"
+echo x | mail -s y ninguem > /dev/null 2>&1; echo "R:mailnouser=$?"
+echo x | mail fulano@gmail.com > /dev/null 2>&1; echo "R:mailext=$?"
+cat /var/mail/bia > /dev/null 2>&1; echo "R:mailother=$?"
+stat /var/mail/bia | grep -q "(0600/" && echo "R:mailmode=ok"
+echo "R:mailaudit=$(sudo grep -c event=mail /var/log/audit.log)"
+echo "Para mim" | mail -s "Eu" teste; mail | grep -q " Eu" && echo "R:maillist=ok"
+mail 1 | grep -q "^Para mim" && echo "R:mailread=ok"
+mail -d 1 > /dev/null; mail | grep -q "Nenhum email" && echo "R:maildel=ok"
 sudo spi remove hello-shield > /dev/null
 exit
 IN
@@ -168,6 +194,23 @@ expect out2.txt "extract: bomba.zip: arquivo grande demais" "decompression bomb 
 expect out2.txt "extract: corta.zip: arquivo corrompido" "truncated zip refused"
 expect out2.txt "R:mente.zip=1" "zip with a fake size refused"
 expect out2.txt "R:slip=1" "nothing written outside the folder"
+expect out2.txt "R:lsblk=ok" "a virtual disk shows up in lsblk"
+expect out2.txt "R:parts=2" "parted makes a GPT table with two partitions"
+expect out2.txt "R:blkid=ok" "mkfs.ext4 sets the label that blkid shows"
+expect out2.txt "R:blk=ok" "partitions are block devices in /dev"
+expect out2.txt "R:full=1" "a partition does not take more than its size"
+expect out2.txt "R:busyshrink=1" "a mounted partition is not resized"
+expect out2.txt "R:kept=guardado" "files stay after unmounting and mounting again"
+expect out2.txt "R:diskuser=1" "only the administrator creates disks"
+expect out2.txt "R:mailsend=0" "local mail is delivered to another account"
+expect out2.txt "R:mailnouser=1" "mail to an account that does not exist is refused"
+expect out2.txt "R:mailext=1" "the mail command sends only to local accounts"
+expect out2.txt "R:mailother=1" "nobody reads the mailbox of another account"
+expect out2.txt "R:mailmode=ok" "the mailbox is only for its owner"
+expect out2.txt "R:mailaudit=[1-9]" "deliveries go to the audit log"
+expect out2.txt "R:maillist=ok" "mail lists the mailbox"
+expect out2.txt "R:mailread=ok" "mail N reads an email"
+expect out2.txt "R:maildel=ok" "mail -d erases an email"
 expect out2.txt "cat: /nada: no such file or directory" "commands in English"
 expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "commands in Portuguese"
 expect out2.txt "OUTGOING FIREWALL" "manual in English"

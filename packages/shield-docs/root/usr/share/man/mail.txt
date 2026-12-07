@@ -1,0 +1,11 @@
+MAIL - EMAIL ENTRE AS CONTAS DESTE SISTEMA
+
+  mail                         lista os seus emails
+  mail 3                       le o email 3
+  mail -d 3                    apaga o email 3
+  echo texto | mail -s "Oi" ana        envia para ana (ana@shield)
+  mail -s "Oi" -c bia ana < carta.txt  com copia para bia
+
+  Cada conta tem a caixa /var/mail/<nome>, que so ela le. Quem entrega e o
+  sistema, que escreve quem enviou: ninguem se passa por outra conta.
+  O app Email mostra os mesmos emails, junto com contas Gmail, Yahoo e outras.

@@ -1,0 +1,11 @@
+MAIL - EMAIL BETWEEN THE ACCOUNTS OF THIS SYSTEM
+
+  mail                         lists your emails
+  mail 3                       reads email 3
+  mail -d 3                    erases email 3
+  echo text | mail -s "Hi" ana         sends to ana (ana@shield)
+  mail -s "Hi" -c bia ana < letter.txt with a copy to bia
+
+  Each account has the mailbox /var/mail/<name>, which only it reads. The
+  system delivers and writes who sent: nobody passes for another account.
+  The Email app shows the same emails, along with Gmail, Yahoo and others.

@@ -1,0 +1,12 @@
+FDISK - TABELA DE PARTICOES
+
+  sudo fdisk -l             mostra as tabelas de todos os discos
+  sudo fdisk /dev/vda       edita a tabela, com comandos de uma letra:
+
+    p  mostra a tabela        n  cria uma particao     d  apaga uma particao
+    t  muda o tipo            l  lista os tipos        F  espaco livre
+    g  nova tabela GPT        o  nova tabela MBR (DOS)
+    w  grava e sai            q  sai sem gravar
+
+  Nada muda ate o w. Tamanhos aceitam +100M, +1G. Particoes montadas
+  nao podem ser apagadas.

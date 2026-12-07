@@ -137,6 +137,8 @@ int sys_getmounts(mount_info_t *out, int max);
 int sys_mount_part(const char *target, const char *dev, const char *backing, uint64_t size, int fat);
 int sys_part_format(const char *backing);
 int sys_blkdevs(const char *list);
+/* local mail: delivers a message to /var/mail/<to> as the kernel (the sender comes from who calls) */
+int sys_mail_send(const char *to, const char *data, size_t len);
 
 /* processes */
 int sys_spawn(const spawn_opts_t *o);

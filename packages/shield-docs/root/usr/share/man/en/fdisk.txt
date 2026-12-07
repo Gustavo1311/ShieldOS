@@ -1,0 +1,12 @@
+FDISK - PARTITION TABLE
+
+  sudo fdisk -l             shows the tables of all disks
+  sudo fdisk /dev/vda       edits the table, with one-letter commands:
+
+    p  print the table        n  new partition         d  delete a partition
+    t  change the type        l  list the types        F  free space
+    g  new GPT table          o  new MBR (DOS) table
+    w  write and exit         q  quit without saving
+
+  Nothing changes until w. Sizes accept +100M, +1G. Mounted partitions
+  cannot be deleted.

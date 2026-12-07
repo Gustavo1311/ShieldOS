@@ -1,0 +1,10 @@
+name=app-mail
+version=1.0.@BUILD@
+title=Email
+author=Shield OS Team
+license=MIT
+description=Email com contas reais (IMAP e SMTP) e mensagens entre as contas deste sistema, com anexos e avisos de email novo
+permissions=net
+relocatable=no
+title.en=Email
+description.en=Email with real accounts (IMAP and SMTP) and messages between the accounts of this system, with attachments and new mail notices

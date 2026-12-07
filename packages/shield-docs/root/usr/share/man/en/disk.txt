@@ -1,0 +1,12 @@
+DISK - VIRTUAL DISKS
+
+  disk                         lists the virtual disks
+  sudo disk create name 64M    creates a disk (-t gpt or -t msdos also makes the table)
+  sudo disk resize name 128M   changes the size (the partitions must fit)
+  sudo disk remove name        erases the disk and the files of its partitions
+
+  Disks are kept in /var/lib/disks and show up as /dev/vda, /dev/vdb...
+  Partitions (/dev/vda1, /dev/vda2...) keep real files and never go beyond
+  their size. The Disks app does the same with taps.
+
+  See also: lsblk, fdisk, parted, mkfs, mount, fsck.

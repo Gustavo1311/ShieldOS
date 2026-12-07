@@ -1,0 +1,11 @@
+MKFS - FORMAT A PARTITION
+
+  sudo mkfs.ext4 -L data /dev/vda1      ext4: with owner and permissions
+  sudo mkfs.fat -L PEN /dev/vda2        FAT32: no permissions, files up to 4 GB
+  sudo mkfs -t ext4 /dev/vda1
+
+  Formatting erases all the files of the partition. -F does not ask.
+  Then: sudo mount /dev/vda1 /mnt/data (or LABEL=data, UUID=...).
+  To mount at start, add a line to /etc/fstab:
+    LABEL=data  /mnt/data  auto  defaults
+  sudo fsck /dev/vda1 checks the usage and the permissions.

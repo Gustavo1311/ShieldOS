@@ -1,0 +1,8 @@
+LSBLK - DISCOS E PARTICOES
+
+  lsblk        arvore de discos e particoes, com tamanho e onde estao montadas
+  lsblk -f     mostra formato, rotulo e UUID
+  lsblk -b     tamanhos em bytes
+  lsblk -P     uma linha por item, CHAVE="valor" (para programas)
+
+  blkid        formato, rotulo e UUID de cada particao

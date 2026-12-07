@@ -1,0 +1,12 @@
+DISK - DISCOS VIRTUAIS
+
+  disk                         lista os discos virtuais
+  sudo disk create nome 64M    cria um disco (-t gpt ou -t msdos ja cria a tabela)
+  sudo disk resize nome 128M   muda o tamanho (as particoes precisam caber)
+  sudo disk remove nome        apaga o disco e os arquivos das particoes
+
+  Os discos ficam em /var/lib/disks e aparecem como /dev/vda, /dev/vdb...
+  As particoes (/dev/vda1, /dev/vda2...) guardam arquivos de verdade e
+  nunca passam do tamanho que tem. O app Discos faz o mesmo com toques.
+
+  Veja tambem: lsblk, fdisk, parted, mkfs, mount, fsck.

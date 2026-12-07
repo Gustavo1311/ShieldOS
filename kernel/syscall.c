@@ -11,6 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <time.h>
+#include <sys/stat.h>
 
 /* ---------- permission helpers ---------- */
 
@@ -637,6 +639,70 @@ int sys_part_format(const char *backing) {
     r = partfs_wipe(root, rel);
     if (r == 0) audit_log("mkfs", "data=%s", data);
     return r;
+}
+
+/* ---------- local mail ----------
+ * Delivers a message to /var/mail/<to> (mbox), which only its owner reads. The kernel writes the envelope line
+ * itself ("From <who sent> <date>"), so nobody can pretend to be someone else, and escapes the lines of the
+ * body that would look like the start of another message.
+ */
+#define MAIL_MAX (10 * 1024 * 1024)
+#define MAILBOX_MAX (200LL * 1024 * 1024)
+static pthread_mutex_t mail_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int sys_mail_send(const char *to, const char *data, size_t len) {
+    kproc_t *p = proc_self();
+    kpasswd_t dest, me;
+    char rel[KPATH], hp[KPATH * 2], head[512], when[64];
+    struct stat st;
+    size_t i, start;
+    time_t now = time(NULL);
+    struct tm tm;
+    FILE *f;
+    const char *c;
+    int created;
+    if (!to || !data) return -EINVAL;
+    for (c = to; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-' || *c == '.')) return -EINVAL;
+    if (!*to || strlen(to) > 32) return -EINVAL;
+    if (len > MAIL_MAX) return -EFBIG;
+    if (user_by_name(to, &dest) < 0 || dest.uid == 0) return -ENOENT;
+    if (user_by_uid(p->uid, &me) < 0) snprintf(me.name, sizeof me.name, "uid%u", p->uid);
+    snprintf(rel, sizeof rel, "/var/mail/%s", to);
+    snprintf(hp, sizeof hp, "%s%s", g_kernel.root, rel);
+    pthread_mutex_lock(&mail_lock);
+    created = stat(hp, &st) != 0;
+    if (!created && (long long)st.st_size + (long long)len > MAILBOX_MAX) {
+        pthread_mutex_unlock(&mail_lock);
+        return -ENOSPC;
+    }
+    f = fopen(hp, "ab");
+    if (!f) {
+        int e = -errno;
+        pthread_mutex_unlock(&mail_lock);
+        return e;
+    }
+    gmtime_r(&now, &tm);
+    strftime(when, sizeof when, "%a %b %e %H:%M:%S %Y", &tm);
+    snprintf(head, sizeof head, "From %s@shield %s\n", me.name, when);
+    fputs(head, f);
+    for (i = 0, start = 0; i <= len; i++) {
+        if (i == len || data[i] == '\n') {
+            const char *line = data + start;
+            size_t n = i - start, k = 0;
+            while (k < n && line[k] == '>') k++;
+            if (n - k >= 5 && memcmp(line + k, "From ", 5) == 0) fputc('>', f);
+            fwrite(line, 1, n, f);
+            if (i < len || n > 0) fputc('\n', f);
+            start = i + 1;
+        }
+    }
+    fputc('\n', f);
+    fclose(f);
+    if (created) perm_set(rel, dest.uid, dest.gid, 0600);
+    pthread_mutex_unlock(&mail_lock);
+    audit_log("mail", "from=%s to=%s bytes=%zu", me.name, to, len);
+    return 0;
 }
 
 int sys_blkdevs(const char *list) {

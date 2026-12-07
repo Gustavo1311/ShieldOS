@@ -1,0 +1,11 @@
+name=Email
+icon=mail
+color=3584E4
+package=app-mail
+class=com.shield.app.ui.apps.mail.MailApp
+module=mail
+module.class=com.shield.app.ui.apps.mail.MailWatch
+hidden=no
+api=3
+order=6
+name.en=Email

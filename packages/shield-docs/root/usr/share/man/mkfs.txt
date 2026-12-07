@@ -1,0 +1,11 @@
+MKFS - FORMATAR UMA PARTICAO
+
+  sudo mkfs.ext4 -L dados /dev/vda1     ext4: com dono e permissoes
+  sudo mkfs.fat -L PEN /dev/vda2        FAT32: sem permissoes, arquivos ate 4 GB
+  sudo mkfs -t ext4 /dev/vda1
+
+  Formatar apaga todos os arquivos da particao. -F nao pergunta.
+  Depois: sudo mount /dev/vda1 /mnt/dados (ou LABEL=dados, UUID=...).
+  Para montar no inicio, ponha uma linha em /etc/fstab:
+    LABEL=dados  /mnt/dados  auto  defaults
+  sudo fsck /dev/vda1 confere o uso e as permissoes.

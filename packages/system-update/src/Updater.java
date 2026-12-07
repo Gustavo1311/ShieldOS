@@ -91,14 +91,7 @@ public final class Updater implements Modules.Update {
     }
 
     /** The network switch and the firewall decide for Shield App too. */
-    private static boolean netAllowed() {
-        if (!Session.now("read", "/sys/kernel/privacy").text().contains("net=on")) return false;
-        for (String l : Session.now("read", "/etc/firewall.rules").text().split("\n")) {
-            String[] w = l.trim().split("\\s+");
-            if (w.length == 2 && w[0].equals("deny") && (w[1].equals("github.com") || w[1].equals("*.github.com") || w[1].equals("*"))) return false;
-        }
-        return true;
-    }
+    private static boolean netAllowed() { return com.shield.app.ui.Net.allowed("github.com", null) && com.shield.app.ui.Net.allowed("api.github.com", null); }
 
     @Override
     public void check(Runnable done) {

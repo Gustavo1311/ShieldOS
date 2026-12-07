@@ -45,6 +45,7 @@ public final class NotifySettings extends ShellApp {
         ids.add("gallery");
         ids.add("files");
         ids.add("shield-usb");
+        ids.add("mail");
         ids.addAll(n.apps());
         Ui.Group apps = new Ui.Group(c, T.t("Aplicativos"), T.t("Desligado, o aplicativo não consegue avisar nada."));
         int shown = 0;

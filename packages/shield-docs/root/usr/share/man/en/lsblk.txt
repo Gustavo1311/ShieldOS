@@ -1,0 +1,8 @@
+LSBLK - DISKS AND PARTITIONS
+
+  lsblk        tree of disks and partitions, with size and where they are mounted
+  lsblk -f     shows format, label and UUID
+  lsblk -b     sizes in bytes
+  lsblk -P     one line per item, KEY="value" (for programs)
+
+  blkid        format, label and UUID of each partition
