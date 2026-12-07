@@ -474,7 +474,9 @@ public final class MailApp extends ShellApp {
         String sig = store.settings.get("signature");
         if (orig != null && how != null && draft == null) {
             String kind = how.substring(0, how.indexOf(':'));
-            String quoteHead = T.t("Em %s, %s escreveu:", orig.date, orig.from);
+            long sentAt = Mime.time(orig.date);
+            String when = sentAt > 0 ? DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new java.util.Date(sentAt)) : orig.date;
+            String quoteHead = T.t("Em %s, %s escreveu:", when, orig.from);
             if (kind.equals("fwd")) {
                 d.subject = orig.subject.matches("(?i)^(fwd?|enc):.*") ? orig.subject : "Fwd: " + orig.subject;
                 d.text = "\n\n---------- " + T.t("Mensagem encaminhada") + " ----------\n" + T.t("De: %s", orig.from) + "\n" + T.t("Data: %s", orig.date) + "\n"
