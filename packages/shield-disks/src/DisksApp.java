@@ -595,5 +595,6 @@ public final class DisksApp extends ShellApp {
         p.body(sv);
         push(p);
         sv.requestFocus();
+        shell.hideKeyboard();  // still open from the password or the name asked before
     }
 }
