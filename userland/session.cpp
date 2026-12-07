@@ -359,7 +359,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
             st.type = e.type;
             sys_stat(u::join(arg(1), e.name).c_str(), &st);
             field(out, e.name);
-            field(out, e.type == KT_DIR ? "d" : e.type == KT_CHR ? "c" : "f");
+            field(out, e.type == KT_DIR ? "d" : e.type == KT_CHR || e.type == KT_BLK ? "c" : "f");
             field(out, std::to_string((unsigned long long)st.size));
             field(out, std::to_string((long long)st.mtime));
             field(out, u::mode_string(st.type, st.mode) + " " + u::username(st.uid));
@@ -370,7 +370,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         kstat_t st;
         int r = sys_stat(arg(1).c_str(), &st);
         if (r < 0) return r;
-        if (st.type == KT_CHR) return -EINVAL;  // endless devices (/dev/zero)
+        if (st.type == KT_CHR || st.type == KT_BLK) return -EINVAL;  // endless devices (/dev/zero)
         if (st.size > 4u * 1024 * 1024) return -EFBIG;
         return u::read_file(arg(1), out);
     }

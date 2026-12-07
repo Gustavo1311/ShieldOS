@@ -162,6 +162,49 @@ static const vent_t sys_table[] = {
     {NULL, 0, 0, NULL, NULL, NULL, NULL, 0},
 };
 
+/* ---------- block devices of the virtual disks ----------
+ * The list comes from the disk tool (sys_blkdevs) after every change and at boot. They exist so that lsblk,
+ * mount and ls see /dev/vda, /dev/vda1...; the data is reached by mounting, never by reading the device.
+ */
+#define MAX_BLK 64
+static char blk_names[MAX_BLK][24];
+static int nblk;
+static pthread_mutex_t blk_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static ssize_t blk_read(kfile_t *f, void *buf, size_t n) { (void)f; (void)buf; (void)n; return 0; }
+static const vent_t blk_vent = {"/blk", KT_BLK, 0660, NULL, blk_read, NULL, NULL, 0};
+
+int devfs_set_blk(const char *list) {
+    int n = 0;
+    const char *p = list;
+    pthread_mutex_lock(&blk_lock);
+    while (*p && n < MAX_BLK) {
+        const char *end = p;
+        size_t l = 0;
+        while (*end && *end != '\n') end++;
+        while (p + l < end && p[l] != ' ' && p[l] != '\t') l++;
+        if (l > 0 && l < sizeof blk_names[0] && !memchr(p, '/', l)) {
+            memcpy(blk_names[n], p, l);
+            blk_names[n][l] = 0;
+            n++;
+        }
+        p = *end ? end + 1 : end;
+    }
+    nblk = n;
+    pthread_mutex_unlock(&blk_lock);
+    return 0;
+}
+
+static int is_blk(const vent_t *tab, const char *rel) {
+    int i, found = 0;
+    if (tab != dev_table || rel[0] != '/') return 0;
+    pthread_mutex_lock(&blk_lock);
+    for (i = 0; i < nblk; i++)
+        if (strcmp(blk_names[i], rel + 1) == 0) found = 1;
+    pthread_mutex_unlock(&blk_lock);
+    return found;
+}
+
 /* ---------- generic operations ---------- */
 
 static const vent_t *vfind(const vent_t *tab, const char *rel) {
@@ -185,6 +228,11 @@ static int v_open(mount_t *m, const char *rel, int flags, uint32_t mode, kfile_t
     const vent_t *e = vfind(tab, rel);
     int r;
     (void)mode;
+    if (!e && is_blk(tab, rel)) {
+        if (proc_self()->uid != 0) return -EACCES;
+        f->dev = &blk_vent;
+        return 0;
+    }
     if (!e) return is_vdir(tab, rel) ? -EISDIR : (flags & K_O_CREAT ? -EACCES : -ENOENT);
     if (e->cap) {
         r = security_check_cap(e->cap);
@@ -229,6 +277,11 @@ static int v_stat(mount_t *m, const char *rel, kstat_t *st) {
         st->mode = e->mode;
         return 0;
     }
+    if (is_blk(tab, rel)) {
+        st->type = KT_BLK;
+        st->mode = 0660;
+        return 0;
+    }
     if (is_vdir(tab, rel)) {
         st->type = KT_DIR;
         st->mode = 0755;
@@ -265,7 +318,17 @@ static int v_readdir(mount_t *m, const char *rel, readdir_cb cb, void *ctx) {
             if (strcmp(seen[j], name) == 0) dup = 1;
         if (dup || nseen >= 64) continue;
         snprintf(seen[nseen++], 64, "%s", name);
-        if (cb(ctx, name, type)) break;
+        if (cb(ctx, name, type)) return 0;
+    }
+    if (tab == dev_table && l == 0) {
+        char names[MAX_BLK][24];
+        int k;
+        pthread_mutex_lock(&blk_lock);
+        k = nblk;
+        memcpy(names, blk_names, sizeof names);
+        pthread_mutex_unlock(&blk_lock);
+        for (i = 0; i < k; i++)
+            if (cb(ctx, names[i], KT_BLK)) break;
     }
     return 0;
 }

@@ -412,8 +412,20 @@ int cmd_lsusb(int argc, char **argv) {
     return 0;
 }
 
+int disk_mount(const std::string &dev, const std::string &target);
+int disk_mount_all();
+std::string disk_mountpoint(const std::string &dev);
+
 int cmd_mount(int argc, char **argv) {
-    u::Args a(argc, argv, "t");
+    u::Args a(argc, argv, "to");
+    if (a.has('a')) {  // what /etc/fstab lists
+        if (need_root("mount")) return 1;
+        return disk_mount_all();
+    }
+    if (a.pos.size() >= 2 && (u::starts_with(a.pos[0], "/dev/vd") || u::starts_with(a.pos[0], "UUID=") || u::starts_with(a.pos[0], "LABEL="))) {
+        if (need_root("mount")) return 1;
+        return disk_mount(a.pos[0], a.pos[1]) ? 32 : 0;
+    }
     if (a.pos.empty()) {
         mount_info_t mi[32];
         int n = sys_getmounts(mi, 32);
@@ -436,9 +448,18 @@ int cmd_umount(int argc, char **argv) {
         u::err("uso: umount ponto\n");
         return 2;
     }
-    int r = sys_umount(argv[1]);
+    std::string target = argv[1];
+    if (u::starts_with(target, "/dev/vd")) {  // the device of a virtual disk: where it is mounted
+        target = disk_mountpoint(target);
+        if (target.empty()) {
+            u::err("umount: %s: nao esta montado\n", argv[1]);
+            return 32;
+        }
+    }
+    int r = sys_umount(target.c_str());
     if (r < 0) {
-        u::err("umount: %s: %s\n", argv[1], u::strerr(r).c_str());
+        if (r == -EBUSY) u::err("umount: %s: em uso (feche os arquivos e programas que usam essa pasta)\n", target.c_str());
+        else u::err("umount: %s: %s\n", argv[1], u::strerr(r).c_str());
         return 1;
     }
     return 0;

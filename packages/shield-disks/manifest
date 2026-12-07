@@ -1,0 +1,9 @@
+name=shield-disks
+version=1.0.@BUILD@
+title=Discos
+author=Shield OS Team
+license=MIT
+description=Discos virtuais e partições: cria discos, tabelas GPT e MBR, partições ext4 e FAT32, formata, redimensiona e monta
+relocatable=no
+title.en=Disks
+description.en=Virtual disks and partitions: creates disks, GPT and MBR tables, ext4 and FAT32 partitions, formats, resizes and mounts

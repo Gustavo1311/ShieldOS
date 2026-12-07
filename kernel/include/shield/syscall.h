@@ -21,6 +21,7 @@ extern "C" {
 #define KT_REG 1
 #define KT_DIR 2
 #define KT_CHR 3
+#define KT_BLK 4
 
 typedef struct {
     int type;
@@ -131,6 +132,11 @@ int sys_umask(int mask); /* returns the previous one; mask<0 only queries */
 int sys_mount(const char *fstype, const char *target, const char *source);
 int sys_umount(const char *target);
 int sys_getmounts(mount_info_t *out, int max);
+/* virtual disks (root only): mounts the data folder of a partition with a size limit; erases it (mkfs);
+   names of the block devices in /dev, one "name size" per line */
+int sys_mount_part(const char *target, const char *dev, const char *backing, uint64_t size, int fat);
+int sys_part_format(const char *backing);
+int sys_blkdevs(const char *list);
 
 /* processes */
 int sys_spawn(const spawn_opts_t *o);

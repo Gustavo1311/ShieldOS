@@ -575,6 +575,75 @@ int sys_mount(const char *fstype, const char *target, const char *source) {
     return 0;
 }
 
+/* ---------- virtual disks ---------- */
+
+/* the folder of the data of a partition: only inside /var/lib/disks, in the root */
+static int part_folder(const char *backing, char *abs, mount_t **root, const char **rel) {
+    kstat_t st;
+    int r;
+    if ((r = resolve(backing, abs)) < 0) return r;
+    if (strncmp(abs, "/var/lib/disks/", 15) != 0 || strstr(abs, "/..")) return -EINVAL;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    *root = vfs_lookup(abs, rel);
+    if (!*root || (*root)->ops != &rootfs_ops) return -EINVAL;
+    return 0;
+}
+
+int sys_mount_part(const char *target, const char *dev, const char *backing, uint64_t size, int fat) {
+    kproc_t *p = proc_self();
+    char abs[KPATH], data[KPATH];
+    mount_info_t mi[64];
+    mount_t *root;
+    const char *rel;
+    kstat_t st;
+    void *priv;
+    int r, n, i;
+    if (p->uid != 0) return -EPERM;
+    if (!dev || strncmp(dev, "/dev/", 5) != 0 || size == 0) return -EINVAL;
+    if ((r = part_folder(backing, data, &root, &rel)) < 0) return r;
+    if ((r = resolve(target, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (is_mountpoint(abs)) return -EBUSY;
+    if (strncmp(abs, data, strlen(data)) == 0) return -EINVAL;  /* inside itself */
+    n = vfs_mounts(mi, 64);
+    for (i = 0; i < n; i++)
+        if (strcmp(mi[i].source, dev) == 0) return -EBUSY;  /* already mounted somewhere else */
+    priv = partfs_new(root, rel, size, fat, 0);
+    if (!priv) return -ENOMEM;
+    if (!vfs_mount(abs, fat ? "vfat" : "ext4", dev, &partfs_ops, priv, 0, 0)) {
+        free(priv);
+        return -EBUSY;
+    }
+    audit_log("mount", "type=%s source=%s target=%s", fat ? "vfat" : "ext4", dev, abs);
+    return 0;
+}
+
+int sys_part_format(const char *backing) {
+    char data[KPATH];
+    mount_info_t mi[64];
+    mount_t *root;
+    const char *rel;
+    int r, n, i;
+    if (proc_self()->uid != 0) return -EPERM;
+    if ((r = part_folder(backing, data, &root, &rel)) < 0) return r;
+    n = vfs_mounts(mi, 64);
+    for (i = 0; i < n; i++) {
+        const char *mrel;
+        mount_t *m = vfs_lookup(mi[i].path, &mrel);
+        if (m && strcmp(m->path, mi[i].path) == 0 && m->ops == &partfs_ops && partfs_holds(m, rel)) return -EBUSY;  /* mounted */
+    }
+    r = partfs_wipe(root, rel);
+    if (r == 0) audit_log("mkfs", "data=%s", data);
+    return r;
+}
+
+int sys_blkdevs(const char *list) {
+    if (proc_self()->uid != 0) return -EPERM;
+    return devfs_set_blk(list ? list : "");
+}
+
 int sys_umount(const char *target) {
     kproc_t *p = proc_self();
     char abs[KPATH];
@@ -587,6 +656,7 @@ int sys_umount(const char *target) {
     if (!m || strcmp(m->path, abs) != 0) return -EINVAL;
     if (m->flags & MNT_VIRTUAL || strcmp(abs, "/") == 0) return -EBUSY;
     if (p->uid != 0 && m->owner_uid != p->uid) return -EPERM;
+    if (m->ops == &partfs_ops && partfs_busy(m)) return -EBUSY;  /* files still open */
     r = vfs_umount(abs, 0);
     if (r == 0) audit_log("umount", "target=%s", abs);
     return r;

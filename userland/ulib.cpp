@@ -411,7 +411,7 @@ std::string human_size(uint64_t n) {
 
 std::string mode_string(int type, uint32_t mode) {
     std::string s;
-    s += type == KT_DIR ? 'd' : type == KT_CHR ? 'c' : '-';
+    s += type == KT_DIR ? 'd' : type == KT_CHR ? 'c' : type == KT_BLK ? 'b' : '-';
     const char *rwx = "rwxrwxrwx";
     for (int i = 0; i < 9; i++) s += (mode & (0400 >> i)) ? rwx[i] : '-';
     if (mode & 01000) s[9] = (mode & 1) ? 't' : 'T';

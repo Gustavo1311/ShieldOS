@@ -35,7 +35,7 @@ public final class EditorApp extends ShellApp {
         edit = new EditText(c);
         edit.setGravity(Gravity.TOP | Gravity.START);
         edit.setTypeface(Typeface.MONOSPACE);
-        edit.setTextSize(15);
+        edit.setTextSize(Theme.sp(15));
         edit.setTextColor(Theme.fg());
         edit.setHintTextColor(Theme.dim());
         edit.setHint(T.t("Comece a escrever"));

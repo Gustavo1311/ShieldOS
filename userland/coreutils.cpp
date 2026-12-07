@@ -40,7 +40,7 @@ bool gmatch(const char *p, const char *s) {
 std::string colored_name(const std::string &name, const kstat_t &st, bool color) {
     if (!color) return name;
     if (st.type == KT_DIR) return std::string(C_BOLD C_BLUE) + name + C_RESET;
-    if (st.type == KT_CHR) return std::string(C_YELLOW) + name + C_RESET;
+    if (st.type == KT_CHR || st.type == KT_BLK) return std::string(C_YELLOW) + name + C_RESET;
     if (st.mode & 0111) return std::string(C_BOLD C_GREEN) + name + C_RESET;
     return name;
 }
@@ -885,7 +885,7 @@ int cmd_stat(int argc, char **argv) {
             status = 1;
             continue;
         }
-        const char *t = st.type == KT_DIR ? "diretorio" : st.type == KT_CHR ? "dispositivo" : "arquivo";
+        const char *t = st.type == KT_DIR ? "diretorio" : st.type == KT_CHR ? "dispositivo" : st.type == KT_BLK ? "dispositivo de bloco" : "arquivo";
         u::out("  Arquivo: %s\n  Tipo: %s   Tamanho: %llu\n  Acesso: (%04o/%s)  Dono: %s(%u)  Grupo: %s(%u)\n  Modificado: %s\n",
                argv[i], t, (unsigned long long)st.size, st.mode, u::mode_string(st.type, st.mode).c_str(),
                u::username(st.uid).c_str(), st.uid, u::groupname(st.gid).c_str(), st.gid,

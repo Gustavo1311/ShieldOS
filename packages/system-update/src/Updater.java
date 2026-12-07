@@ -24,7 +24,10 @@ public final class Updater implements Modules.Update {
     private final Shell shell;
     private final List<String[]> available = new ArrayList<>();
     private int apk;
-    private String error, told = "";
+    private String error, told = "", ignored = "", notes = "";
+    private int notesFor;
+    /** The search done when the system starts: it may show the message with the news. */
+    private boolean atStart;
     private long checked;
     private boolean auto = true, loaded, checking;
     private final List<Runnable> waiting = new ArrayList<>();
@@ -40,6 +43,7 @@ public final class Updater implements Modules.Update {
             auto = true;
             checked = 0;
             told = "";
+            ignored = "";
             if (r.ok()) for (String l : r.text().split("\n")) {
                 int eq = l.indexOf('=');
                 if (eq < 0) continue;
@@ -47,11 +51,15 @@ public final class Updater implements Modules.Update {
                 if (k.equals("auto")) auto = !v.equals("0");
                 else if (k.equals("checked")) checked = num(v);
                 else if (k.equals("told")) told = v;
+                else if (k.equals("ignorar")) ignored = v;
             }
             loaded = true;
             Session.call(q -> {
                 list(q);
-                tick();
+                if (auto && !checking) {  // every start: a new version is told with its news right away
+                    atStart = true;
+                    check(null);
+                } else tick();
             }, "run", "", "spi", "list", "updates");
         }, "read", file());
     }
@@ -65,7 +73,7 @@ public final class Updater implements Modules.Update {
     }
 
     private void save() {
-        Session.call(null, "write", file(), "auto=" + (auto ? "1" : "0") + "\nchecked=" + checked + "\ntold=" + told + "\n");
+        Session.call(null, "write", file(), "auto=" + (auto ? "1" : "0") + "\nchecked=" + checked + "\ntold=" + told + "\nignorar=" + ignored + "\n");
     }
 
     @Override
@@ -108,6 +116,7 @@ public final class Updater implements Modules.Update {
                     if (netAllowed()) {
                         int latest = ApkUpdate.latest(shell.getContext());
                         found = latest > ApkUpdate.installed(shell.getContext()) ? latest : 0;
+                        if (found > 0 && found != notesFor) loadNotes(found);
                     }
                 } catch (IOException e) {
                     problem = e.getMessage();
@@ -137,7 +146,12 @@ public final class Updater implements Modules.Update {
             sig.append(',').append(a[0]).append('=').append(a[2]);
             if (a[4].equals("ok")) ready++;
         }
-        if ((apk > 0 || ready > 0) && !sig.toString().equals(told)) {
+        boolean start = atStart;
+        atStart = false;
+        if (start && (apk > 0 || ready > 0) && !sig.toString().equals(ignored)) {
+            told = sig.toString();
+            showNews();
+        } else if ((apk > 0 || ready > 0) && !sig.toString().equals(told)) {
             told = sig.toString();
             int n = ready + (apk > 0 ? 1 : 0);
             shell.notify("update-center", T.t("Atualizações disponíveis"), n == 1 ? T.t("1 atualização pronta para instalar") : T.t("%s atualizações prontas para instalar", n), null);
@@ -146,6 +160,95 @@ public final class Updater implements Modules.Update {
         List<Runnable> w = new ArrayList<>(waiting);
         waiting.clear();
         for (Runnable r : w) r.run();
+    }
+
+    /** The news of a build: saved once downloaded, so they are not asked again. Runs outside the screen thread. */
+    private void loadNotes(int build) {
+        String cache = shell.dataDir(Modules.UPDATE) + "/novidades";
+        Session.Result r = Session.now("read", cache);
+        String text = null;
+        if (r.ok() && r.text().startsWith(build + "\n")) text = r.text().substring(r.text().indexOf('\n') + 1);
+        else {
+            try {
+                text = ApkUpdate.notes(shell.getContext(), build);
+                Session.now("write", cache, build + "\n" + text);
+            } catch (IOException e) {
+                text = null;  // the message goes without the news
+            }
+        }
+        String got = text == null ? "" : String.join("\n", ApkUpdate.news(text, T.lang().equals("en") ? "en" : "pt"));
+        Media.ui(() -> {
+            notesFor = build;
+            notes = got;
+        });
+    }
+
+    @Override public String notes() { return apk > 0 && notesFor == apk ? notes : ""; }
+
+    @Override
+    public void pretend(int build, String text) {
+        apk = build;
+        notesFor = build;
+        notes = String.join("\n", ApkUpdate.news(text, T.lang().equals("en") ? "en" : "pt"));
+        showNews();
+    }
+
+    /** Message "Update available": what is new in Shield App and which packages have a new version. */
+    @Override
+    public void showNews() {
+        android.content.Context c = shell.getContext();
+        List<String[]> ready = new ArrayList<>();
+        for (String[] a : available) if (a[4].equals("ok")) ready.add(a);
+        if (apk == 0 && ready.isEmpty()) return;
+        android.widget.LinearLayout list = com.shield.app.ui.Ui.column(c);
+        String news = notes();
+        if (!news.isEmpty()) {
+            list.addView(com.shield.app.ui.Ui.bold(com.shield.app.ui.Ui.text(c, T.t("Novidades"), 15, com.shield.app.ui.Theme.fg())));
+            for (String item : news.split("\n")) list.addView(bullet(c, item), com.shield.app.ui.Ui.wide(6));
+        }
+        if (!ready.isEmpty()) {
+            android.widget.TextView h = com.shield.app.ui.Ui.bold(com.shield.app.ui.Ui.text(c, T.t("Aplicativos e partes do sistema"), 15, com.shield.app.ui.Theme.fg()));
+            list.addView(h, com.shield.app.ui.Ui.wide(news.isEmpty() ? 0 : 14));
+            for (String[] a : ready) list.addView(bullet(c, (a[3].isEmpty() ? a[0] : a[3]) + "  " + a[1] + " → " + a[2]), com.shield.app.ui.Ui.wide(6));
+        }
+        Capped scroll = new Capped(c, Math.round(c.getResources().getDisplayMetrics().heightPixels * 0.42f));
+        scroll.addView(list);
+        String body = apk > 0 ? T.t("O Shield App build-%s está pronto para instalar.", apk)
+                : ready.size() == 1 ? T.t("1 atualização pronta para instalar") : T.t("%s atualizações prontas para instalar", ready.size());
+        String sig = told;
+        boolean hasApk = apk > 0, hasPkgs = !ready.isEmpty();
+        shell.dialog(T.t("Atualização disponível"), body, scroll)
+                .button(T.t("Atualizar agora"), com.shield.app.ui.Ui.SUGGESTED, () -> {
+                    shell.launch("update-center", null);
+                    if (hasPkgs) install(null, hasApk ? () -> installApk(null) : null);
+                    else installApk(null);
+                })
+                .button(T.t("Mais tarde"), com.shield.app.ui.Ui.FLAT, null)
+                .button(T.t("Ignorar esta versão"), com.shield.app.ui.Ui.FLAT, () -> {
+                    ignored = sig;
+                    save();
+                });
+    }
+
+    private static android.view.View bullet(android.content.Context c, String s) {
+        android.widget.TextView t = com.shield.app.ui.Ui.text(c, "•  " + s, 14, com.shield.app.ui.Theme.dim());
+        t.setGravity(android.view.Gravity.START);
+        return t;
+    }
+
+    /** A list that scrolls inside the message, never taller than max, so the buttons stay in sight. */
+    private static final class Capped extends android.widget.ScrollView {
+        private final int max;
+
+        Capped(android.content.Context c, int max) {
+            super(c);
+            this.max = max;
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST));
+        }
     }
 
     @Override public List<String[]> available() { return new ArrayList<>(available); }

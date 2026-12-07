@@ -113,6 +113,28 @@ void perm_remove(const char *path) {
     pthread_mutex_unlock(&plock);
 }
 
+/* removes an entry and everything under it */
+void perm_drop(const char *prefix) {
+    size_t fl = strlen(prefix);
+    int i;
+    pent_t *e;
+    pthread_mutex_lock(&plock);
+    for (i = 0; i < PBUCKETS; i++) {
+        pent_t **pp = &tab[i];
+        while ((e = *pp)) {
+            if (strcmp(e->path, prefix) == 0 || (strncmp(e->path, prefix, fl) == 0 && e->path[fl] == '/')) {
+                *pp = e->next;
+                free(e->path);
+                free(e);
+            } else {
+                pp = &e->next;
+            }
+        }
+    }
+    dirty = 1;
+    pthread_mutex_unlock(&plock);
+}
+
 void perm_rename(const char *from, const char *to) {
     size_t fl = strlen(from);
     int i;

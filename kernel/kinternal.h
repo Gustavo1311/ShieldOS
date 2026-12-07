@@ -138,6 +138,7 @@ int perm_get(const char *path, uint32_t *uid, uint32_t *gid, uint32_t *mode);
 void perm_set(const char *path, uint32_t uid, uint32_t gid, uint32_t mode);
 void perm_remove(const char *path);
 void perm_rename(const char *from, const char *to);
+void perm_drop(const char *prefix);
 void perm_flush(void);
 
 /* vfs.c */
@@ -156,6 +157,12 @@ int vfs_read_all(const char *abs, char **out, size_t *len); /* without checking 
 
 /* backends */
 extern const fs_ops_t rootfs_ops;
+extern const fs_ops_t partfs_ops;
+void *partfs_new(mount_t *root, const char *rel, uint64_t quota, int fat, uint32_t owner);
+int partfs_busy(mount_t *m);
+int partfs_holds(mount_t *m, const char *rel);
+int partfs_wipe(mount_t *root, const char *rel);
+int devfs_set_blk(const char *list);
 extern const fs_ops_t tmpfs_ops;
 extern const fs_ops_t procfs_ops;
 extern const fs_ops_t devfs_ops;

@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
                           "/etc/spi/trusted.d", "/etc/spi/perms", "/etc/shield", "/home", "/lib", "/mnt", "/opt",
                           "/proc", "/root", "/run", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/share", "/usr/lib/apps", "/usr/share/applications",
                           "/var", "/var/cache", "/var/cache/spi", "/var/lib", "/var/lib/spi", "/var/lib/spi/installed",
-                          "/var/lib/lastlog", "/var/log", "/var/tmp", "/data", "/data/System", "/data/user", nullptr};
+                          "/var/lib/lastlog", "/var/lib/disks", "/var/mail", "/var/log", "/var/tmp", "/data", "/data/System", "/data/user", nullptr};
     for (int i = 0; dirs[i]; i++)
         if (!fs.count(dirs[i])) add_dir(dirs[i]);
 
@@ -230,6 +230,7 @@ int main(int argc, char **argv) {
         {"/var/lib/lastlog", 0700}, {"/sbin/init", 0700}, {"/sbin/login", 0700},   {"/boot/kernel.cfg", 0644},
         {"/var/log/audit.log", 0600}, {"/var/log/boot.log", 0600}, {"/etc/spi/spi.conf", 0644},
         {"/data", 0711},       {"/data/System", 0711},     {"/data/user", 0711},
+        {"/var/mail", 0755},   {"/var/lib/disks", 0755},
     };
     for (auto &kv : special)
         if (fs.count(kv.first)) fs[kv.first].mode = kv.second;

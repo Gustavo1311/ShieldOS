@@ -56,7 +56,7 @@ public final class Overview extends LinearLayout implements Modules.Home {
         search.setHint(T.t("Buscar aplicativos"));
         search.setContentDescription(T.t("Buscar aplicativos"));
         search.setSingleLine(true);
-        search.setTextSize(16);
+        search.setTextSize(Theme.sp(16));
         search.setTextColor(Color.WHITE);
         search.setHintTextColor(0xCCFFFFFF);
         search.setGravity(Gravity.CENTER);
@@ -343,7 +343,9 @@ public final class Overview extends LinearLayout implements Modules.Home {
 
     private View tile(Context c, Shell.Entry e, Shelf shelf) {
         LinearLayout l = Ui.column(c);
-        l.setGravity(Gravity.CENTER);
+        // icons of a row on the same line: the cell starts at the top and the name always takes two lines
+        l.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        l.setPadding(0, Ui.dp(10), 0, 0);
         if (e == null) {  // space opened by the drag
             View gap = new View(c);
             gap.setBackground(Ui.round(0x33FFFFFF, 16));
@@ -354,8 +356,8 @@ public final class Overview extends LinearLayout implements Modules.Home {
         i.setImageDrawable(new AppIcon(c, e.icon, e.color));
         l.addView(i, new LayoutParams(Ui.dp(58), Ui.dp(58)));
         TextView t = Ui.text(c, e.name, 13, Color.WHITE);
-        t.setGravity(Gravity.CENTER);
-        t.setMaxLines(2);
+        t.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        t.setLines(2);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setShadowLayer(4, 0, 1, 0x99000000);
         l.addView(t, Ui.wide(6));

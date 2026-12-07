@@ -71,6 +71,8 @@ public final class UpdateCenter extends ShellApp {
             if (u.apk() > 0)
                 avail.add(Ui.row(c, R.drawable.ic_download, T.t("Shield App build-%s", u.apk()), T.t("Aplicativo novo: o Android pede para você confirmar"),
                         Ui.button(c, T.t("Instalar"), Ui.SUGGESTED, v -> u.installApk(this::fill)), null));
+            if (u.apk() > 0 && !u.notes().isEmpty())
+                avail.add(Ui.nextRow(c, R.drawable.ic_info, T.t("Novidades da build-%s", u.apk()), u.notes().split("\n")[0], v -> u.showNews()));
             for (String[] a : list) {
                 boolean ok = a[4].equals("ok");
                 if (ok) ready++;
@@ -104,7 +106,7 @@ public final class UpdateCenter extends ShellApp {
             }
             if (n == 0) history.add(Ui.row(c, 0, T.t("Nenhuma atualização ainda"), null, null, null));
             Ui.Group options = new Ui.Group(c, null, null)
-                    .add(Ui.switchRow(c, R.drawable.ic_timer, T.t("Procurar automaticamente todo dia"), T.t("Avisa nas notificações. Só instala quando você pedir."), u.auto(), u::auto));
+                    .add(Ui.switchRow(c, R.drawable.ic_timer, T.t("Procurar ao iniciar e todo dia"), T.t("Mostra as novidades quando há versão nova. Só instala quando você pedir."), u.auto(), u::auto));
             main.body(Ui.page(c, top, search, any ? avail : null, all, none, history, options));
         }, "read", "/var/log/spi.history"), "packages");
     }
