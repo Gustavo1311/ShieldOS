@@ -588,7 +588,12 @@ public final class DisksApp extends ShellApp {
             pop();
             cb.done(chosen[0], fs[0], l);
         }));
-        p.body(Ui.page(c, items.toArray(new View[0])));
+        android.widget.ScrollView sv = Ui.page(c, items.toArray(new View[0]));
+        // the keyboard opens only when the size field is touched: it would cover the button
+        sv.setFocusableInTouchMode(true);
+        sv.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        p.body(sv);
         push(p);
+        sv.requestFocus();
     }
 }
