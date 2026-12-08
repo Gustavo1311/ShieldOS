@@ -5,10 +5,14 @@
 // /var/lib/disks/<name>/p<N>. The kernel mounts that folder with a size limit (sys_mount_part): writing past
 // it fails with "no space left", like a full disk. The devices /dev/vda, /dev/vda1... are told to the kernel
 // after every change (sys_blkdevs) and at boot (disk boot, in /etc/init.d).
+//
+// Real drives (pen drives, HDs: /dev/sda...) are spoken to directly by the USB driver of the system, without
+// Android's storage: fdisk, parted and mkfs write their partition table (MBR or GPT) and FAT32 on the drive.
 #include "ulib.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <ctime>
 
 namespace {
@@ -19,9 +23,11 @@ const uint64_t MiB = 1024 * 1024, SECTOR = 512;
 struct Part {
     int num = 0;
     uint64_t start = 0, size = 0;  // bytes
-    std::string type = "linux";    // linux, fat, swap, efi
-    std::string fs;                // "", ext4, vfat
+    std::string type = "linux";    // linux, fat, swap, efi, ntfs, other
+    std::string fs;                // "", ext4, vfat (real drives also exfat, ntfs, ext2/3)
     std::string label, name, uuid;
+    std::string raw, puuid;        // real drives: the type code on the drive and the GUID of the partition
+    uint64_t attrs = 0;
 };
 
 struct Disk {
@@ -30,6 +36,9 @@ struct Disk {
     std::string table;    // "", gpt, msdos
     std::string uuid;
     std::vector<Part> parts;
+    bool real = false;          // a pen drive or HD (sdX)
+    bool fresh = false;         // a new table was made (mklabel): every partition is new
+    std::string model, fs, label;  // real: the name of the drive; a filesystem on the whole drive (no table)
 };
 
 std::string table_path(const std::string &id) { return std::string(DIR_) + "/" + id + ".disk"; }
@@ -43,11 +52,7 @@ std::string new_uuid(bool short_) {
     return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" + h.substr(20, 12);
 }
 
-bool load(const std::string &id, Disk &d) {
-    std::string t;
-    if (u::read_file(table_path(id), t) < 0) return false;
-    d = Disk();
-    d.id = id;
+bool parse_table(const std::string &t, Disk &d) {
     for (auto &ln : u::split(t, '\n')) {
         size_t eq = ln.find('=');
         if (eq == std::string::npos) continue;
@@ -56,6 +61,10 @@ bool load(const std::string &id, Disk &d) {
         else if (k == "size") d.size = strtoull(v.c_str(), nullptr, 10);
         else if (k == "table") d.table = v;
         else if (k == "uuid") d.uuid = v;
+        else if (k == "real") d.real = v == "1";
+        else if (k == "model") d.model = v;
+        else if (k == "fs") d.fs = v;
+        else if (k == "label") d.label = v;
         else if (k == "part") {
             auto f = u::split(v, '\t', false);
             if (f.size() < 8) continue;
@@ -75,14 +84,27 @@ bool load(const std::string &id, Disk &d) {
     return !d.dev.empty() && d.size > 0;
 }
 
+bool load(const std::string &id, Disk &d) {
+    std::string t;
+    if (u::read_file(table_path(id), t) < 0) return false;
+    d = Disk();
+    d.id = id;
+    return parse_table(t, d) && !d.real;
+}
+
+std::string cache_path(const std::string &n);
+
 int save(const Disk &d) {
-    std::string t = "# Shield OS - disco virtual (gerado por disk, fdisk e parted)\n";
+    std::string t = d.real ? "# Shield OS - pen drive ou HD (lido por disk, fdisk e parted)\n" : "# Shield OS - disco virtual (gerado por disk, fdisk e parted)\n";
     t += "dev=" + d.dev + "\nsize=" + std::to_string(d.size) + "\ntable=" + d.table + "\nuuid=" + d.uuid + "\n";
+    if (d.real) t += "real=1\nmodel=" + d.model + "\nfs=" + d.fs + "\nlabel=" + d.label + "\n";
     for (auto &p : d.parts)
         t += "part=" + std::to_string(p.num) + "\t" + std::to_string(p.start) + "\t" + std::to_string(p.size) + "\t" + p.type + "\t" + p.fs + "\t" +
              p.label + "\t" + p.name + "\t" + p.uuid + "\n";
-    int r = u::write_file(table_path(d.id), t, false, 0644);
-    if (r >= 0) sys_chmod(table_path(d.id).c_str(), 0644);  // anyone reads the tables (lsblk); only root changes them
+    std::string path = d.real ? cache_path(d.dev) : table_path(d.id);
+    if (d.real) u::mkdir_p(DIR_, 0755);
+    int r = u::write_file(path, t, false, 0644);
+    if (r >= 0) sys_chmod(path.c_str(), 0644);  // anyone reads the tables (lsblk); only root changes them
     return r;
 }
 
@@ -99,8 +121,558 @@ std::vector<Disk> all() {
     return out;
 }
 
+// ---------- real drives: pen drives and HDs (sys_rawdisk_*, the USB driver of the system) ----------
+//
+// The partition table (MBR or GPT) and the formats are read and written on the drive itself, sector by sector.
+// Only root opens a drive; what it found is kept in /var/lib/disks/<sdX>.usb so that lsblk shows it to everyone.
+
+std::string why_not;  // why the last find_dev failed (empty: not found)
+
+struct Raw {
+    std::string name, id, model;
+    uint64_t sectors = 0;
+    bool open = false;
+};
+
+bool is_real_name(const std::string &n) { return n.size() == 3 && n[0] == 's' && n[1] == 'd' && n[2] >= 'a' && n[2] <= 'z'; }
+
+std::vector<Raw> raw_list() {
+    std::vector<Raw> out;
+    std::vector<char> buf(8192);
+    if (sys_rawdisk_list(buf.data(), buf.size()) < 0) return out;
+    for (auto &ln : u::split(buf.data(), '\n')) {
+        auto f = u::split(ln, '\t', false);
+        if (f.size() < 6 || !is_real_name(f[0])) continue;
+        Raw r;
+        r.name = f[0];
+        r.id = f[1];
+        r.model = f[2];
+        r.sectors = strtoull(f[3].c_str(), nullptr, 10);
+        r.open = f[5] == "1";
+        out.push_back(r);
+    }
+    return out;
+}
+
+uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+uint64_t le64(const uint8_t *p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
+void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
+void put32(uint8_t *p, uint32_t v) { put16(p, v), put16(p + 2, v >> 16); }
+void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)v), put32(p + 4, (uint32_t)(v >> 32)); }
+
+bool raw_rw(const std::string &n, bool w, uint64_t lba, uint64_t count, uint8_t *buf) {
+    while (count) {
+        uint32_t k = (uint32_t)std::min<uint64_t>(count, 2048);
+        if (sys_rawdisk_io(n.c_str(), w, lba, k, buf) < 0) return false;
+        lba += k;
+        count -= k;
+        buf += (size_t)k * 512;
+    }
+    return true;
+}
+
+bool raw_zero(const std::string &n, uint64_t lba, uint64_t count) {
+    std::vector<uint8_t> z(2048 * 512, 0);
+    while (count) {
+        uint32_t k = (uint32_t)std::min<uint64_t>(count, 2048);
+        if (sys_rawdisk_io(n.c_str(), 1, lba, k, z.data()) < 0) return false;
+        lba += k;
+        count -= k;
+    }
+    return true;
+}
+
+uint32_t crc32(const uint8_t *p, size_t n) {
+    static uint32_t t[256];
+    static bool ready;
+    if (!ready) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        ready = true;
+    }
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+// GUIDs are stored with the first three fields little endian
+std::string guid_str(const uint8_t *g) {
+    char b[40];
+    snprintf(b, sizeof b, "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", le32(g), le16(g + 4), le16(g + 6), g[8], g[9], g[10], g[11], g[12], g[13],
+             g[14], g[15]);
+    return b;
+}
+
+bool guid_parse(const std::string &s, uint8_t *g) {
+    std::string h;
+    for (char c : s)
+        if (c != '-') h += c;
+    if (h.size() != 32 || s.size() != 36) return false;
+    uint8_t r[16];
+    for (int i = 0; i < 16; i++) {
+        if (!isxdigit((unsigned char)h[2 * i]) || !isxdigit((unsigned char)h[2 * i + 1])) return false;
+        r[i] = (uint8_t)strtoul(h.substr(2 * i, 2).c_str(), nullptr, 16);
+    }
+    const int order[8] = {3, 2, 1, 0, 5, 4, 7, 6};
+    for (int i = 0; i < 8; i++) g[i] = r[order[i]];
+    memcpy(g + 8, r + 8, 8);
+    return true;
+}
+
+bool zero_guid(const uint8_t *g) {
+    for (int i = 0; i < 16; i++)
+        if (g[i]) return false;
+    return true;
+}
+
+const char *GPT_LINUX = "0fc63daf-8483-4772-8e79-3d69d8477de4", *GPT_DATA = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7",
+           *GPT_SWAP = "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f", *GPT_EFI = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+
+std::string type_of_gpt(const std::string &g) {
+    if (g == GPT_LINUX) return "linux";
+    if (g == GPT_DATA) return "fat";
+    if (g == GPT_SWAP) return "swap";
+    if (g == GPT_EFI) return "efi";
+    return "other";
+}
+
+std::string type_of_mbr(int t) {
+    switch (t) {
+        case 0x83: return "linux";
+        case 0x01: case 0x04: case 0x06: case 0x0b: case 0x0c: case 0x0e: return "fat";
+        case 0x82: return "swap";
+        case 0xef: return "efi";
+        case 0x07: return "ntfs";
+        default: return "other";
+    }
+}
+
+// the code written for a partition: the one it had, unless its type was changed
+std::string gpt_code(const Part &p) {
+    if (!p.raw.empty() && (p.type == "other" || type_of_gpt(p.raw) == p.type || (p.type == "ntfs" && p.raw == GPT_DATA))) return p.raw;
+    if (p.type == "fat" || p.type == "ntfs") return GPT_DATA;
+    if (p.type == "swap") return GPT_SWAP;
+    if (p.type == "efi") return GPT_EFI;
+    return GPT_LINUX;
+}
+
+int mbr_code(const Part &p) {
+    int had = p.raw.size() == 2 ? (int)strtol(p.raw.c_str(), nullptr, 16) : -1;
+    if (had > 0 && (p.type == "other" || type_of_mbr(had) == p.type)) return had;
+    if (p.type == "fat") return 0x0c;
+    if (p.type == "ntfs") return 0x07;
+    if (p.type == "swap") return 0x82;
+    if (p.type == "efi") return 0xef;
+    return 0x83;
+}
+
+std::string hex2(int v) {
+    char b[4];
+    snprintf(b, sizeof b, "%02x", v & 0xFF);
+    return b;
+}
+
+// the filesystem at the start of a piece of the drive: FAT, exFAT, NTFS or ext2/3/4
+void detect_fs(const std::string &n, uint64_t start, uint64_t size, std::string &fs, std::string &label, std::string &uuid) {
+    uint8_t b[2048];
+    fs.clear(), label.clear(), uuid.clear();
+    if (size < sizeof b || !raw_rw(n, false, start / SECTOR, 4, b)) return;
+    auto txt = [&](int off, int len) {
+        std::string s((const char *)b + off, len);
+        while (!s.empty() && (s.back() == ' ' || s.back() == 0)) s.pop_back();
+        return s;
+    };
+    auto serial = [&](int off) { return u::fmt("%04X-%04X", le16(b + off + 2), le16(b + off)); };
+    bool sig = b[510] == 0x55 && b[511] == 0xAA;
+    if (sig && !memcmp(b + 3, "NTFS    ", 8)) {
+        fs = "ntfs";
+        uuid = u::fmt("%016llX", (unsigned long long)le64(b + 72));
+    } else if (sig && !memcmp(b + 3, "EXFAT   ", 8)) {
+        fs = "exfat";
+        uuid = serial(100);
+    } else if (sig && !memcmp(b + 82, "FAT32", 5)) {
+        fs = "vfat";
+        label = txt(71, 11);
+        uuid = serial(67);
+    } else if (sig && (!memcmp(b + 54, "FAT16", 5) || !memcmp(b + 54, "FAT12", 5))) {
+        fs = "vfat";
+        label = txt(43, 11);
+        uuid = serial(39);
+    } else if (le16(b + 1024 + 56) == 0xEF53) {
+        uint32_t compat = le32(b + 1024 + 92), incompat = le32(b + 1024 + 96);
+        fs = incompat & 0x40 ? "ext4" : compat & 4 ? "ext3" : "ext2";
+        label = txt(1024 + 120, 16);
+        uuid = u::hex(b + 1024 + 104, 16);
+        uuid = uuid.substr(0, 8) + "-" + uuid.substr(8, 4) + "-" + uuid.substr(12, 4) + "-" + uuid.substr(16, 4) + "-" + uuid.substr(20);
+    }
+    if (fs == "vfat" && label == "NO NAME") label.clear();
+}
+
+std::string utf16_name(const uint8_t *p, int chars) {
+    std::string s;
+    for (int i = 0; i < chars; i++) {
+        uint32_t c = le16(p + 2 * i);
+        if (!c) break;
+        if (c < 0x80) s += (char)c;
+        else if (c < 0x800) s += (char)(0xC0 | c >> 6), s += (char)(0x80 | (c & 0x3F));
+        else s += (char)(0xE0 | c >> 12), s += (char)(0x80 | ((c >> 6) & 0x3F)), s += (char)(0x80 | (c & 0x3F));
+    }
+    return s;
+}
+
+void put_utf16(uint8_t *p, const std::string &s, int chars) {
+    int k = 0;
+    for (size_t i = 0; i < s.size() && k < chars;) {
+        unsigned char c = (unsigned char)s[i];
+        uint32_t v;
+        if (c < 0x80) v = c, i += 1;
+        else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) v = (c & 0x1F) << 6 | (s[i + 1] & 0x3F), i += 2;
+        else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) v = (c & 0x0F) << 12 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F), i += 3;
+        else v = '?', i += 1;
+        put16(p + 2 * k++, v);
+    }
+}
+
+// a GPT header (at lba) and its entries, if both are whole
+bool gpt_read_at(const std::string &n, uint64_t lba, uint64_t sectors, Disk &d) {
+    uint8_t h[512];
+    if (lba >= sectors || !raw_rw(n, false, lba, 1, h) || memcmp(h, "EFI PART", 8)) return false;
+    uint32_t hs = le32(h + 12);
+    if (hs < 92 || hs > 512) return false;
+    uint8_t c[512];
+    memcpy(c, h, hs);
+    put32(c + 16, 0);
+    if (crc32(c, hs) != le32(h + 16)) return false;
+    uint64_t at = le64(h + 72);
+    uint32_t count = le32(h + 80), esz = le32(h + 84);
+    if (esz < 128 || esz > 1024 || count == 0 || count > 1024 || (uint64_t)count * esz > 1024 * 1024) return false;
+    uint64_t secs = ((uint64_t)count * esz + 511) / 512;
+    if (at + secs > sectors) return false;
+    std::vector<uint8_t> e(secs * 512);
+    if (!raw_rw(n, false, at, secs, e.data()) || crc32(e.data(), (size_t)count * esz) != le32(h + 88)) return false;
+    d.table = "gpt";
+    d.uuid = guid_str(h + 56);
+    d.parts.clear();
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *x = e.data() + (size_t)i * esz;
+        if (zero_guid(x)) continue;
+        uint64_t first = le64(x + 32), last = le64(x + 40);
+        if (last < first || last >= sectors) continue;
+        Part p;
+        p.num = (int)i + 1;
+        p.start = first * SECTOR;
+        p.size = (last - first + 1) * SECTOR;
+        p.raw = guid_str(x);
+        p.type = type_of_gpt(p.raw);
+        p.puuid = guid_str(x + 16);
+        p.attrs = le64(x + 48);
+        p.name = utf16_name(x + 56, 36);
+        d.parts.push_back(p);
+    }
+    return true;
+}
+
+// a FAT, exFAT or NTFS boot sector where the MBR would be: the whole drive is one filesystem
+bool boot_sector(const uint8_t *b) {
+    return (b[0] == 0xEB || b[0] == 0xE9) &&
+           (!memcmp(b + 3, "NTFS    ", 8) || !memcmp(b + 3, "EXFAT   ", 8) || !memcmp(b + 82, "FAT32", 5) || !memcmp(b + 54, "FAT1", 4));
+}
+
+std::string cache_path(const std::string &n) { return std::string(DIR_) + "/" + n + ".usb"; }
+
+std::string raw_error(int r) {
+    if (r == -EACCES) return u::tr("o Android nao deu permissao para usar o dispositivo USB (permita quando ele perguntar)");
+    if (r == -ENOMEDIUM) return u::tr("nao ha midia no leitor (coloque o cartao)");
+    if (r == -EOPNOTSUPP) return u::tr("discos com setores de 4096 bytes ainda nao sao suportados");
+    if (r == -ENODEV) return u::tr("o dispositivo foi removido");
+    if (r == -EPERM) return u::tr("precisa ser root (tente: sudo)");
+    return u::tr("o dispositivo USB nao respondeu (tente conectar de novo)");
+}
+
+int save(const Disk &d);
+
+// opens the drive (the first time Android asks for the permission) and reads its table
+bool open_real(const std::string &n, Disk &d) {
+    uint64_t sectors = 0;
+    uint32_t ss = 0;
+    int r = sys_rawdisk_open(n.c_str(), &sectors, &ss);
+    if (r < 0) {
+        why_not = n + ": " + raw_error(r);
+        return false;
+    }
+    d = Disk();
+    d.real = true;
+    d.id = d.dev = n;
+    d.size = sectors * SECTOR;
+    for (auto &x : raw_list())
+        if (x.name == n) d.model = x.model;
+    uint8_t mbr[512];
+    if (!raw_rw(n, false, 0, 1, mbr)) {
+        why_not = n + ": " + raw_error(-EIO);
+        return false;
+    }
+    if (mbr[510] == 0x55 && mbr[511] == 0xAA) {
+        bool prot = false;
+        for (int i = 0; i < 4; i++) prot |= mbr[446 + 16 * i + 4] == 0xEE;
+        if (prot) {
+            if (!gpt_read_at(n, 1, sectors, d)) gpt_read_at(n, sectors - 1, sectors, d);  // the copy at the end
+        } else if (boot_sector(mbr)) {
+            detect_fs(n, 0, d.size, d.fs, d.label, d.uuid);
+        } else {
+            bool ok = true;
+            std::vector<Part> ps;
+            for (int i = 0; i < 4; i++) {
+                const uint8_t *e = mbr + 446 + 16 * i;
+                uint32_t start = le32(e + 8), count = le32(e + 12);
+                if (e[4] == 0 || count == 0) continue;
+                if (start == 0 || (uint64_t)start + count > sectors) ok = false;
+                Part p;
+                p.num = i + 1;
+                p.start = (uint64_t)start * SECTOR;
+                p.size = (uint64_t)count * SECTOR;
+                p.raw = hex2(e[4]);
+                p.type = type_of_mbr(e[4]);
+                ps.push_back(p);
+            }
+            if (ok) {
+                d.table = "msdos";
+                d.uuid = u::fmt("0x%08x", le32(mbr + 440));
+                d.parts = ps;
+            }
+        }
+    }
+    for (auto &p : d.parts)
+        if (p.type != "swap") detect_fs(n, p.start, p.size, p.fs, p.label, p.uuid);
+    std::sort(d.parts.begin(), d.parts.end(), [](const Part &a, const Part &b) { return a.start < b.start; });
+    save(d);
+    return true;
+}
+
+// writes the table of the drive
+bool write_real(Disk &d, std::string &why) {
+    const std::string &n = d.dev;
+    uint64_t sectors = d.size / SECTOR;
+    std::vector<uint8_t> mbr(512);
+    if (!raw_rw(n, false, 0, 1, mbr.data())) {
+        why = raw_error(-EIO);
+        return false;
+    }
+    if (boot_sector(mbr.data()) || d.table == "gpt") std::fill(mbr.begin(), mbr.end(), 0);  // keeps only a real boot loader
+    std::fill(mbr.begin() + 440, mbr.end(), 0);
+    auto erase_gpt = [&](uint64_t lba) {
+        uint8_t h[512];
+        if (raw_rw(n, false, lba, 1, h) && !memcmp(h, "EFI PART", 8)) raw_zero(n, lba, 1);
+    };
+    bool ok = true;
+    if (d.table == "msdos") {
+        put32(mbr.data() + 440, (uint32_t)strtoul(d.uuid.c_str() + (u::starts_with(d.uuid, "0x") ? 2 : 0), nullptr, 16));
+        for (auto &p : d.parts) {
+            if (p.num < 1 || p.num > 4) continue;
+            uint8_t *e = mbr.data() + 446 + 16 * (p.num - 1);
+            e[1] = 0xFE, e[2] = 0xFF, e[3] = 0xFF, e[5] = 0xFE, e[6] = 0xFF, e[7] = 0xFF;  // LBA only
+            e[4] = (uint8_t)mbr_code(p);
+            put32(e + 8, (uint32_t)(p.start / SECTOR));
+            put32(e + 12, (uint32_t)(p.size / SECTOR));
+        }
+        mbr[510] = 0x55, mbr[511] = 0xAA;
+        ok = raw_rw(n, true, 0, 1, mbr.data());
+        // a GPT left behind would be found again by other systems
+        erase_gpt(1);
+        erase_gpt(sectors - 1);
+    } else if (d.table == "gpt") {
+        uint8_t *e = mbr.data() + 446;
+        e[2] = 0x02, e[4] = 0xEE, e[5] = 0xFF, e[6] = 0xFF, e[7] = 0xFF;
+        put32(e + 8, 1);
+        put32(e + 12, (uint32_t)std::min<uint64_t>(sectors - 1, 0xFFFFFFFFULL));
+        mbr[510] = 0x55, mbr[511] = 0xAA;
+        std::vector<uint8_t> ents(128 * 128, 0);
+        for (auto &p : d.parts) {
+            if (p.num < 1 || p.num > 128) continue;
+            uint8_t *x = ents.data() + (p.num - 1) * 128;
+            if (p.puuid.empty()) p.puuid = new_uuid(false);
+            guid_parse(gpt_code(p), x);
+            guid_parse(p.puuid, x + 16);
+            put64(x + 32, p.start / SECTOR);
+            put64(x + 40, (p.start + p.size) / SECTOR - 1);
+            put64(x + 48, p.attrs);
+            put_utf16(x + 56, p.name, 36);
+        }
+        uint8_t dg[16];
+        if (!guid_parse(d.uuid, dg)) {
+            d.uuid = new_uuid(false);
+            guid_parse(d.uuid, dg);
+        }
+        uint32_t ecrc = crc32(ents.data(), ents.size());
+        auto header = [&](uint64_t self, uint64_t other, uint64_t at) {
+            std::vector<uint8_t> h(512, 0);
+            memcpy(h.data(), "EFI PART", 8);
+            put32(h.data() + 8, 0x00010000);
+            put32(h.data() + 12, 92);
+            put64(h.data() + 24, self);
+            put64(h.data() + 32, other);
+            put64(h.data() + 40, 34);
+            put64(h.data() + 48, sectors - 34);
+            memcpy(h.data() + 56, dg, 16);
+            put64(h.data() + 72, at);
+            put32(h.data() + 80, 128);
+            put32(h.data() + 84, 128);
+            put32(h.data() + 88, ecrc);
+            put32(h.data() + 16, crc32(h.data(), 92));
+            return h;
+        };
+        auto h1 = header(1, sectors - 1, 2), h2 = header(sectors - 1, 1, sectors - 33);
+        ok = raw_rw(n, true, 0, 1, mbr.data()) && raw_rw(n, true, 1, 1, h1.data()) && raw_rw(n, true, 2, 32, ents.data()) &&
+             raw_rw(n, true, sectors - 33, 32, ents.data()) && raw_rw(n, true, sectors - 1, 1, h2.data());
+    }
+    if (!ok) {
+        why = raw_error(-EIO);
+        return false;
+    }
+    d.fs.clear(), d.label.clear();
+    save(d);
+    return true;
+}
+
+// FAT32, or FAT16 when the partition is too small for FAT32 (like mkfs.fat)
+bool fat_format(const std::string &n, const Part &p, const std::string &label, bool &fat16, std::string &uuid, std::string &why) {
+    uint64_t start = p.start / SECTOR, t64 = std::min<uint64_t>(p.size / SECTOR, 0xFFFFFFFFULL);
+    uint32_t total = (uint32_t)t64, spc, rsvd = 32, fatsz, rootsecs = 0, clusters;
+    if (total < 8192) {
+        why = u::tr("FAT precisa de uma particao de pelo menos 4 MiB");
+        return false;
+    }
+    uint64_t bytes = (uint64_t)total * SECTOR;
+    spc = bytes <= 260 * MiB ? 1 : bytes <= 8192 * MiB ? 8 : bytes <= 16384 * MiB ? 16 : bytes <= 32768 * MiB ? 32 : 64;
+    uint32_t t2 = (256 * spc + 2) / 2;
+    fatsz = (uint32_t)(((uint64_t)(total - rsvd) + t2 - 1) / t2);
+    clusters = (total - rsvd - 2 * fatsz) / spc;
+    fat16 = clusters < 65525;
+    if (fat16) {
+        rsvd = 1, rootsecs = 32;
+        for (spc = 1; spc <= 64; spc *= 2) {
+            uint32_t v = 256 * spc + 2;
+            fatsz = (total - rsvd - rootsecs + v - 1) / v;
+            clusters = (total - rsvd - rootsecs - 2 * fatsz) / spc;
+            if (clusters <= 65524) break;
+        }
+        if (clusters < 4085 || clusters > 65524) {
+            why = u::tr("tamanho de particao nao suportado pelo FAT");
+            return false;
+        }
+    }
+    std::string lab = label.empty() ? "NO NAME" : label;
+    lab.resize(11, ' ');
+    uint8_t serial[4];
+    sys_getrandom(serial, sizeof serial);
+    uint8_t bs[512] = {0};
+    bs[0] = 0xEB, bs[1] = fat16 ? 0x3C : 0x58, bs[2] = 0x90;
+    memcpy(bs + 3, "SHIELDOS", 8);
+    put16(bs + 11, 512);
+    bs[13] = (uint8_t)spc;
+    put16(bs + 14, rsvd);
+    bs[16] = 2;
+    put16(bs + 17, fat16 ? 512 : 0);
+    put16(bs + 19, fat16 && total < 65536 ? total : 0);
+    bs[21] = 0xF8;
+    put16(bs + 22, fat16 ? fatsz : 0);
+    put16(bs + 24, 63);
+    put16(bs + 26, 255);
+    put32(bs + 28, (uint32_t)start);
+    put32(bs + 32, fat16 && total < 65536 ? 0 : total);
+    if (fat16) {
+        bs[36] = 0x80, bs[38] = 0x29;
+        memcpy(bs + 39, serial, 4);
+        memcpy(bs + 43, lab.data(), 11);
+        memcpy(bs + 54, "FAT16   ", 8);
+    } else {
+        put32(bs + 36, fatsz);
+        put32(bs + 44, 2);  // the root folder is cluster 2
+        put16(bs + 48, 1);  // FSInfo
+        put16(bs + 50, 6);  // copy of the boot sector
+        bs[64] = 0x80, bs[66] = 0x29;
+        memcpy(bs + 67, serial, 4);
+        memcpy(bs + 71, lab.data(), 11);
+        memcpy(bs + 82, "FAT32   ", 8);
+    }
+    bs[510] = 0x55, bs[511] = 0xAA;
+    uint32_t root = rsvd + 2 * fatsz;
+    bool ok = raw_zero(n, start, root + (fat16 ? rootsecs : spc)) && raw_rw(n, true, start, 1, bs);
+    if (ok && !fat16) {
+        uint8_t fi[512] = {0};
+        put32(fi, 0x41615252);
+        put32(fi + 484, 0x61417272);
+        put32(fi + 488, clusters - 1);
+        put32(fi + 492, 3);
+        put32(fi + 508, 0xAA550000);
+        ok = raw_rw(n, true, start + 1, 1, fi) && raw_rw(n, true, start + 6, 1, bs) && raw_rw(n, true, start + 7, 1, fi);
+    }
+    uint8_t fat[512] = {0};
+    if (fat16) put16(fat, 0xFFF8), put16(fat + 2, 0xFFFF);
+    else put32(fat, 0x0FFFFFF8), put32(fat + 4, 0x0FFFFFFF), put32(fat + 8, 0x0FFFFFFF);
+    ok = ok && raw_rw(n, true, start + rsvd, 1, fat) && raw_rw(n, true, start + rsvd + fatsz, 1, fat);
+    if (ok && !label.empty()) {  // the label is also an entry of the root folder
+        uint8_t dir[512] = {0};
+        memcpy(dir, lab.data(), 11);
+        dir[11] = 0x08;
+        ok = raw_rw(n, true, start + root, 1, dir);
+    }
+    if (!ok) {
+        why = raw_error(-EIO);
+        return false;
+    }
+    uuid = u::fmt("%02X%02X-%02X%02X", serial[3], serial[2], serial[1], serial[0]);
+    return true;
+}
+
+// what root found the last time, while the drive stays taken
+bool cached_real(const Raw &r, Disk &d) {
+    std::string t;
+    if (!r.open || u::read_file(cache_path(r.name), t) < 0) return false;
+    d = Disk();
+    d.id = r.name;
+    return parse_table(t, d) && d.real && d.dev == r.name;
+}
+
+// real drives taken by Shield OS (opened), read again by root
+std::vector<Disk> all_real(bool live) {
+    std::vector<Disk> out;
+    for (auto &r : raw_list()) {
+        Disk d;
+        if (r.open && live && u::is_root() && open_real(r.name, d)) out.push_back(d);
+        else if (cached_real(r, d)) out.push_back(d);
+    }
+    return out;
+}
+
 // "/dev/vda1", "vda1" or "UUID=..." -> disk and partition (part 0 = the whole disk)
 bool find_dev(std::string dev, Disk &d, int &part) {
+    why_not.clear();
+    {
+        std::string n = u::starts_with(dev, "/dev/") ? dev.substr(5) : dev;
+        if (n.size() >= 3 && is_real_name(n.substr(0, 3))) {  // a real drive: root reads it now
+            std::string base = n.substr(0, 3), rest = n.substr(3);
+            for (char ch : rest)
+                if (!isdigit((unsigned char)ch)) return false;
+            bool found = false;
+            if (u::is_root()) found = open_real(base, d);
+            else {
+                for (auto &r : raw_list())
+                    if (r.name == base) found = cached_real(r, d);
+                if (!found) why_not = n + ": " + raw_error(-EPERM);
+            }
+            if (!found) return false;
+            part = rest.empty() ? 0 : atoi(rest.c_str());
+            if (part == 0) return true;
+            for (auto &p : d.parts)
+                if (p.num == part) return true;
+            why_not.clear();
+            return false;
+        }
+    }
     if (u::starts_with(dev, "UUID=") || u::starts_with(dev, "LABEL=")) {
         bool by_uuid = dev[0] == 'U';
         std::string want = dev.substr(by_uuid ? 5 : 6);
@@ -131,6 +703,18 @@ bool find_dev(std::string dev, Disk &d, int &part) {
         }
     }
     return false;
+}
+
+// the message for a device find_dev did not give
+std::string not_found(const std::string &dev, bool disk) {
+    if (!why_not.empty()) return why_not;
+    return u::fmt(disk ? u::tr("%s: disco nao encontrado") : u::tr("%s: dispositivo nao encontrado"), dev.c_str());
+}
+
+// /dev/sda1, sda...: a real drive (never opened just to mount or to look)
+bool real_dev(const std::string &dev) {
+    std::string n = u::starts_with(dev, "/dev/") ? dev.substr(5) : dev;
+    return n.size() >= 3 && is_real_name(n.substr(0, 3));
 }
 
 Part *part_of(Disk &d, int n) {
@@ -175,7 +759,12 @@ uint64_t tree_size(const std::string &p) {
 // tells the kernel which /dev/vd* exist
 void sync_devs() {
     std::string list;
-    for (auto &d : all()) {
+    auto ds = all();
+    for (auto &r : raw_list()) {  // the real drives Shield OS took, as root last read them
+        Disk d;
+        if (cached_real(r, d)) ds.push_back(d);
+    }
+    for (auto &d : ds) {
         list += d.dev + " " + std::to_string(d.size) + "\n";
         for (auto &p : d.parts) list += d.dev + std::to_string(p.num) + " " + std::to_string(p.size) + "\n";
     }
@@ -210,19 +799,25 @@ bool parse_size(const std::string &s0, uint64_t total, uint64_t &out) {
 uint64_t align_up(uint64_t v) { return (v + MiB - 1) / MiB * MiB; }
 uint64_t align_down(uint64_t v) { return v / MiB * MiB; }
 uint64_t first_usable(const Disk &) { return MiB; }
-uint64_t last_usable(const Disk &d) { return d.table == "gpt" ? d.size - MiB : d.size; }  // GPT keeps a copy at the end
+uint64_t last_usable(const Disk &d) {
+    if (d.table == "gpt") return d.size - MiB;  // GPT keeps a copy at the end
+    return d.real ? std::min<uint64_t>(d.size, 0xFFFFFFFFULL * SECTOR) : d.size;  // MBR counts sectors in 32 bits (2 TiB)
+}
 
 std::string type_name(const Disk &d, const std::string &t) {
     bool gpt = d.table == "gpt";
     if (t == "fat") return gpt ? "Microsoft basic data" : "W95 FAT32 (LBA)";
     if (t == "swap") return gpt ? "Linux swap" : "Linux swap / Solaris";
     if (t == "efi") return gpt ? "EFI System" : "EFI (FAT-12/16/32)";
+    if (t == "ntfs") return gpt ? "Microsoft basic data" : "HPFS/NTFS/exFAT";
+    if (t == "other") return u::tr("Desconhecido");
     return gpt ? "Linux filesystem" : "Linux";
 }
 
 std::string type_from(const std::string &s0) {
     std::string s = u::lower(s0);
-    if (s == "c" || s == "b" || s == "fat" || s == "fat32" || s == "vfat" || s == "11" || s == "msdata" || s == "ntfs") return "fat";
+    if (s == "c" || s == "b" || s == "fat" || s == "fat32" || s == "vfat" || s == "11" || s == "msdata") return "fat";
+    if (s == "7" || s == "07" || s == "ntfs" || s == "exfat") return "ntfs";
     if (s == "82" || s == "swap" || s == "linux-swap" || s == "19") return "swap";
     if (s == "ef" || s == "efi" || s == "esp" || s == "1") return "efi";
     if (s == "83" || s == "linux" || s == "20" || s == "ext4" || s == "ext3" || s == "ext2") return "linux";
@@ -269,9 +864,15 @@ bool any_mounted(const Disk &d, int only = 0) {
 void print_table(const Disk &d) {
     u::out(u::tr("Disco /dev/%s: %s, %llu bytes, %llu setores\n"), d.dev.c_str(), sz(d.size).c_str(), (unsigned long long)d.size,
            (unsigned long long)(d.size / SECTOR));
-    u::out(u::tr("Modelo do disco: Shield OS disco virtual (%s)\n"), d.id.c_str());
+    if (d.real) u::out(u::tr("Modelo do disco: %s (USB)\n"), d.model.c_str());
+    else u::out(u::tr("Modelo do disco: Shield OS disco virtual (%s)\n"), d.id.c_str());
+    if (d.table.empty() && !d.fs.empty()) {
+        u::out(u::tr("Sem tabela de particoes: o disco inteiro esta formatado em %s (crie uma tabela com fdisk ou parted mklabel)\n"), d.fs.c_str());
+        return;
+    }
     if (d.table.empty()) {
-        u::out("%s", u::tr("Sem tabela de particoes (crie com: fdisk, parted mklabel ou disk create -t gpt)\n"));
+        u::out("%s", d.real ? u::tr("Sem tabela de particoes (crie com: fdisk ou parted mklabel)\n")
+                            : u::tr("Sem tabela de particoes (crie com: fdisk, parted mklabel ou disk create -t gpt)\n"));
         return;
     }
     std::string tbl = d.table == "gpt" ? "gpt" : "dos";
@@ -311,6 +912,7 @@ std::string free_dev(const std::vector<Disk> &ds) {
 int mount_part(const char *prog, const std::string &dev, const std::string &target, bool quiet = false) {
     Disk d;
     int n;
+    if (real_dev(dev)) return fail(prog, u::tr("os arquivos de pen drives e HDs sao abertos pelo Android: ejete (sudo disk eject) e conecte de novo, depois use Arquivos"));
     if (!find_dev(dev, d, n) || n == 0) return fail(prog, u::fmt(u::tr("%s: dispositivo nao encontrado"), dev.c_str()));
     Part *p = part_of(d, n);
     if (p->fs.empty()) return fail(prog, u::fmt(u::tr("%s: a particao nao esta formatada (use mkfs)"), pdev(d, n).c_str()));
@@ -338,6 +940,7 @@ int mount_all(bool quiet) {
         if (f.size() > 3 && f[3].find("noauto") != std::string::npos) continue;
         Disk d;
         int n;
+        if (real_dev(f[0])) continue;  // pen drives are not mounted by Shield OS
         if (!find_dev(f[0], d, n) || n == 0) {
             if (!quiet) u::err(u::tr("mount: %s: dispositivo nao encontrado\n"), f[0].c_str());
             bad++;
@@ -358,15 +961,45 @@ int cmd_disk(int argc, char **argv) {
     std::string sub = a.pos.empty() ? "list" : a.pos[0];
     if (sub == "list" || sub == "ls") {
         auto ds = all();
-        if (ds.empty()) {
-            u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
+        auto rs = raw_list();
+        if (ds.empty()) u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
+        else {
+            u::out("%-10s %-6s %8s %-6s %s\n", u::tr("NOME"), "DEV", u::tr("TAMANHO"), u::tr("TABELA"), u::tr("PARTICOES"));
+            for (auto &d : ds) {
+                std::string tbl = d.table.empty() ? "-" : d.table;
+                u::out("%-10s %-6s %8s %-6s %d\n", d.id.c_str(), d.dev.c_str(), sz(d.size).c_str(), tbl.c_str(), (int)d.parts.size());
+            }
+        }
+        if (!rs.empty()) {
+            u::out("\n%s", u::tr("Pen drives e HDs:\n"));
+            for (auto &r : rs) {
+                Disk d;
+                if (cached_real(r, d))
+                    u::out("  /dev/%s  %s  %s  %s\n", r.name.c_str(), r.model.c_str(), sz(d.size).c_str(), d.table.empty() ? "-" : d.table.c_str());
+                else u::out(u::tr("  /dev/%s  %s  (livre para o Android; abra com: sudo disk attach %s)\n"), r.name.c_str(), r.model.c_str(), r.name.c_str());
+            }
+        }
+        return 0;
+    }
+    if (sub == "attach" || sub == "eject") {  // takes a real drive from Android, or gives it back
+        if (!u::is_root()) return fail("disk", u::tr("precisa ser root (tente: sudo disk)"));
+        if (a.pos.size() < 2) return fail("disk", u::tr("falta o dispositivo (exemplo: sda)"));
+        std::string n = a.pos[1];
+        if (u::starts_with(n, "/dev/")) n = n.substr(5);
+        if (!is_real_name(n)) return fail("disk", u::fmt(u::tr("%s nao e um pen drive ou HD (exemplo: sda)"), n.c_str()));
+        if (sub == "eject") {
+            int r = sys_rawdisk_close(n.c_str());
+            sys_unlink(cache_path(n).c_str());
+            sync_devs();
+            if (r < 0 && r != -ENODEV) return fail("disk", n + ": " + raw_error(r));
+            u::out(u::tr("/dev/%s liberado. Pode remover o dispositivo, ou desconectar e conectar de novo para o Android abrir.\n"), n.c_str());
             return 0;
         }
-        u::out("%-10s %-6s %8s %-6s %s\n", u::tr("NOME"), "DEV", u::tr("TAMANHO"), u::tr("TABELA"), u::tr("PARTICOES"));
-        for (auto &d : ds) {
-            std::string tbl = d.table.empty() ? "-" : d.table;
-            u::out("%-10s %-6s %8s %-6s %zu\n", d.id.c_str(), d.dev.c_str(), sz(d.size).c_str(), tbl.c_str(), d.parts.size());
-        }
+        Disk d;
+        if (!open_real(n, d)) return fail("disk", why_not);
+        sync_devs();
+        u::out(u::tr("/dev/%s: %s, %s. O Android deixa de usar o dispositivo ate ele ser ejetado (sudo disk eject %s).\n"), n.c_str(), d.model.c_str(),
+               sz(d.size).c_str(), n.c_str());
         return 0;
     }
     if (sub == "boot") {  // at boot (init.d): devices to the kernel and /etc/fstab
@@ -381,14 +1014,14 @@ int cmd_disk(int argc, char **argv) {
         return 0;
     }
     if (sub != "create" && sub != "remove" && sub != "rm" && sub != "resize") {
-        u::err("%s", u::tr("uso: disk [list] | create nome tamanho [-t gpt|msdos] | resize nome tamanho | remove nome [-y]\n"));
+        u::err("%s", u::tr("uso: disk [list] | create nome tamanho [-t gpt|msdos] | resize nome tamanho | remove nome [-y] | attach sdX | eject sdX\n"));
         return 2;
     }
     if (!u::is_root()) return fail("disk", u::tr("precisa ser root (tente: sudo disk)"));
     if (a.pos.size() < 2) return fail("disk", u::tr("falta o nome do disco"));
     std::string id = a.pos[1];
     if (sub == "create") {
-        if (!valid_id(id)) return fail("disk", u::tr("nome invalido: use letras, numeros, - e _"));
+        if (!valid_id(id) || is_real_name(id)) return fail("disk", u::tr("nome invalido: use letras, numeros, - e _"));
         uint64_t size;
         if (a.pos.size() < 3 || !parse_size(a.pos[2], 0, size)) return fail("disk", u::tr("tamanho invalido (exemplos: 64M, 2G)"));
         size = align_down(size);
@@ -418,6 +1051,7 @@ int cmd_disk(int argc, char **argv) {
         return 0;
     }
     Disk d;
+    if (real_dev(id)) return fail("disk", u::tr("pen drives e HDs nao sao apagados nem mudam de tamanho: use fdisk ou parted, e disk eject"));
     if (!load(id, d)) return fail("disk", u::fmt(u::tr("disco nao encontrado: %s"), id.c_str()));
     if (any_mounted(d)) return fail("disk", u::fmt(u::tr("%s tem particoes montadas: desmonte antes (umount)"), id.c_str()));
     if (sub == "resize") {
@@ -448,10 +1082,19 @@ int cmd_lsblk(int argc, char **argv) {
     u::Args a(argc, argv);
     bool full = a.has('f'), pairs = a.has('P'), bytes = a.has('b');
     auto ds = all();
+    std::vector<Raw> idle;  // real drives still with Android
+    for (auto &r : raw_list()) {
+        Disk d;
+        if (cached_real(r, d)) ds.push_back(d);
+        else idle.push_back(r);
+    }
     if (pairs) {  // machine-readable, for the Disks app
+        for (auto &r : idle)
+            u::write_str(1, "NAME=\"" + r.name + "\" DISK=\"" + r.name + "\" TYPE=\"disk\" SIZE=\"0\" TRAN=\"usb\" MODEL=\"" + r.model + "\" OPEN=\"0\"\n");
         for (auto &d : ds) {
+            std::string extra = d.real ? " TRAN=\"usb\" MODEL=\"" + d.model + "\" OPEN=\"1\" FSTYPE=\"" + d.fs + "\" LABEL=\"" + d.label + "\"" : "";
             u::write_str(1, "NAME=\"" + d.dev + "\" DISK=\"" + d.id + "\" TYPE=\"disk\" SIZE=\"" + std::to_string(d.size) + "\" TABLE=\"" + d.table +
-                                "\" UUID=\"" + d.uuid + "\"\n");
+                                "\" UUID=\"" + d.uuid + "\"" + extra + "\n");
             for (auto &p : d.parts) {
                 std::string dev = pdev(d, p.num), mp = mounted_at(dev);
                 uint64_t used = 0;
@@ -468,8 +1111,8 @@ int cmd_lsblk(int argc, char **argv) {
     else u::out("%-10s %9s %-5s %s\n", u::tr("NOME"), u::tr("TAMANHO"), u::tr("TIPO"), u::tr("MONTADO EM"));
     for (auto &d : ds) {
         std::string size = bytes ? std::to_string(d.size) : sz(d.size);
-        if (full) u::out("%-10s %-7s %-12s %-36s\n", d.dev.c_str(), "", "", "");
-        else u::out("%-10s %9s %-5s\n", d.dev.c_str(), size.c_str(), u::tr("disco"));
+        if (full) u::out("%-10s %-7s %-12s %-36s\n", d.dev.c_str(), d.fs.c_str(), d.label.c_str(), d.fs.empty() ? "" : d.uuid.c_str());
+        else u::out("%-10s %9s %-5s%s\n", d.dev.c_str(), size.c_str(), u::tr("disco"), d.real ? ("  " + d.model).c_str() : "");
         for (size_t i = 0; i < d.parts.size(); i++) {
             auto &p = d.parts[i];
             std::string name = std::string(i + 1 == d.parts.size() ? "└─" : "├─") + d.dev + std::to_string(p.num);
@@ -480,7 +1123,11 @@ int cmd_lsblk(int argc, char **argv) {
             else u::out("%s%s %9s %-5s %s\n", name.c_str(), pad.c_str(), ps.c_str(), "part", mp.c_str());
         }
     }
-    if (ds.empty() && !pairs) u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
+    for (auto &r : idle) {
+        if (full) u::out("%-10s\n", r.name.c_str());
+        else u::out(u::tr("%-10s %9s %-5s  %s (com o Android: sudo disk attach %s)\n"), r.name.c_str(), "-", u::tr("disco"), r.model.c_str(), r.name.c_str());
+    }
+    if (ds.empty() && idle.empty() && !pairs) u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
     return 0;
 }
 
@@ -521,6 +1168,22 @@ int add_part(Disk &d, uint64_t start, uint64_t end, const std::string &type, con
 
 // writes the new table: removes the data of the partitions that left, keeps the others
 int commit(const Disk &before, Disk &after, const char *prog) {
+    if (before.real) {
+        // a new partition starts empty: erases what an old one left at its start (like a new disk would be)
+        for (auto &p : after.parts) {
+            bool same = false;
+            for (auto &b : before.parts) same |= !after.fresh && b.num == p.num && b.start == p.start;
+            if (same) continue;
+            if (p.puuid.empty()) p.puuid = p.uuid.size() == 36 ? p.uuid : new_uuid(false);
+            p.fs.clear(), p.label.clear(), p.uuid.clear();
+            if (!raw_zero(after.dev, p.start / SECTOR, std::min<uint64_t>(2048, p.size / SECTOR))) return fail(prog, after.dev + ": " + raw_error(-EIO));
+        }
+        std::string why;
+        if (!write_real(after, why)) return fail(prog, after.dev + ": " + why);
+        sync_devs();
+        sys_audit("disk.table", after.dev.c_str());
+        return 0;
+    }
     for (auto &p : before.parts) {
         Part *q = part_of(after, p.num);
         bool gone = !q || q->start != p.start;
@@ -581,23 +1244,33 @@ int cmd_fdisk(int argc, char **argv) {
     u::Args a(argc, argv);
     if (a.has('l') || a.pos.empty()) {
         auto ds = all();
+        std::vector<Raw> idle;
+        if (a.pos.empty()) {
+            auto rs = all_real(true);
+            ds.insert(ds.end(), rs.begin(), rs.end());
+            for (auto &r : raw_list())
+                if (!r.open) idle.push_back(r);
+        }
         if (!a.pos.empty()) {
             Disk d;
             int n;
-            if (!find_dev(a.pos[0], d, n) || n != 0) return fail("fdisk", u::fmt(u::tr("%s: disco nao encontrado"), a.pos[0].c_str()));
+            if (!find_dev(a.pos[0], d, n) || n != 0) return fail("fdisk", not_found(a.pos[0], true));
             ds = {d};
         }
-        if (ds.empty()) u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
+        if (ds.empty() && idle.empty()) u::out("%s", u::tr("Nenhum disco virtual. Crie um com: sudo disk create nome tamanho\n"));
         for (size_t i = 0; i < ds.size(); i++) {
             if (i) u::out("\n");
             print_table(ds[i]);
         }
+        for (auto &r : idle)
+            u::out(u::tr("%sDisco /dev/%s: %s (USB), com o Android. Para ver as particoes: sudo fdisk -l /dev/%s\n"), ds.empty() ? "" : "\n", r.name.c_str(), r.model.c_str(),
+                   r.name.c_str());
         return 0;
     }
     if (!u::is_root()) return fail("fdisk", u::tr("precisa ser root (tente: sudo fdisk)"));
     Disk before;
     int pn;
-    if (!find_dev(a.pos[0], before, pn) || pn != 0) return fail("fdisk", u::fmt(u::tr("%s: disco nao encontrado"), a.pos[0].c_str()));
+    if (!find_dev(a.pos[0], before, pn) || pn != 0) return fail("fdisk", not_found(a.pos[0], true));
     Disk d = before;
     u::out("%s", u::tr("\nBem-vindo ao fdisk do Shield OS.\nAs mudancas ficam so na memoria ate voce gravar com w.\n\n"));
     if (d.table.empty()) u::out("%s", u::tr("O disco nao tem tabela de particoes. Crie uma com g (GPT) ou o (MBR).\n"));
@@ -614,7 +1287,7 @@ int cmd_fdisk(int argc, char **argv) {
             print_table(d);
             u::out("\n");
         } else if (c == "l") {
-            u::out("%s", d.table == "msdos" ? " 83 Linux\n  c W95 FAT32 (LBA)\n 82 Linux swap / Solaris\n ef EFI (FAT-12/16/32)\n"
+            u::out("%s", d.table == "msdos" ? " 83 Linux\n  c W95 FAT32 (LBA)\n  7 HPFS/NTFS/exFAT\n 82 Linux swap / Solaris\n ef EFI (FAT-12/16/32)\n"
                                             : "  1 EFI System\n 11 Microsoft basic data\n 19 Linux swap\n 20 Linux filesystem\n");
         } else if (c == "F") {
             auto g = gaps(d);
@@ -625,6 +1298,7 @@ int cmd_fdisk(int argc, char **argv) {
         } else if (c == "g" || c == "o") {
             d.table = c == "g" ? "gpt" : "msdos";
             d.parts.clear();
+            d.fresh = true;
             d.uuid = c == "g" ? new_uuid(false) : "0x" + new_uuid(true).substr(0, 4) + new_uuid(true).substr(5, 4);
             u::out(c == "g" ? u::tr("Nova tabela GPT criada (%s).\n") : u::tr("Nova tabela MBR (DOS) criada (%s).\n"), d.uuid.c_str());
         } else if (c == "n") {
@@ -729,7 +1403,7 @@ int cmd_parted(int argc, char **argv) {
     }
     Disk before;
     int pn;
-    if (!find_dev(a.pos[0], before, pn) || pn != 0) return fail("parted", u::fmt(u::tr("%s: disco nao encontrado"), a.pos[0].c_str()));
+    if (!find_dev(a.pos[0], before, pn) || pn != 0) return fail("parted", not_found(a.pos[0], true));
     Disk d = before;
     std::vector<std::string> w(a.pos.begin() + 1, a.pos.end());
     if (w.empty()) w = {"print"};
@@ -753,6 +1427,7 @@ int cmd_parted(int argc, char **argv) {
             if (t != "gpt" && t != "msdos" && t != "dos") return fail("parted", u::tr("tabela invalida: use gpt ou msdos"));
             d.table = t == "gpt" ? "gpt" : "msdos";
             d.parts.clear();
+            d.fresh = true;
             d.uuid = d.table == "gpt" ? new_uuid(false) : "0x" + new_uuid(true).substr(0, 4) + new_uuid(true).substr(5, 4);
             changed = true;
         } else if (c == "mkpart") {
@@ -797,6 +1472,8 @@ int cmd_parted(int argc, char **argv) {
             if (e <= p->start + MiB - 1) return fail("parted", u::tr("a particao precisa ter pelo menos 1 MiB"));
             if (overlaps(d, p->start, e - p->start, n)) return fail("parted", u::tr("o novo fim invade outra particao"));
             if (!mounted_at(pdev(d, n)).empty()) return fail("parted", u::fmt(u::tr("%s esta montado: desmonte antes (umount)"), pdev(d, n).c_str()));
+            if (d.real && !p->fs.empty() && e - p->start != p->size)
+                return fail("parted", u::fmt(u::tr("%s tem um sistema de arquivos %s: num pen drive ou HD o tamanho so muda apagando e criando a particao de novo"), pdev(d, n).c_str(), p->fs.c_str()));
             p->size = e - p->start;
             changed = true;
         } else if (c == "name") {
@@ -841,7 +1518,7 @@ static int mkfs_run(const char *prog, std::string type, int argc, char **argv) {
     if (!u::is_root()) return fail(prog, u::fmt(u::tr("precisa ser root (tente: sudo %s)"), prog));
     Disk d;
     int n;
-    if (!find_dev(a.pos[0], d, n)) return fail(prog, u::fmt(u::tr("%s: dispositivo nao encontrado"), a.pos[0].c_str()));
+    if (!find_dev(a.pos[0], d, n)) return fail(prog, not_found(a.pos[0], false));
     if (n == 0) return fail(prog, u::tr("formate uma particao (por exemplo /dev/vda1), nao o disco inteiro"));
     Part *p = part_of(d, n);
     std::string dev = pdev(d, n);
@@ -851,9 +1528,30 @@ static int mkfs_run(const char *prog, std::string type, int argc, char **argv) {
         if (label.size() > 11) return fail(prog, u::tr("rotulo FAT tem no maximo 11 letras"));
         for (auto &ch : label) ch = (char)toupper((unsigned char)ch);
     } else if (label.size() > 16) return fail(prog, u::tr("rotulo ext4 tem no maximo 16 letras"));
+    if (d.real && type != "vfat") return fail(prog, u::tr("em pen drives e HDs o Shield OS formata em FAT32, que todos os sistemas leem: use mkfs -t vfat"));
     if (!p->fs.empty() && !a.has('F') && !a.has('y') &&
         !u::confirm(u::fmt(u::tr("%s ja tem um sistema de arquivos %s. Apagar tudo e formatar?"), dev.c_str(), p->fs.c_str())))
         return 1;
+    if (d.real) {
+        bool fat16 = false;
+        std::string uuid, why;
+        if (!fat_format(d.dev, *p, label, fat16, uuid, why)) return fail(prog, dev + ": " + why);
+        // the type in the table says FAT too, so that Windows and Android recognize it
+        std::string code = d.table == "gpt" ? std::string(GPT_DATA) : hex2(fat16 ? 0x0e : 0x0c);
+        if (!d.table.empty() && (p->type != "fat" || p->raw != code)) {
+            p->type = "fat";
+            p->raw = code;
+            if (!write_real(d, why)) return fail(prog, dev + ": " + why);
+        }
+        p->fs = "vfat";
+        p->label = label;
+        p->uuid = uuid;
+        save(d);
+        sys_audit("mkfs", dev.c_str());
+        u::out(fat16 ? u::tr("Criando sistema de arquivos FAT16 em %s: %s, UUID %s\n") : u::tr("Criando sistema de arquivos FAT32 em %s: %s, UUID %s\n"), dev.c_str(),
+               sz(p->size).c_str(), uuid.c_str());
+        return 0;
+    }
     std::string data = data_path(d, n);
     u::mkdir_p(data, 0700);
     int r = sys_part_format(data.c_str());
@@ -881,7 +1579,10 @@ int cmd_mkfs(int argc, char **argv) {
 int cmd_blkid(int argc, char **argv) {
     u::Args a(argc, argv);
     int shown = 0;
-    for (auto &d : all())
+    auto ds = all();
+    auto rs = all_real(false);
+    ds.insert(ds.end(), rs.begin(), rs.end());
+    for (auto &d : ds)
         for (auto &p : d.parts) {
             std::string dev = pdev(d, p.num);
             if (!a.pos.empty() && std::find(a.pos.begin(), a.pos.end(), dev) == a.pos.end()) continue;
@@ -890,6 +1591,7 @@ int cmd_blkid(int argc, char **argv) {
             if (!p.label.empty()) l += " LABEL=\"" + p.label + "\"";
             if (!p.fs.empty()) l += " UUID=\"" + p.uuid + "\" TYPE=\"" + p.fs + "\"";
             if (!p.name.empty()) l += " PARTLABEL=\"" + p.name + "\"";
+            if (!p.puuid.empty()) l += " PARTUUID=\"" + p.puuid + "\"";
             u::write_str(1, l + "\n");
             shown++;
         }
@@ -907,7 +1609,8 @@ int cmd_fsck(int argc, char **argv) {
     if (!u::is_root()) return fail("fsck", u::tr("precisa ser root (tente: sudo fsck)"));
     Disk d;
     int n;
-    if (!find_dev(a.pos[0], d, n) || n == 0) return fail("fsck", u::fmt(u::tr("%s: dispositivo nao encontrado"), a.pos[0].c_str()));
+    if (real_dev(a.pos[0])) return fail("fsck", u::tr("o fsck ainda nao verifica pen drives e HDs: use um computador"));
+    if (!find_dev(a.pos[0], d, n) || n == 0) return fail("fsck", not_found(a.pos[0], false));
     Part *p = part_of(d, n);
     std::string dev = pdev(d, n);
     if (p->fs.empty()) return fail("fsck", u::fmt(u::tr("%s nao tem sistema de arquivos"), dev.c_str()));
@@ -952,6 +1655,6 @@ int disk_mount_all() { return mount_all(false); }
 std::string disk_mountpoint(const std::string &dev) {
     Disk d;
     int n;
-    if (!find_dev(dev, d, n) || n == 0) return "";
+    if (real_dev(dev) || !find_dev(dev, d, n) || n == 0) return "";
     return mounted_at(pdev(d, n));
 }

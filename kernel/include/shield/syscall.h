@@ -137,6 +137,11 @@ int sys_getmounts(mount_info_t *out, int max);
 int sys_mount_part(const char *target, const char *dev, const char *backing, uint64_t size, int fat);
 int sys_part_format(const char *backing);
 int sys_blkdevs(const char *list);
+/* real drives (pen drives, HDs): list for anyone; open, read/write sectors and eject only for root */
+int sys_rawdisk_list(char *buf, size_t n);
+int sys_rawdisk_open(const char *name, uint64_t *sectors, uint32_t *ssize);
+int sys_rawdisk_io(const char *name, int write, uint64_t lba, uint32_t count, void *buf);
+int sys_rawdisk_close(const char *name);
 /* local mail: delivers a message to /var/mail/<to> as the kernel (the sender comes from who calls) */
 int sys_mail_send(const char *to, const char *data, size_t len);
 

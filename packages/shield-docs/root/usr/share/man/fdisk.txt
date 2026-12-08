@@ -10,3 +10,6 @@ FDISK - TABELA DE PARTICOES
 
   Nada muda ate o w. Tamanhos aceitam +100M, +1G. Particoes montadas
   nao podem ser apagadas.
+
+  Pen drives e HDs: sudo fdisk /dev/sda grava a tabela no proprio
+  dispositivo (veja man disk).

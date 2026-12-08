@@ -40,6 +40,10 @@ public final class FilesApp extends ShellApp {
     private final Set<String> picked = new LinkedHashSet<>();
     private List<String[]> rows = new ArrayList<>();
 
+    // the page another app opened (Disks, Vault, a notice): Back from it returns to that app
+    private Page outside;
+    private boolean opening;
+
     public FilesApp(Shell s) { super(s); }
 
     private static String mainLabel(int i) { return new String[] {T.t("Download"), T.t("Mídia"), T.t("Documentos")}[i]; }
@@ -117,6 +121,7 @@ public final class FilesApp extends ShellApp {
     @Override
     public void open(Object arg) {
         String a = String.valueOf(arg);
+        opening = true;
         if (a.startsWith("usb:")) usb(a.substring(4));
         else place(a);
     }
@@ -125,6 +130,8 @@ public final class FilesApp extends ShellApp {
 
     /** Opens a drive; an empty id opens the only one, or asks which. */
     private void usb(String id) {
+        boolean ext = opening;
+        opening = false;
         List<String[]> all = shell.platform.usbVolumes();
         if (all.isEmpty()) {
             shell.toast(T.t("Nenhum pen drive conectado"));
@@ -138,7 +145,10 @@ public final class FilesApp extends ShellApp {
                 String[] u = all.get(i);
                 names[i] = u[1];
                 icons[i] = R.drawable.ic_usb;
-                acts[i] = () -> usb(u[0]);
+                acts[i] = () -> {
+                    opening = ext;
+                    usb(u[0]);
+                };
             }
             shell.menu(T.t("Pen drives"), names, icons, acts);
             return;
@@ -148,7 +158,10 @@ public final class FilesApp extends ShellApp {
         String label = vol[1];
         shell.platform.usbAccess(vol[0], tree -> {
             if (tree == null) shell.toast(T.t("Sem acesso ao pen drive. Permita quando o Android perguntar."));
-            else usbFolder(tree, null, label);
+            else {
+                opening = ext;
+                usbFolder(tree, null, label);
+            }
         });
     }
 
@@ -156,8 +169,11 @@ public final class FilesApp extends ShellApp {
         Page p = page(title);
         p.title(title, T.t("Pen drive"));
         p.body(Ui.status(c, R.drawable.ic_usb, T.t("Abrindo…"), null));
-        if (doc == null) detail(p);
-        else push(p);
+        if (doc == null) {
+            outside = opening ? p : null;
+            opening = false;
+            detail(p);
+        } else push(p);
         shell.platform.usbList(tree, doc, items -> {
             if (items == null) {
                 p.body(Ui.status(c, R.drawable.ic_usb, T.t("Pen drive indisponível"), T.t("Ele foi removido ou o Android tirou o acesso.")));
@@ -237,6 +253,8 @@ public final class FilesApp extends ShellApp {
         base = at;
         picked.clear();
         list = page("");
+        outside = opening ? list : null;
+        opening = false;
         list.action(R.drawable.ic_folder_new, T.t("Nova pasta"), v -> newFolder());
         list.action(R.drawable.ic_plus, T.t("Adicionar"), v -> addMenu());
         list.onBack = () -> {
@@ -255,6 +273,15 @@ public final class FilesApp extends ShellApp {
         };
         detail(list);
         go(at);
+    }
+
+    @Override
+    public boolean back() {
+        if (outside == null || top() != outside) return super.back();
+        if (outside.onBack != null && outside.onBack.getAsBoolean()) return true;
+        outside = null;
+        pop();
+        return false;  // the Shell goes back to the app that opened this page
     }
 
     private static String parent(String p) {

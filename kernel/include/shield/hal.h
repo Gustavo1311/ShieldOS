@@ -38,6 +38,13 @@ int hal_app_key(char hex[65]);
 int hal_open_window(const char *path);
 int hal_device_secret(uint8_t out[32]);
 void hal_power_event(int state);
+/* real drives (USB pen drives and HDs) through the USB driver of the system itself, not the Android storage.
+ * list: one line per drive: name TAB vid:pid TAB model TAB sectors TAB sector size TAB open (1/0); sizes are 0
+ * until the drive is opened. open asks Android for the USB permission the first time and takes the drive. */
+int hal_raw_list(char *buf, size_t n);
+int hal_raw_open(const char *name, uint64_t *sectors, uint32_t *ssize);
+int hal_raw_io(const char *name, int write, uint64_t lba, uint32_t count, void *buf);
+int hal_raw_close(const char *name);
 
 #ifdef __cplusplus
 }

@@ -256,3 +256,54 @@ int hal_device_secret(uint8_t out[32]) {
 void hal_power_event(int state) {
     (void)state;
 }
+
+/* real drives: the host has none; a file <data>/usb-sda.img plays a pen drive in the tests */
+static int raw_open_now;
+
+static int raw_image(char *path, size_t n, struct stat *st) {
+    snprintf(path, n, "%s/usb-sda.img", g_host_data_dir);
+    return stat(path, st) == 0 && S_ISREG(st->st_mode) ? 0 : -1;
+}
+
+int hal_raw_list(char *buf, size_t n) {
+    char path[4096];
+    struct stat st;
+    if (raw_image(path, sizeof path, &st) < 0) {
+        raw_open_now = 0;
+        if (n) buf[0] = 0;
+        return 0;
+    }
+    if (raw_open_now) snprintf(buf, n, "sda\t0781:5583\tSanDisk Ultra Fit\t%llu\t512\t1\n", (unsigned long long)(st.st_size / 512));
+    else snprintf(buf, n, "sda\t0781:5583\tSanDisk Ultra Fit\t0\t0\t0\n");
+    return 0;
+}
+
+int hal_raw_open(const char *name, uint64_t *sectors, uint32_t *ssize) {
+    char path[4096];
+    struct stat st;
+    if (strcmp(name, "sda") != 0 || raw_image(path, sizeof path, &st) < 0) return -ENODEV;
+    raw_open_now = 1;
+    *sectors = (uint64_t)st.st_size / 512;
+    *ssize = 512;
+    return 0;
+}
+
+int hal_raw_io(const char *name, int write_, uint64_t lba, uint32_t count, void *buf) {
+    char path[4096];
+    struct stat st;
+    ssize_t r;
+    int fd;
+    if (strcmp(name, "sda") != 0 || !raw_open_now || raw_image(path, sizeof path, &st) < 0) return -ENODEV;
+    if ((lba + count) * 512 > (uint64_t)st.st_size) return -EINVAL;
+    fd = open(path, (write_ ? O_RDWR : O_RDONLY) | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    r = write_ ? pwrite(fd, buf, (size_t)count * 512, (off_t)(lba * 512)) : pread(fd, buf, (size_t)count * 512, (off_t)(lba * 512));
+    close(fd);
+    return r == (ssize_t)count * 512 ? 0 : -EIO;
+}
+
+int hal_raw_close(const char *name) {
+    if (strcmp(name, "sda") != 0) return -ENODEV;
+    raw_open_now = 0;
+    return 0;
+}

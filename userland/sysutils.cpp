@@ -422,7 +422,7 @@ int cmd_mount(int argc, char **argv) {
         if (need_root("mount")) return 1;
         return disk_mount_all();
     }
-    if (a.pos.size() >= 2 && (u::starts_with(a.pos[0], "/dev/vd") || u::starts_with(a.pos[0], "UUID=") || u::starts_with(a.pos[0], "LABEL="))) {
+    if (a.pos.size() >= 2 && (u::starts_with(a.pos[0], "/dev/vd") || u::starts_with(a.pos[0], "/dev/sd") || u::starts_with(a.pos[0], "UUID=") || u::starts_with(a.pos[0], "LABEL="))) {
         if (need_root("mount")) return 1;
         return disk_mount(a.pos[0], a.pos[1]) ? 32 : 0;
     }

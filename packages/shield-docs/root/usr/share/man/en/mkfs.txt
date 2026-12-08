@@ -9,3 +9,7 @@ MKFS - FORMAT A PARTITION
   To mount at start, add a line to /etc/fstab:
     LABEL=data  /mnt/data  auto  defaults
   sudo fsck /dev/vda1 checks the usage and the permissions.
+
+  Pen drives and HDs (/dev/sda1...): only FAT (FAT32, or FAT16 on
+  partitions smaller than 64 MiB), which Android, Windows, macOS and Linux read.
+    sudo mkfs.fat -L PENDRIVE /dev/sda1

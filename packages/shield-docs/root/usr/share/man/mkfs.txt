@@ -9,3 +9,7 @@ MKFS - FORMATAR UMA PARTICAO
   Para montar no inicio, ponha uma linha em /etc/fstab:
     LABEL=dados  /mnt/dados  auto  defaults
   sudo fsck /dev/vda1 confere o uso e as permissoes.
+
+  Pen drives e HDs (/dev/sda1...): so FAT (FAT32, ou FAT16 em particoes
+  menores que 64 MiB), que Android, Windows, macOS e Linux leem.
+    sudo mkfs.fat -L PENDRIVE /dev/sda1

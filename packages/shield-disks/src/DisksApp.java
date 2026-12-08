@@ -28,9 +28,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Disks: the virtual disks of Shield OS and their partitions. Everything is done by the commands disk, parted,
- * mkfs, mount and umount (as administrator), so the Terminal and this app always agree. Pen drives are shown
- * only to look at: Android does not let apps partition them.
+ * Disks: the virtual disks of Shield OS, the pen drives and HDs, and their partitions. Everything is done by the
+ * commands disk, parted, mkfs, mount and umount (as administrator), so the Terminal and this app always agree.
+ * Pen drives are partitioned by the USB driver of Shield OS itself, after it takes them from Android.
  */
 public final class DisksApp extends ShellApp {
     private static final long MiB = 1024L * 1024;
@@ -56,8 +56,9 @@ public final class DisksApp extends ShellApp {
     }
 
     static final class Disk {
-        String id, dev, table, uuid;
+        String id, dev, table, uuid, model, fs;
         long size;
+        boolean real, open;  // a pen drive or HD; taken by Shield OS (partitions known)
         final List<Part> parts = new ArrayList<>();
     }
 
@@ -81,6 +82,10 @@ public final class DisksApp extends ShellApp {
                 cur.table = m.get("TABLE");
                 cur.uuid = m.get("UUID");
                 cur.size = num(m.get("SIZE"));
+                cur.real = "usb".equals(m.get("TRAN"));
+                cur.open = !cur.real || "1".equals(m.get("OPEN"));
+                cur.model = m.get("MODEL");
+                cur.fs = m.get("FSTYPE");
                 out.add(cur);
             } else if ("part".equals(m.get("TYPE")) && cur != null) {
                 Part p = new Part();
@@ -109,7 +114,7 @@ public final class DisksApp extends ShellApp {
 
     private static String fsName(String fs) {
         if (fs == null || fs.isEmpty()) return T.t("Sem formato");
-        return fs.equals("vfat") ? "FAT32" : fs;
+        return fs.equals("vfat") ? "FAT" : fs.equals("ntfs") ? "NTFS" : fs.equals("exfat") ? "exFAT" : fs;
     }
 
     private static String tableName(String t) {
@@ -132,25 +137,39 @@ public final class DisksApp extends ShellApp {
     /** Reads everything again and redraws the list and, if open, the disk. */
     private void fill() {
         Session.call(r -> {
-            List<Disk> disks = parse(r.ok() ? r.text() : "");
+            List<Disk> all = parse(r.ok() ? r.text() : ""), disks = new ArrayList<>(), drives = new ArrayList<>();
+            for (Disk d : all) (d.real ? drives : disks).add(d);
             Ui.Group virt = new Ui.Group(c, T.t("Discos virtuais"), T.t("Guardados dentro do Shield OS. As partições guardam arquivos de verdade e podem ser montadas."));
             if (disks.isEmpty()) virt.add(Ui.row(c, R.drawable.ic_disk, T.t("Nenhum disco"), T.t("Toque em + para criar um"), null, v -> newDisk()));
             for (Disk d : disks) {
                 String sub = size(d.size) + "  ·  " + tableName(d.table) + "  ·  " + (d.parts.size() == 1 ? T.t("1 partição") : T.t("%s partições", d.parts.size()));
                 virt.add(Ui.nextRow(c, R.drawable.ic_disk, d.id + "  (/dev/" + d.dev + ")", sub, v -> show(d.id)));
             }
-            Ui.Group pens = new Ui.Group(c, T.t("Pen drives e HDs"), T.t("O Android não deixa os aplicativos particionarem pen drives. Aqui eles aparecem só para consulta."));
-            List<String[]> vols = shell.platform.usbVolumes();
-            if (vols.isEmpty()) pens.add(Ui.row(c, R.drawable.ic_usb, T.t("Nenhum pen drive conectado"), null, null, null));
-            for (String[] v : vols) {
-                long total = num(v[2]), free = num(v[3]);
-                String sub = total > 0 ? T.t("%s livres de %s", size(free), size(total)) : T.t("Tamanho desconhecido");
-                pens.add(Ui.row(c, R.drawable.ic_usb, v[1], sub, null, x -> shell.launch("files", "usb:" + v[0])));
+            Ui.Group pens = new Ui.Group(c, T.t("Pen drives e HDs"), T.t("O Shield OS fala direto com o dispositivo USB para particionar e formatar, sem o Android."));
+            if (drives.isEmpty()) pens.add(Ui.row(c, R.drawable.ic_usb, T.t("Nenhum pen drive conectado"), null, null, null));
+            for (Disk d : drives) {
+                String sub = d.open ? size(d.size) + "  ·  " + tableName(d.table) + "  ·  " + (d.parts.size() == 1 ? T.t("1 partição") : T.t("%s partições", d.parts.size()))
+                        : T.t("Com o Android  ·  toque para gerenciar");
+                pens.add(Ui.nextRow(c, R.drawable.ic_usb, d.model + "  (/dev/" + d.dev + ")", sub, v -> show(d.id)));
             }
-            main.body(Ui.page(c, virt, pens));
+            List<View> groups = new ArrayList<>();
+            groups.add(virt);
+            groups.add(pens);
+            // what Android opened: the files are read in Files (Back comes back here)
+            List<String[]> vols = shell.platform.usbVolumes();
+            if (!vols.isEmpty()) {
+                Ui.Group android = new Ui.Group(c, T.t("Abertos pelo Android"), T.t("Para ver e copiar os arquivos."));
+                for (String[] v : vols) {
+                    long total = num(v[2]), free = num(v[3]);
+                    String sub = total > 0 ? T.t("%s livres de %s", size(free), size(total)) : T.t("Tamanho desconhecido");
+                    android.add(Ui.nextRow(c, R.drawable.ic_folder, v[1], sub, x -> shell.launch("files", "usb:" + v[0])));
+                }
+                groups.add(android);
+            }
+            main.body(Ui.page(c, groups.toArray(new View[0])));
             if (open != null && shown != null) {
                 Disk d = null;
-                for (Disk x : disks) if (x.id.equals(open)) d = x;
+                for (Disk x : all) if (x.id.equals(open)) d = x;
                 if (d == null) {
                     open = null;
                     if (stackSize() > 1) pop();
@@ -225,6 +244,16 @@ public final class DisksApp extends ShellApp {
     private void diskMenu() {
         Disk d = current;
         if (d == null) return;
+        if (d.real) {
+            if (!d.open) {
+                attach(d);
+                return;
+            }
+            shell.menu(d.model, new String[] {T.t("Nova tabela GPT"), T.t("Nova tabela MBR (DOS)"), T.t("Ejetar")},
+                    new int[] {R.drawable.ic_grid, R.drawable.ic_grid, R.drawable.ic_close},
+                    new Runnable[] {() -> newTable(d, "gpt"), () -> newTable(d, "msdos"), () -> eject(d)});
+            return;
+        }
         shell.menu(d.id, new String[] {T.t("Nova tabela GPT"), T.t("Nova tabela MBR (DOS)"), T.t("Mudar o tamanho do disco"), T.t("Apagar o disco")},
                 new int[] {R.drawable.ic_grid, R.drawable.ic_grid, R.drawable.ic_edit, R.drawable.ic_trash},
                 new Runnable[] {() -> newTable(d, "gpt"), () -> newTable(d, "msdos"),
@@ -238,13 +267,25 @@ public final class DisksApp extends ShellApp {
                                 .button(T.t("Cancelar"), Ui.FLAT, null)});
     }
 
+    /** Takes the drive from Android, so that Shield OS reads and writes it directly. */
+    private void attach(Disk d) {
+        shell.dialog(T.t("Gerenciar %s?", d.model), T.t("O Shield OS vai usar o dispositivo direto pelo USB. Enquanto isso o Android deixa de mostrar os arquivos dele; ao terminar, toque em Ejetar e conecte de novo."), null)
+                .button(T.t("Gerenciar"), Ui.SUGGESTED, () -> root(T.t("Para usar o pen drive."), null, "disk", "attach", d.dev))
+                .button(T.t("Cancelar"), Ui.FLAT, null);
+    }
+
+    private void eject(Disk d) {
+        root(T.t("Para ejetar o pen drive."), () -> shell.dialog(T.t("%s ejetado", d.model), T.t("Pode remover o dispositivo. Para o Android abrir os arquivos, desconecte e conecte de novo."), null)
+                .button(T.t("Fechar"), Ui.FLAT, null), "disk", "eject", d.dev);
+    }
+
     private void newTable(Disk d, String kind) {
         Runnable go = () -> root(T.t("Para criar a tabela de partições."), null, "parted", "-s", "/dev/" + d.dev, "mklabel", kind);
-        if (d.parts.isEmpty()) {
+        if (d.parts.isEmpty() && (d.fs == null || d.fs.isEmpty())) {
             go.run();
             return;
         }
-        shell.dialog(T.t("Criar uma tabela nova?"), T.t("Todas as partições de %s e os arquivos delas serão apagados.", d.id), null)
+        shell.dialog(T.t("Criar uma tabela nova?"), T.t("Todas as partições de %s e os arquivos delas serão apagados.", d.real ? d.model : d.id), null)
                 .button(T.t("Apagar e criar"), Ui.DESTRUCTIVE, go)
                 .button(T.t("Cancelar"), Ui.FLAT, null);
     }
@@ -253,9 +294,20 @@ public final class DisksApp extends ShellApp {
     private void draw(Disk d) {
         current = d;
         Page p = shown;
-        p.title(d.id, "/dev/" + d.dev + "  ·  " + size(d.size) + "  ·  " + tableName(d.table));
+        if (d.real && !d.open) {
+            p.title(d.model, "/dev/" + d.dev + "  ·  USB");
+            List<View> items = new ArrayList<>();
+            items.add(Ui.status(c, R.drawable.ic_usb, T.t("Com o Android"), T.t("Para particionar ou formatar, o Shield OS usa o dispositivo direto pelo USB. Enquanto isso o Android deixa de mostrar os arquivos dele.")));
+            items.add(Ui.button(c, T.t("Gerenciar partições"), Ui.SUGGESTED, v -> attach(d)));
+            if (!shell.platform.usbVolumes().isEmpty()) items.add(Ui.button(c, T.t("Abrir em Arquivos"), Ui.FLAT, v -> shell.launch("files", "usb:")));
+            p.body(Ui.page(c, items.toArray(new View[0])));
+            return;
+        }
+        p.title(d.real ? d.model : d.id, "/dev/" + d.dev + "  ·  " + size(d.size) + "  ·  " + tableName(d.table));
         if (d.table == null || d.table.isEmpty()) {
-            p.body(Ui.page(c, Ui.status(c, R.drawable.ic_disk, T.t("Sem tabela de partições"), T.t("Crie uma tabela para poder fazer partições. GPT serve para quase tudo.")),
+            String why = d.fs != null && !d.fs.isEmpty() ? T.t("O dispositivo inteiro está formatado em %s, sem partições. Uma tabela nova apaga tudo.", fsName(d.fs))
+                    : T.t("Crie uma tabela para poder fazer partições. GPT serve para quase tudo.");
+            p.body(Ui.page(c, Ui.status(c, R.drawable.ic_disk, T.t("Sem tabela de partições"), why),
                     Ui.button(c, T.t("Criar tabela GPT"), Ui.SUGGESTED, v -> newTable(d, "gpt")),
                     Ui.button(c, T.t("Criar tabela MBR (DOS)"), Ui.FLAT, v -> newTable(d, "msdos"))));
             return;
@@ -270,7 +322,7 @@ public final class DisksApp extends ShellApp {
         }
         if (last - at >= MiB) pieces.add(new long[] {at, last});
         Bar bar = new Bar(c, d.size);
-        Ui.Group list = new Ui.Group(c, T.t("Partições"), T.t("Toque numa partição para montar, formatar, mudar o tamanho ou apagar."));
+        Ui.Group list = new Ui.Group(c, T.t("Partições"), d.real ? T.t("Toque numa partição para formatar, renomear ou apagar.") : T.t("Toque numa partição para montar, formatar, mudar o tamanho ou apagar."));
         int i = 0;
         for (Object o : pieces) {
             if (o instanceof Part) {
@@ -300,7 +352,10 @@ public final class DisksApp extends ShellApp {
         box.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
         box.addView(legend, Ui.wide(10));
         top.add(box);
-        p.body(Ui.page(c, top, list));
+        if (d.real) {
+            Ui.Group done = new Ui.Group(c, null, T.t("Ao terminar, ejete e conecte de novo para o Android abrir os arquivos.")).add(Ui.row(c, R.drawable.ic_close, T.t("Ejetar"), null, null, v -> eject(d)));
+            p.body(Ui.page(c, top, list, done));
+        } else p.body(Ui.page(c, top, list));
     }
 
     /** The disk drawn as a bar: each partition with its color, free space striped in gray. */
@@ -363,12 +418,16 @@ public final class DisksApp extends ShellApp {
             labels.add(T.t("Desmontar"));
             icons.add(R.drawable.ic_close);
             acts.add(() -> root(T.t("Para desmontar a partição."), () -> shell.toast(T.t("%s desmontada", dev)), "umount", dev));
-        } else if (q.fs != null && !q.fs.isEmpty()) {
+        } else if (q.fs != null && !q.fs.isEmpty() && !d.real) {
             labels.add(T.t("Montar"));
             icons.add(R.drawable.ic_folder);
             acts.add(() -> mount(q));
         }
-        if (!mounted) {
+        if (d.real) {
+            labels.add(T.t("Formatar em FAT32"));
+            icons.add(R.drawable.ic_disk);
+            acts.add(() -> askLabel(q, "vfat", null));
+        } else if (!mounted) {
             labels.add(T.t("Formatar"));
             icons.add(R.drawable.ic_disk);
             acts.add(() -> format(q, null));
@@ -449,6 +508,10 @@ public final class DisksApp extends ShellApp {
     private void newPart(long[] gap) {
         Disk d = current;
         if (d == null) return;
+        if (d.real && !d.open) {
+            attach(d);
+            return;
+        }
         if (d.table == null || d.table.isEmpty()) {
             newTable(d, "gpt");
             return;
@@ -470,6 +533,7 @@ public final class DisksApp extends ShellApp {
             return;
         }
         long[] g = gap;
+        sizeReal = d.real;
         sizePage(T.t("Nova partição"), T.t("Espaço livre: %s", size(g[1] - g[0])), MiB, g[1] - g[0], g[1] - g[0], T.t("Criar"), (bytes, fs, label) -> {
             long start = g[0], end = start + bytes;
             List<String> argv = new ArrayList<>();
@@ -478,7 +542,7 @@ public final class DisksApp extends ShellApp {
             argv.add("/dev/" + d.dev);
             argv.add("mkpart");
             argv.add(label.isEmpty() ? (fs.isEmpty() ? "linux" : fs) : label);
-            argv.add(fs.isEmpty() ? "ext4" : fs);
+            argv.add(fs.isEmpty() ? (d.real ? "fat32" : "ext4") : fs);
             argv.add((start / MiB) + "MiB");
             argv.add((end / MiB) + "MiB");
             int before = d.parts.size();
@@ -498,11 +562,15 @@ public final class DisksApp extends ShellApp {
 
     interface Chosen { void done(long bytes, String fs, String label); }
 
+    private boolean sizeReal;  // the next size page is for a pen drive: FAT32 or nothing
+
     /** Page to choose a size (slider and field) and, for new partitions, the format and the label. */
     private void sizePage(String title, String hint, long min, long max, long start, String action, Chosen cb, boolean withFormat) {
         Page p = page(title);
         long[] chosen = {Math.max(min, Math.min(max, start))};
-        String[] fs = {"ext4"};
+        boolean real = sizeReal;
+        sizeReal = false;
+        String[] fs = {real ? "vfat" : "ext4"};
         TextView value = Ui.bold(Ui.text(c, size(chosen[0]), 22, Theme.fg()));
         value.setGravity(Gravity.CENTER);
         SeekBar seek = new SeekBar(c);
@@ -559,8 +627,9 @@ public final class DisksApp extends ShellApp {
         android.widget.EditText label = Ui.entry(c, T.t("Rótulo"), false);
         if (withFormat) {
             Ui.Group format = new Ui.Group(c, T.t("Formato"), null);
-            String[] keys = {"ext4", "vfat", ""};
-            String[] names = {T.t("ext4 (Linux, com permissões)"), T.t("FAT32 (pen drives, sem permissões)"), T.t("Sem formatar")};
+            String[] keys = real ? new String[] {"vfat", ""} : new String[] {"ext4", "vfat", ""};
+            String[] names = real ? new String[] {T.t("FAT32 (lido por todos os sistemas)"), T.t("Sem formatar")}
+                    : new String[] {T.t("ext4 (Linux, com permissões)"), T.t("FAT32 (pen drives, sem permissões)"), T.t("Sem formatar")};
             List<LinearLayout> rows = new ArrayList<>();
             for (int i = 0; i < keys.length; i++) {
                 String k = keys[i];

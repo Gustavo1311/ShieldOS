@@ -10,3 +10,6 @@ FDISK - PARTITION TABLE
 
   Nothing changes until w. Sizes accept +100M, +1G. Mounted partitions
   cannot be deleted.
+
+  Pen drives and HDs: sudo fdisk /dev/sda writes the table on the device
+  itself (see man disk).

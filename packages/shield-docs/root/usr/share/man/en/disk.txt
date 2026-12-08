@@ -1,4 +1,4 @@
-DISK - VIRTUAL DISKS
+DISK - VIRTUAL DISKS, PEN DRIVES AND HDS
 
   disk                         lists the virtual disks
   sudo disk create name 64M    creates a disk (-t gpt or -t msdos also makes the table)
@@ -8,5 +8,16 @@ DISK - VIRTUAL DISKS
   Disks are kept in /var/lib/disks and show up as /dev/vda, /dev/vdb...
   Partitions (/dev/vda1, /dev/vda2...) keep real files and never go beyond
   their size. The Disks app does the same with taps.
+
+PEN DRIVES AND HDS (USB)
+
+  sudo disk attach sda         Shield OS takes the device over USB
+  sudo disk eject sda          gives it back: unplug and plug in for Android
+
+  Shield OS talks to the device directly (USB mass storage, SCSI
+  commands), without Android's storage: fdisk and parted write the MBR or
+  GPT table and mkfs.fat really formats as FAT32. The first time, Android
+  asks whether Shield OS may use the device. While Shield OS has it,
+  Android does not show its files.
 
   See also: lsblk, fdisk, parted, mkfs, mount, fsck.

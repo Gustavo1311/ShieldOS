@@ -94,6 +94,19 @@ sudo parted /dev/vda resizepart 1 2MiB > /dev/null 2>&1; echo "R:busyshrink=$?"
 sudo umount /mnt/dados; sudo mount /dev/vda1 /mnt/dados; echo "R:kept=$(cat /mnt/dados/a.txt)"
 sudo umount /mnt/dados
 disk create x 10M > /dev/null 2>&1; echo "R:diskuser=$?"
+lsblk | grep -q "disk attach sda" && echo "R:usbidle=ok"
+sudo fdisk -l /dev/sda > /dev/null 2>&1; echo "R:usbread=$?"
+sudo disk attach sda > /dev/null; echo "R:usbattach=$?"
+sudo parted -s /dev/sda mklabel msdos mkpart a fat32 1MiB 40MiB mkpart b fat32 40MiB 100% > /dev/null
+sudo mkfs.fat -L PENDRIVE /dev/sda1 | grep -q FAT32 && echo "R:usbfat32=ok"
+sudo mkfs -t vfat /dev/sda2 | grep -q FAT16 && echo "R:usbfat16=ok"
+blkid /dev/sda1 | grep -q 'LABEL="PENDRIVE"' && echo "R:usbblkid=ok"
+sudo mkfs.ext4 /dev/sda2 > /dev/null 2>&1; echo "R:usbext4=$?"
+sudo mount /dev/sda1 /mnt > /dev/null 2>&1; echo "R:usbmount=$?"
+sudo parted -s /dev/sda mklabel gpt mkpart dados fat32 1MiB 60% mkpart linux ext4 60% 100% > /dev/null
+sudo mkfs.vfat -F -L GPTDRIVE /dev/sda1 > /dev/null
+echo "R:usbgpt=$(sudo fdisk -l /dev/sda | grep -c "^/dev/sda")"
+sudo disk eject sda > /dev/null; lsblk | grep -q "disk attach sda" && echo "R:usbeject=ok"
 sudo useradd bia > /dev/null
 senha-bia1
 senha-bia1
@@ -136,6 +149,7 @@ good = open(f"{d}/py.zip", "rb").read(); open(f"{d}/corta.zip", "wb").write(good
 z("mente.zip", [("g", b"A" * 100000)]); b = bytearray(open(f"{d}/mente.zip", "rb").read())
 p = b.rfind(b"PK\x01\x02"); b[p + 24:p + 28] = (10).to_bytes(4, "little"); open(f"{d}/mente.zip", "wb").write(b)
 PY
+truncate -s 64M "$WORK/data/private/usb-sda.img"  # plays a pen drive (hal_host.c)
 run "$WORK/boot2.txt" > "$WORK/out2.txt"
 # simulates the system update: a new version of an app arrives
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/novo.zip" "$WORK/keys" "$WORK/dex" 9 2>/dev/null
@@ -202,6 +216,16 @@ expect out2.txt "R:full=1" "a partition does not take more than its size"
 expect out2.txt "R:busyshrink=1" "a mounted partition is not resized"
 expect out2.txt "R:kept=guardado" "files stay after unmounting and mounting again"
 expect out2.txt "R:diskuser=1" "only the administrator creates disks"
+expect out2.txt "R:usbidle=ok" "a pen drive with Android shows up in lsblk"
+expect out2.txt "R:usbread=0" "root reads the table of a pen drive"
+expect out2.txt "R:usbattach=0" "disk attach takes the pen drive"
+expect out2.txt "R:usbfat32=ok" "mkfs formats a pen drive partition in FAT32"
+expect out2.txt "R:usbfat16=ok" "a small partition gets FAT16"
+expect out2.txt "R:usbblkid=ok" "blkid reads the label from the pen drive"
+expect out2.txt "R:usbext4=1" "pen drives are formatted only in FAT"
+expect out2.txt "R:usbmount=32" "pen drive partitions are not mounted by Shield OS"
+expect out2.txt "R:usbgpt=2" "parted writes a GPT table on the pen drive"
+expect out2.txt "R:usbeject=ok" "disk eject gives the pen drive back"
 expect out2.txt "R:mailsend=0" "local mail is delivered to another account"
 expect out2.txt "R:mailnouser=1" "mail to an account that does not exist is refused"
 expect out2.txt "R:mailext=1" "the mail command sends only to local accounts"
@@ -216,5 +240,29 @@ expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "commands in Port
 expect out2.txt "OUTGOING FIREWALL" "manual in English"
 expect out3.txt "R:gone=1" "removed package does not come back on the next boot"
 expect out3.txt "R:calc=.*1.0.9" "base package is updated"
+# the drive really has what was written: GPT with both headers and their checksums, FAT32 in the first partition
+python3 - "$WORK/data/private/usb-sda.img" <<'PY' && echo "ok     the pen drive image has a valid GPT and FAT32" || { echo "FAILED the pen drive image has a valid GPT and FAT32"; fail=1; }
+import struct, sys, zlib
+f = open(sys.argv[1], "rb").read()
+n = len(f) // 512
+def header(lba):
+    h = f[lba * 512:(lba + 1) * 512]
+    assert h[:8] == b"EFI PART", "signature"
+    hs, crc = struct.unpack("<II", h[12:20])
+    c = bytearray(h[:hs]); c[16:20] = bytes(4)
+    assert zlib.crc32(bytes(c)) == crc, "header crc"
+    at, count, size, ecrc = struct.unpack("<QIII", h[72:92])
+    e = f[at * 512:at * 512 + count * size]
+    assert zlib.crc32(e) == ecrc, "entries crc"
+    return e
+e1, e2 = header(1), header(n - 1)
+assert e1 == e2 and f[450] == 0xEE, "copies and protective MBR"
+first, last = struct.unpack("<QQ", e1[32:48])
+b = f[first * 512:first * 512 + 512]
+assert b[82:87] == b"FAT32" and b[71:79] == b"GPTDRIVE" and b[510:512] == b"\x55\xaa", "FAT32 boot sector"
+assert struct.unpack("<I", b[28:32])[0] == first, "hidden sectors"
+fat = f[(first + 32) * 512:(first + 32) * 512 + 12]
+assert struct.unpack("<III", fat) == (0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF), "FAT"
+PY
 if [ $fail -ne 0 ]; then echo "--- output ---"; tail -80 "$WORK/out2.txt"; fi
 exit $fail

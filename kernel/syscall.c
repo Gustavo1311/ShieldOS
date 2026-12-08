@@ -710,6 +710,46 @@ int sys_blkdevs(const char *list) {
     return devfs_set_blk(list ? list : "");
 }
 
+/* ---------- real drives ----------
+ * Pen drives and HDs plugged in by USB, spoken to directly by the USB driver of the HAL (mass storage, SCSI
+ * commands): the Android storage is not used, so the partition table and the formats are really written. */
+static int raw_name(const char *n) {
+    return n && n[0] == 's' && n[1] == 'd' && n[2] >= 'a' && n[2] <= 'z' && n[3] == 0;
+}
+
+int sys_rawdisk_list(char *buf, size_t n) {
+    if (!buf || n == 0) return -EINVAL;
+    buf[0] = 0;
+    return hal_raw_list(buf, n) < 0 ? -EIO : 0;
+}
+
+int sys_rawdisk_open(const char *name, uint64_t *sectors, uint32_t *ssize) {
+    int r;
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!raw_name(name) || !sectors || !ssize) return -EINVAL;
+    r = hal_raw_open(name, sectors, ssize);
+    if (r == 0 && *ssize != 512) {  /* the tools count in 512-byte sectors */
+        hal_raw_close(name);
+        return -EOPNOTSUPP;
+    }
+    return r;
+}
+
+int sys_rawdisk_io(const char *name, int write, uint64_t lba, uint32_t count, void *buf) {
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!raw_name(name) || !buf || count == 0 || count > 2048) return -EINVAL;
+    return hal_raw_io(name, write, lba, count, buf);
+}
+
+int sys_rawdisk_close(const char *name) {
+    int r;
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!raw_name(name)) return -EINVAL;
+    r = hal_raw_close(name);
+    if (r == 0) audit_log("disk.eject", "dev=%s", name);
+    return r;
+}
+
 int sys_umount(const char *target) {
     kproc_t *p = proc_self();
     char abs[KPATH];
