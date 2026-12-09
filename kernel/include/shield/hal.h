@@ -31,6 +31,9 @@ int hal_pkg_fetch(const char *name, int build, void (*progress)(long done, long 
 int hal_tor_start(const char *lib, size_t n, int (*step)(long done, long total));
 void hal_tor_stop(void);
 int hal_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n); /* closes fd */
+/* browser connections: host:port, through Tor's SOCKS5 when socks > 0, with the system's TLS when tls (the
+ * certificate must belong to host). isolation separates Tor circuits and TLS sessions. *fd: a local socket */
+int hal_conn_open(const char *host, int port, int tls, int socks, const char *isolation, int *fd);
 int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len);
 int hal_java_start(const char *code, size_t n, int *sock);
 void hal_java_stop(int id);

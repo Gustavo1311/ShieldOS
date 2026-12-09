@@ -1,0 +1,41 @@
+VEU - THE BROWSER OF SHIELD OS
+
+  A browser written from scratch in C++ (HTML, CSS, images, HTTP and a
+  small JavaScript), made for privacy, security and anonymity.
+  Open it from the Veu app or with: sxweb
+
+WHAT IT DOES
+  Tor by default      sites do not see your IP address; each site
+                      uses a different path in Tor. Opens .onion.
+  Nothing on disk     no history, cache, cookies or bookmarks.
+                      Closing the window erases everything.
+  Cookies             only in memory, kept apart per site; third
+                      party cookies are refused.
+  Same identity       the browser says the same as Tor Browser:
+                      1000x900 screen, English, UTC, no fonts.
+  Referer             only within the same site, and only the origin.
+  Blocking            known trackers (/etc/veu/bloqueio), iframes,
+                      videos, audio and web fonts.
+  Images              blocked: tap one to load it, or use
+                      Menu > Load the images of this page.
+  JavaScript          off. Menu > JavaScript on this site turns it on
+                      only for the open site, until the window closes.
+                      Scripts have no fetch, XMLHttpRequest, cookies
+                      or localStorage: they cannot send anything out.
+  Link tracking       utm_, fbclid, gclid and the like are removed.
+  Isolated tabs       each tab is a process: if a page breaks the
+                      browser, only that tab closes.
+
+MENU
+  Direct connection   without Tor, after a warning. The bar shows the
+                      mode all the time.
+  New identity        erases cookies, history and JavaScript choices,
+                      and changes the Tor paths.
+  Blocked             what was not loaded on the page.
+
+WHAT IT DOES NOT DO
+  Sites that depend on modern JavaScript may not work. Tor hides your
+  address, but what you type on a site goes to it. Downloads only
+  when you tap, to ~/Download.
+
+  See also: sxweb, hdownload, fw.

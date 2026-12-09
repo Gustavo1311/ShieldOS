@@ -1,0 +1,41 @@
+VEU - O NAVEGADOR DO SHIELD OS
+
+  Um navegador escrito do zero em C++ (HTML, CSS, imagens, HTTP e um
+  JavaScript pequeno), pensado para privacidade, seguranca e anonimato.
+  Abra pelo app Veu ou com: sxweb
+
+O QUE ELE FAZ
+  Tor por padrao      os sites nao veem o seu endereco IP; cada site
+                      usa um caminho diferente no Tor. Abre .onion.
+  Nada no disco       sem historico, cache, cookies ou favoritos.
+                      Fechar a janela apaga tudo.
+  Cookies             so na memoria, separados por site; cookies de
+                      terceiros sao recusados.
+  Mesma identidade    o navegador diz o mesmo que o Tor Browser:
+                      tela 1000x900, ingles, fuso UTC, sem fontes.
+  Referer             so dentro do mesmo site, e so a origem.
+  Bloqueios           rastreadores conhecidos (/etc/veu/bloqueio),
+                      iframes, videos, audios e fontes da web.
+  Imagens             bloqueadas: toque numa para carregar, ou use
+                      Menu > Carregar as imagens desta pagina.
+  JavaScript          desligado. Menu > JavaScript neste site liga
+                      so para o site aberto, ate fechar a janela. Os
+                      scripts nao tem fetch, XMLHttpRequest, cookies
+                      nem localStorage: nao mandam nada para fora.
+  Rastreio no link    utm_, fbclid, gclid e parecidos saem dos links.
+  Abas isoladas       cada aba e um processo: se uma pagina quebrar
+                      o navegador, so aquela aba fecha.
+
+MENU
+  Conexao direta      sem o Tor, depois de um aviso. A barra mostra
+                      o modo o tempo todo.
+  Nova identidade     apaga cookies, historico e liberacoes de
+                      JavaScript, e troca os caminhos do Tor.
+  Bloqueados          o que nao foi carregado na pagina.
+
+O QUE ELE NAO FAZ
+  Sites que dependem de JavaScript moderno podem nao funcionar.
+  O Tor esconde o seu endereco, mas o que voce digita num site vai
+  para ele. Downloads so com o seu toque, para ~/Download.
+
+  Veja tambem: sxweb, hdownload, fw.

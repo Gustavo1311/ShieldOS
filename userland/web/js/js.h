@@ -1,0 +1,287 @@
+// Véu: a small JavaScript interpreter, written from scratch. It understands most of ES5 plus let/const,
+// arrow functions, classes, template strings, destructuring, spread and optional chaining.
+// On purpose it has no network (fetch, XMLHttpRequest, WebSocket), no storage (cookies, localStorage) and no
+// canvas: a script can change the page, but cannot send what it sees anywhere or remember you.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "../dom.h"
+
+namespace web {
+namespace js {
+
+struct Obj;
+struct Env;
+struct Ast;
+
+struct Value {
+    enum T : uint8_t { Undef, Null, Bool, Num, Str, Object } t = Undef;
+    bool b = false;
+    double n = 0;
+    std::shared_ptr<const std::string> s;
+    Obj *o = nullptr;
+
+    Value() {}
+    static Value null() {
+        Value v;
+        v.t = Null;
+        return v;
+    }
+    Value(bool x) : t(Bool), b(x) {}
+    Value(double x) : t(Num), n(x) {}
+    Value(int x) : t(Num), n(x) {}
+    Value(const std::string &x) : t(Str), s(std::make_shared<const std::string>(x)) {}
+    Value(const char *x) : t(Str), s(std::make_shared<const std::string>(x)) {}
+    Value(Obj *x) : t(x ? Object : Null), o(x) {}
+    bool undef() const { return t == Undef; }
+    bool nullish() const { return t == Undef || t == Null; }
+    bool obj() const { return t == Object; }
+    const std::string &str() const {
+        static const std::string empty;
+        return s ? *s : empty;
+    }
+};
+
+class Engine;
+using Native = std::function<Value(Engine &, Value self, std::vector<Value> &args)>;
+
+enum class Kind : uint8_t { Plain, Array, Function, Error, Date, RegExp, Map, Set, Dom, Accessor, Arguments };
+
+struct Regex;
+
+struct Obj {
+    Kind kind = Kind::Plain;
+    bool marked = false, frozen = false;
+    Obj *proto = nullptr;
+    std::unordered_map<std::string, Value> props;
+    std::vector<std::string> order;  // insertion order of props
+    std::vector<Value> arr;          // Array items; Map keys and values in pairs; Set items
+    // functions
+    const Ast *fn = nullptr;
+    Env *scope = nullptr;
+    Native native;
+    bool arrow = false, is_class = false, derived = false;
+    Value bound_this;  // arrow functions keep the "this" of where they were made; bound functions too
+    bool has_bound = false;
+    std::vector<Value> bound_args;
+    Obj *target = nullptr;      // bound functions: the original; classes: the parent class
+    Obj *home = nullptr;        // methods: the object they belong to (for super)
+    const Ast *fields = nullptr; // classes: the class body (instance fields)
+    // others
+    Node *node = nullptr;  // Dom
+    std::shared_ptr<Regex> re;
+    double num = 0;              // Date: milliseconds; RegExp: lastIndex
+    Obj *getter = nullptr, *setter = nullptr;  // Accessor
+    std::string name;            // functions: their name; errors: their type
+};
+
+struct Env {
+    bool marked = false, captured = false;  // captured: a closure or class keeps it, so it outlives its call
+    std::unordered_map<std::string, Value> vars;
+    Env *parent = nullptr;
+    bool function_scope = false, has_this = false;
+    Value this_val;
+    Obj *func = nullptr;      // the function running in this scope (for super and new.target)
+    Value new_target;
+};
+
+struct Ast {
+    enum Type : uint8_t {
+        // expressions
+        Num, Str, Template, Regex, Ident, This, Super, Array, Object, Func, Arrow, Class, Member, Index, Call, New, Unary, Update, Binary, Logical,
+        Assign, Cond, Seq, Spread, OptChain, Hole, TaggedTemplate,
+        // statements
+        Program, Var, Block, If, For, ForIn, ForOf, While, DoWhile, Break, Continue, Return, Throw, Try, Switch, Case, ExprStmt, Empty, FuncDecl,
+        ClassDecl, Labeled,
+        // patterns
+        ArrayPat, ObjectPat, AssignPat, RestElem, Prop,
+    } type;
+    std::string s;  // names, operators, string values
+    double n = 0;
+    std::vector<std::unique_ptr<Ast>> k;  // children
+    bool flag = false, flag2 = false;     // optional calls, prefix/postfix, computed keys, getters...
+    int kind = 0;                         // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
+    int line = 0;
+    Ast(Type t) : type(t) {}
+    Ast *add(Ast *c) {
+        k.emplace_back(c);
+        return c;
+    }
+};
+
+struct SyntaxError {
+    std::string message;
+    int line;
+};
+
+// parses a whole script; throws SyntaxError
+std::unique_ptr<Ast> parse(const std::string &source);
+
+// thrown values and stops
+struct Thrown {
+    Value v;
+};
+struct Abort {
+    std::string why;  // "steps", "memory"
+};
+
+struct Limits {
+    long steps = 50000000;       // per script or event
+    size_t memory = 64u << 20;   // bytes, roughly
+    int timers = 200;
+};
+
+// what the page around the scripts provides
+struct Page {
+    Document *doc = nullptr;
+    std::string url;
+    std::function<void(const std::string &)> log;               // console.log
+    std::function<void(const std::string &)> alert;             // alert()
+    std::function<void(const std::string &)> navigate;          // location.href = ...
+    std::function<void()> changed;                               // the document was changed
+    std::function<std::string(const std::string &)> resolve;   // relative address -> absolute
+    std::function<void(int)> history;                           // history.back(): -1, forward: 1
+};
+
+class Engine {
+public:
+    explicit Engine(const Page &page, const Limits &limits = Limits());
+    ~Engine();
+
+    // runs a script; false and the error when it failed (the page goes on either way)
+    bool run(const std::string &source, const std::string &name, std::string *error = nullptr);
+    // events from the page: false when a script called preventDefault()
+    bool dispatch(Node *target, const std::string &type, bool bubbles = true);
+    // timers due at now (milliseconds since the engine started); returns ms until the next one, or -1
+    long run_timers(long now_ms);
+    long now() const;
+    void collect();  // garbage collection, between scripts
+    bool dirty = false;  // the document changed since the last check
+    std::string last_error;
+    size_t heap_size() const { return objs.size() + envs.size(); }
+
+    // ----- used by the builtins -----
+    Obj *make(Kind k = Kind::Plain, Obj *proto = nullptr);
+    Obj *make_array(const std::vector<Value> &items = {});
+    Obj *make_function(const std::string &name, Native f, int length = 0);
+    Value make_error(const std::string &type, const std::string &message);
+    [[noreturn]] void throw_error(const std::string &type, const std::string &message);
+    Value get(const Value &obj, const std::string &key);
+    void set(const Value &obj, const std::string &key, const Value &v);
+    void define(Obj *o, const std::string &key, const Value &v);  // own data property
+    bool has(const Value &obj, const std::string &key);
+    bool remove(Obj *o, const std::string &key);
+    std::vector<std::string> keys(Obj *o, bool only_enumerable = true);
+    Value call(const Value &fn, const Value &self, std::vector<Value> args);
+    Value construct(const Value &fn, std::vector<Value> args, const Value &new_target = Value());
+    std::string to_string(const Value &v);
+    double to_number(const Value &v);
+    bool truthy(const Value &v) const;
+    Value to_primitive(const Value &v, bool prefer_string = false);
+    Obj *to_object(const Value &v);
+    std::string type_of(const Value &v) const;
+    bool strict_equal(const Value &a, const Value &b) const;
+    bool loose_equal(const Value &a, const Value &b);
+    bool callable(const Value &v) const;
+    std::string json(const Value &v, const std::string &indent = "");
+    Value parse_json(const std::string &text);
+    Value wrap(Node *n);  // the script object of a document node
+    Node *node_of(const Value &v) const;
+    void step(long n = 1);
+    void account(size_t bytes);
+
+    Obj *global = nullptr, *object_proto = nullptr, *function_proto = nullptr, *array_proto = nullptr, *string_proto = nullptr, *number_proto = nullptr,
+        *boolean_proto = nullptr, *error_proto = nullptr, *regexp_proto = nullptr, *date_proto = nullptr, *map_proto = nullptr, *set_proto = nullptr,
+        *node_proto = nullptr, *event_proto = nullptr, *document_proto = nullptr, *style_proto = nullptr, *tokens_proto = nullptr,
+        *dataset_proto = nullptr, *location_proto = nullptr;
+    // an inline handler (onclick="...") as a function with the parameter "event"
+    Value compile_handler(const std::string &code);
+    Page page;
+    Limits limits;
+
+    // event listeners: node (or nullptr for window) -> type -> functions
+    struct Listener {
+        std::string type;
+        Value fn;
+        bool once = false;
+    };
+    std::unordered_map<Node *, std::vector<Listener>> listeners;
+    std::vector<Listener> window_listeners;
+    struct Timer {
+        long id, at, every;
+        Value fn;
+        std::vector<Value> args;
+    };
+    std::vector<Timer> timers;
+    long next_timer = 1;
+
+private:
+    friend class Interp;
+    std::vector<Obj *> objs;
+    std::vector<Env *> envs;
+    std::vector<std::unique_ptr<Ast>> programs;  // kept: functions point inside them
+    std::vector<Obj *> wrappers;                 // node->js_id - 1
+    std::unordered_map<const Ast *, uint8_t> info;  // facts about functions and blocks, worked out once
+    long steps = 0;
+    size_t memory = 0;
+    long long started_ms = 0;
+    const char *stack_base = nullptr;  // where the running script entered; processes have 1 MB of stack
+    friend struct StackBase;
+    Env *top = nullptr;
+    void mark(Obj *o);
+    void mark(Env *e);
+    void mark(const Value &v);
+    void setup_builtins();
+    void setup_dom();
+    Env *new_env(Env *parent);
+    Value eval_program(const Ast *program);
+    void reset_counters();
+};
+
+// marks where a script starts using the stack (run, dispatch, run_timers)
+struct StackBase {
+    Engine &e;
+    bool mine;
+    StackBase(Engine &engine) : e(engine), mine(!engine.stack_base) {
+        char here;
+        if (mine) e.stack_base = &here;
+    }
+    ~StackBase() {
+        if (mine) e.stack_base = nullptr;
+    }
+};
+
+// numbers from scripts to C++ integers without undefined behavior: NaN is 0, the rest is clamped
+inline long to_long(double d) {
+    if (!(d == d)) return 0;
+    if (d > 2000000000.0) return 2000000000L;
+    if (d < -2000000000.0) return -2000000000L;
+    return (long)d;
+}
+inline uint32_t to_u32(double d) {  // ToUint32
+    if (!(d == d) || d > 1.8e19 || d < -1.8e19) return 0;
+    double m = __builtin_fmod(__builtin_trunc(d), 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (uint32_t)m;
+}
+
+// ----- regular expressions (js/regex.cpp) -----
+struct Regex {
+    std::string source, flags;
+    bool global = false, icase = false, multiline = false, sticky = false, dotall = false;
+    struct Node;
+    std::shared_ptr<Node> root;
+    int groups = 0;
+    std::vector<std::string> names;  // named groups, index = group number - 1
+};
+std::shared_ptr<Regex> compile_regex(const std::string &source, const std::string &flags, std::string *error);
+// match at or after "from" (in bytes); caps: start and end of the match and each group, -1 when not taken
+bool regex_exec(const Regex &re, const std::string &s, size_t from, std::vector<long> &caps, long *budget);
+
+}  // namespace js
+}  // namespace web

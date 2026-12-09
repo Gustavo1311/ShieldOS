@@ -1,0 +1,20 @@
+SXWEB - THE VEU BROWSER IN THE TERMINAL
+
+  sxweb                      opens the Veu window
+  sxweb example.com          shows the page as text, with numbered links
+  sxweb -d example.com       the same (like lynx -dump)
+  sxweb search with spaces   searches DuckDuckGo
+  sxweb -j example.com       runs the page's JavaScript before showing it
+  sxweb -s page.html URL     writes the HTML received
+  sxweb --direct URL         without Tor: the site sees your IP address
+  sxweb file:///home/me/a.html   opens a file of the system
+
+  Through Tor the first page takes a while: Tor is installed (only the
+  first time) and has to build its paths. If Tor does not start,
+  nothing loads, so your address never shows.
+
+  An http:// address tries https:// first. The system firewall (fw)
+  applies to Veu: "deny" blocks sites, and https-only, on by default,
+  refuses pages without encryption (except .onion).
+
+  See also: veu, hdownload, fw.

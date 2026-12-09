@@ -41,5 +41,5 @@ EXEMPLO
   sgl::Color3f(0,0,1); sgl::Vertex3f( 0, 1,0);
   sgl::End();
 
-  Programas: glxinfo, glxgears, gldemo e os apps Demos 3D e Engrenagens.
-  Veja tambem: glxinfo, glxgears.
+  Programas: sxinfo, sxglgears, sxdemo e os apps Demos 3D e Engrenagens.
+  Veja tambem: sxinfo, sxglgears.

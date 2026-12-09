@@ -1,0 +1,7 @@
+SXINFO - INFORMACOES DO RENDERIZADOR 3D
+
+  sxinfo        fornecedor, renderizador, versao, extensoes e limites
+  sxinfo -B     so o resumo
+
+  O renderizador e o "sgl softpipe": tudo e calculado no processador.
+  Veja tambem: sgl, sxglgears.

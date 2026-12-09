@@ -290,6 +290,38 @@ int security_download_check(const char *url, int tor) {
     return denied;
 }
 
+/* browser connections: like hdownload, the person chose the address, so the default policy does not apply; the
+ * network switch, the package permission, "deny" rules and https-only do. The address never goes to the log. */
+int security_conn_check(const char *host, int tls, int tor) {
+    kproc_t *p = proc_self();
+    char *data, *save = NULL, *ln;
+    size_t len, i, n = host ? strlen(host) : 0;
+    int denied = 0, https_only = 1, onion;
+    if (!n || n > 253 || host[n - 1] == '.') return -EINVAL;
+    for (i = 0; i < n; i++)
+        if (!(isalnum((unsigned char)host[i]) || strchr(".-", host[i]))) return -EINVAL;
+    onion = n > 6 && strcmp(host + n - 6, ".onion") == 0;
+    if (onion && !tor) return -EINVAL;
+    if (!security_privacy_on("net")) denied = -EACCES;
+    else if (p->pkg[0] && !security_pkg_has_perm(p->pkg, "net")) denied = -EACCES;
+    if (!denied && host_read_file("/etc/firewall.rules", &data, &len) == 0) {
+        for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+            char a[32], b[256];
+            if (ln[0] == '#' || sscanf(ln, "%31s %255s", a, b) != 2) continue;
+            if (strcmp(a, "https-only") == 0) https_only = strcmp(b, "no") != 0;
+            else if (strcmp(a, "deny") == 0) {
+                char lh[256];
+                for (i = 0; i <= n; i++) lh[i] = (char)tolower((unsigned char)host[i]);
+                if (host_match(b, lh)) denied = -EHOSTUNREACH;
+            }
+        }
+        free(data);
+    }
+    if (!denied && !tls && !onion && https_only) denied = -EPROTO;
+    audit_log(denied ? "net.deny" : "net.allow", "web mode=%s", tor ? "tor" : "direct");
+    return denied;
+}
+
 /* ---------- keyring ---------- */
 
 typedef struct {

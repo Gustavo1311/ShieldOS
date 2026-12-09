@@ -1,0 +1,7 @@
+SXINFO - INFORMATION ABOUT THE 3D RENDERER
+
+  sxinfo        vendor, renderer, version, extensions and limits
+  sxinfo -B     only the summary
+
+  The renderer is "sgl softpipe": everything is computed by the processor.
+  See also: sgl, sxglgears.

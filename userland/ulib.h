@@ -88,6 +88,10 @@ int spawn(const std::vector<std::string> &argv, int uid = -1, int fd_in = -1, in
 int run(const std::vector<std::string> &argv, int uid = -1, int fd_in = -1, int fd_out = -1, int fd_err = -1);
 bool interrupted();
 const char *arch();  // processor the packages with native code are made for: arm64, arm or x64
+// Tor from its official package: installs it on first use (install(): returns 0 when it worked), checks the
+// signature and starts it. step(done, total) shows the progress and cancels when it returns 0.
+// Answers the port, or -ENOPKG (not installed), -EBADMSG (bad signature), -EINTR (cancelled) or another error.
+int tor_start(int (*step)(long done, long total), int (*install)());
 
 // Progress bar of the Terminal. "from" is what was already done before, which does not count for the time left.
 void bar_start(bool quiet, long from = 0, bool speed = false);

@@ -1,0 +1,14 @@
+SXGLGEARS E SXDEMO - DEMONSTRACOES 3D
+
+  sxglgears                 tres engrenagens girando, no Terminal
+  sxglgears -o g.png        grava um quadro em PNG
+  sxglgears -f 100          desenha 100 quadros e mostra os quadros por segundo
+  sxglgears -s 640x480      tamanho do quadro (com -o)
+  sxdemo cubo -o c.png      outras cenas: engrenagens, cubo, toro, esfera, terreno
+  sxglgears -i              mostra o renderizador
+
+  No Terminal a imagem usa meio bloco colorido (2 pixels por letra);
+  Ctrl+C sai. Os apps Engrenagens e Demos 3D mostram o mesmo numa janela:
+  arraste para girar e toque na imagem para pausar.
+
+  Veja tambem: sgl, sxinfo.

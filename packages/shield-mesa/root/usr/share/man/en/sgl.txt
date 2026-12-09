@@ -29,5 +29,5 @@ API (C++, header sgl.h, namespace sgl)
   Lists      GenList  NewList  EndList  CallList
   Extras     DrawText (5x7 letters)  EncodePNG  ToRGB565  TrianglesDrawn
 
-  Programs: glxinfo, glxgears, gldemo and the 3D Demos and Gears apps.
-  See also: glxinfo, glxgears.
+  Programs: sxinfo, sxglgears, sxdemo and the 3D Demos and Gears apps.
+  See also: sxinfo, sxglgears.

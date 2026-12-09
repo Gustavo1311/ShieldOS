@@ -1,0 +1,559 @@
+// Tests of Véu's engine (userland/web): HTML, CSS, layout, text dump, images, cookies, HTTP and JavaScript,
+// plus broken and random input. Usage: test_web <folder with the WebImages.java pictures>
+#include "web/css.h"
+#include "web/dom.h"
+#include "web/image.h"
+#include "web/js/js.h"
+#include "web/layout.h"
+#include "web/net.h"
+#include "web/text.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <random>
+#include <set>
+#include <cmath>
+#include <sstream>
+#include <thread>
+
+using namespace web;
+
+static int failures = 0, checks = 0;
+#define CHECK(cond, what)                                                   \
+    do {                                                                    \
+        checks++;                                                           \
+        if (!(cond)) {                                                      \
+            failures++;                                                     \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, what); \
+        }                                                                   \
+    } while (0)
+
+static bool has(const std::string &s, const std::string &part) { return s.find(part) != std::string::npos; }
+
+static std::string read_file(const std::string &p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+static void styled(Document &d, float width = 400) {
+    std::vector<Sheet> sheets;
+    MediaEnv env;
+    env.width = width;
+    walk(d.root, [&](Node *n) {
+        if (n->is("style")) sheets.push_back(parse_css(n->text_content(), env));
+        return true;
+    });
+    std::vector<const Sheet *> sp;
+    for (auto &s : sheets) sp.push_back(&s);
+    apply_styles(d, sp, env);
+}
+
+// ---------------- HTML ----------------
+
+static void test_html() {
+    auto d = parse_html("<title>T&eacute;st</title><p>one<p>two &amp; three<table><tr><td>a<td>b</table><ul><li>x<li>y</ul>"
+                        "<input type=checkbox checked name=c><input value=\"v\">");
+    CHECK(d->title == "Tést", "title with entity");
+    Node *body = d->body();
+    CHECK(body != nullptr, "body made implicitly");
+    int ps = 0, tds = 0, lis = 0;
+    Node *check = nullptr, *text = nullptr;
+    walk(d->root, [&](Node *n) {
+        if (n->is("p")) ps++;
+        if (n->is("td")) tds++;
+        if (n->is("li")) lis++;
+        if (n->is("input") && n->get("type") == "checkbox") check = n;
+        if (n->is("input") && n->get("type").empty()) text = n;
+        return true;
+    });
+    CHECK(ps == 2 && tds == 2 && lis == 2, "implicit closing of p, td and li");
+    CHECK(check && check->checked, "checked attribute becomes state");
+    CHECK(text && text->value == "v", "value attribute becomes state");
+    auto latin = parse_html(std::string("<meta charset=iso-8859-1><p>caf\xe9</p>"));
+    CHECK(has(latin->body()->text_content(), "café"), "Latin-1 converted to UTF-8");
+    std::string deep;
+    for (int i = 0; i < 5000; i++) deep += "<div>";
+    auto dd = parse_html(deep + "x");
+    CHECK(dd->truncated, "too deep is cut");
+    CHECK(serialize(parse_html("<p>a<b>b</b></p>")->body()) == "<p>a<b>b</b></p>", "serialize");
+}
+
+// ---------------- CSS and layout ----------------
+
+static void test_css_layout() {
+    auto d = parse_html("<style>p{color:red} .x{color:#00ff00} #y{color:blue} p.x{font-weight:bold} .gone{display:none}"
+                        "@media (max-width:300px){p{color:black}} div > span{font-size:20px} :root{--c:rgb(1,2,3)} em{color:var(--c)}</style>"
+                        "<p>plain</p><p class=x>green</p><p class=x id=y>blue</p><p style=\"color:#123456 !important\" class=x>inline</p>"
+                        "<div><span>big</span></div><em>v</em><p class=gone>hidden</p><h1>Title</h1>");
+    styled(*d);
+    std::vector<Node *> p;
+    Node *span = nullptr, *em = nullptr;
+    walk(d->root, [&](Node *n) {
+        if (n->is("p")) p.push_back(n);
+        if (n->is("span")) span = n;
+        if (n->is("em")) em = n;
+        return true;
+    });
+    CHECK(p[0]->style->color == 0xFFFF0000, "type selector");
+    CHECK(p[1]->style->color == 0xFF00FF00 && p[1]->style->bold, "class beats type");
+    CHECK(p[2]->style->color == 0xFF0000FF, "id beats class");
+    CHECK(p[3]->style->color == 0xFF123456, "inline style");
+    CHECK(span->style->font_size == 20, "child combinator");
+    CHECK(em->style->color == 0xFF010203, "custom properties");
+    CHECK(p[4]->style->display == Display::None, "display none");
+
+    LayoutConfig c;
+    c.width = 400;
+    Metrics m;
+    c.metrics = &m;
+    LayoutResult r = layout(*d, c);
+    float y_plain = -1, y_title = -1;
+    bool hidden = false;
+    for (auto &op : r.ops) {
+        if (op.kind != Op::Text) continue;
+        if (op.text == "plain") y_plain = op.y;
+        if (op.text == "Title") y_title = op.y;
+        if (op.text == "hidden") hidden = true;
+        CHECK(op.x >= 0 && op.x + op.w <= 400.5f, "text inside the page");
+    }
+    CHECK(y_plain > 0 && y_title > y_plain, "blocks go down the page");
+    CHECK(!hidden, "display:none draws nothing");
+    CHECK(r.height > y_title, "height covers the content");
+
+    // words wrap inside the width
+    std::string words;
+    for (int i = 0; i < 200; i++) words += "palavra ";
+    auto w = parse_html("<p>" + words + "</p>");
+    styled(*w);
+    LayoutResult wr = layout(*w, c);
+    float maxx = 0;
+    std::set<float> lines;
+    for (auto &op : wr.ops)
+        if (op.kind == Op::Text) {
+            maxx = std::max(maxx, op.x + op.w);
+            lines.insert(op.y);
+        }
+    CHECK(maxx <= 400.5f && lines.size() > 10, "line breaking");
+
+    // metrics sent by the window change the widths
+    std::string ms;
+    for (int fam = 0; fam < 3; fam++)
+        for (int b = 0; b < 2; b++) {
+            ms += std::to_string(fam) + " " + std::to_string(b);
+            for (uint32_t k = Metrics::FIRST; k <= Metrics::LAST; k++) ms += " 50";
+            ms += "\n";
+        }
+    Metrics fixed;
+    CHECK(fixed.load(ms) && fixed.measured, "metrics load");
+    CHECK(std::fabs(fixed.width("abcd", Family::Sans, false, 10) - 20) < 0.01f, "measured widths are used");
+
+    // the text dump
+    auto t = parse_html("<h1>Head</h1><p>Read <a href=\"/x\">this</a> and <a href=\"https://b.org/\">that</a>.</p>"
+                        "<table><tr><td>a</td><td>b</td></tr></table><ul><li>item</li></ul><script>var no;</script>");
+    styled(*t);
+    TextDump td = dump_text(*t, 60);
+    CHECK(has(td.text, "HEAD") && has(td.text, "this[1]") && has(td.text, "that[2]"), "links numbered");
+    CHECK(td.links.size() == 2, "two links");
+    CHECK(has(td.text, "a | b"), "table cells");
+    CHECK(!has(td.text, "var no"), "scripts are not text");
+}
+
+// ---------------- images ----------------
+
+static void test_images(const std::string &dir) {
+    const char *files[] = {"rgb.png", "rgba.png", "gray.png", "gray16.png", "interlaced.png", "palette2.png", "palette4.png", "indexed.png",
+                           "baseline.jpg", "progressive.jpg", "gray.jpg", "grayprog.jpg", "picture.gif", "interlaced.gif"};
+    for (auto f : files) {
+        std::string data = read_file(dir + "/" + f), ref = read_file(dir + "/" + f + ".rgba");
+        if (data.empty() || ref.size() < 8) {
+            CHECK(false, (std::string("missing picture ") + f).c_str());
+            continue;
+        }
+        auto be = [&](size_t o) { return (int)((unsigned char)ref[o] << 24 | (unsigned char)ref[o + 1] << 16 | (unsigned char)ref[o + 2] << 8 | (unsigned char)ref[o + 3]); };
+        Image im;
+        std::string err;
+        bool ok = decode_image(data, im, &err);
+        CHECK(ok && im.w == be(0) && im.h == be(4), (std::string("decodes ") + f + " " + err).c_str());
+        if (!ok || im.w != be(0) || im.h != be(4) || ref.size() != 8 + im.rgba.size()) continue;
+        int tolerance = has(f, ".jpg") ? 3 : 0, worst = 0;
+        for (size_t k = 0; k < im.rgba.size(); k++) {
+            if (k % 4 < 3 && (unsigned char)ref[8 + k - k % 4 + 3] == 0) continue;  // color of transparent pixels
+            worst = std::max(worst, std::abs((int)im.rgba[k] - (int)(unsigned char)ref[8 + k]));
+        }
+        CHECK(worst <= tolerance, (std::string("pixels of ") + f + " differ by " + std::to_string(worst)).c_str());
+        // broken copies never crash
+        for (size_t cut : {data.size() / 2, data.size() / 3, (size_t)40}) {
+            Image b;
+            decode_image(data.substr(0, std::min(cut, data.size())), b);
+        }
+    }
+    Image big;
+    big.w = 100, big.h = 50;
+    big.rgba.assign(100 * 50 * 4, 200);
+    Image small = downscale(big, 40, 40);
+    CHECK(small.w == 40 && small.h == 20, "downscale keeps the proportion");
+}
+
+// ---------------- URLs and cookies ----------------
+
+static void test_urls_cookies() {
+    Url base = parse_url("https://www.example.co.uk/a/b.html?x=1#f");
+    CHECK(base.valid && base.host == "www.example.co.uk" && base.path == "/a/b.html", "parse");
+    CHECK(base.site() == "example.co.uk", "registrable domain");
+    CHECK(parse_url("../c?d", &base).str() == "https://www.example.co.uk/c?d", "relative address");
+    CHECK(parse_url("//cdn.x.org/y", &base).str() == "https://cdn.x.org/y", "scheme-relative");
+    CHECK(!parse_url("https://exаmple.com/").valid, "letters outside ASCII refused");
+    Url t = parse_url("https://a.com/p?utm_source=x&id=7&fbclid=abc");
+    CHECK(strip_tracking(t) && t.str() == "https://a.com/p?id=7", "tracking parameters removed");
+    CHECK(address_from_input("hello world", "https://s/?q=%s") == "https://s/?q=hello+world", "search");
+    CHECK(address_from_input("example.com", "") == "https://example.com", "https by default");
+    CHECK(address_from_input("abc.onion", "") == "http://abc.onion", "onion inside Tor");
+
+    CookieJar jar;
+    Url a = parse_url("https://a.com/"), tracker = parse_url("https://tracker.net/p.gif");
+    jar.store("a.com", a, "sid=1; Path=/");
+    jar.store("a.com", tracker, "uid=9; Domain=tracker.net");  // third party: refused
+    CHECK(jar.header("a.com", a) == "sid=1", "first-party cookie kept");
+    CHECK(jar.header("a.com", tracker).empty(), "third-party cookie refused");
+    CHECK(jar.header("b.com", a).empty(), "cookies kept apart per first party");
+    jar.clear();
+    CHECK(jar.count() == 0, "new identity erases cookies");
+}
+
+// ---------------- HTTP against a local server ----------------
+
+struct Server {
+    int fd = -1, port = 0;
+    std::thread th;
+    std::atomic<bool> stop{false};
+    std::mutex lock;
+    std::vector<std::string> requests;
+    int connections = 0;
+
+    static std::string gzip(const std::string &s) {
+        z_stream z{};
+        deflateInit2(&z, 9, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY);
+        std::string out(s.size() + 128, '\0');
+        z.next_in = (Bytef *)s.data();
+        z.avail_in = (uInt)s.size();
+        z.next_out = (Bytef *)&out[0];
+        z.avail_out = (uInt)out.size();
+        deflate(&z, Z_FINISH);
+        out.resize(z.total_out);
+        deflateEnd(&z);
+        return out;
+    }
+
+    std::string answer(const std::string &req) {
+        std::string path = req.substr(req.find(' ') + 1);
+        path = path.substr(0, path.find(' '));
+        auto ok = [](const std::string &body, const std::string &extra = "") {
+            return "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + std::to_string(body.size()) + "\r\n" + extra + "\r\n" + body;
+        };
+        if (path == "/redirect") return "HTTP/1.1 302 Found\r\nLocation: /final?utm_source=x\r\nContent-Length: 0\r\n\r\n";
+        if (path.compare(0, 6, "/final") == 0) return ok("<title>Final</title>arrived", "Set-Cookie: s=42; Path=/\r\n");
+        if (path == "/chunked") return "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        if (path == "/gzip") {
+            std::string z = gzip("compressed text");
+            return "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " + std::to_string(z.size()) + "\r\n\r\n" + z;
+        }
+        if (path == "/big") return "HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\nxxxx";
+        return ok("echo");
+    }
+
+    void serve(int c) {
+        std::string buf;
+        char b[4096];
+        for (;;) {
+            size_t end;
+            while ((end = buf.find("\r\n\r\n")) == std::string::npos) {
+                ssize_t n = ::read(c, b, sizeof b);
+                if (n <= 0) {
+                    ::close(c);
+                    return;
+                }
+                buf.append(b, (size_t)n);
+            }
+            std::string head = buf.substr(0, end + 4);
+            size_t len = 0, cl = head.find("Content-Length: ");
+            if (cl != std::string::npos) len = (size_t)atol(head.c_str() + cl + 16);
+            while (buf.size() < end + 4 + len) {
+                ssize_t n = ::read(c, b, sizeof b);
+                if (n <= 0) break;
+                buf.append(b, (size_t)n);
+            }
+            std::string req = buf.substr(0, end + 4 + len);
+            buf.erase(0, req.size());
+            {
+                std::lock_guard<std::mutex> g(lock);
+                requests.push_back(req);
+            }
+            std::string a = answer(req);
+            if (::write(c, a.data(), a.size()) < 0) break;
+        }
+        ::close(c);
+    }
+
+    void start() {
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(fd, (sockaddr *)&a, sizeof a);
+        socklen_t l = sizeof a;
+        getsockname(fd, (sockaddr *)&a, &l);
+        port = ntohs(a.sin_port);
+        listen(fd, 16);
+        th = std::thread([this] {
+            while (!stop) {
+                int c = accept(fd, nullptr, nullptr);
+                if (c < 0) break;
+                {
+                    std::lock_guard<std::mutex> g(lock);
+                    connections++;
+                }
+                std::thread(&Server::serve, this, c).detach();
+            }
+        });
+    }
+    void end() {
+        stop = true;
+        shutdown(fd, SHUT_RDWR);
+        ::close(fd);
+        th.join();
+    }
+    std::string last() {
+        std::lock_guard<std::mutex> g(lock);
+        return requests.empty() ? "" : requests.back();
+    }
+};
+
+class TcpTransport : public Transport {
+public:
+    long open(const std::string &host, int port, bool tls, const std::string &) override {
+        if (tls) return -EPROTONOSUPPORT;
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)port);
+        inet_pton(AF_INET, host.c_str(), &a.sin_addr);
+        if (connect(s, (sockaddr *)&a, sizeof a) < 0) {
+            ::close(s);
+            return -ECONNREFUSED;
+        }
+        return s;
+    }
+    long read(long h, char *buf, size_t n, int) override { return ::read((int)h, buf, n); }
+    long write(long h, const char *buf, size_t n) override { return ::write((int)h, buf, n); }
+    void close(long h) override { ::close((int)h); }
+};
+
+static void test_http() {
+    Server srv;
+    srv.start();
+    TcpTransport net;
+    CookieJar jar;
+    HttpClient http(net, jar);
+    std::string base = "http://127.0.0.1:" + std::to_string(srv.port);
+    HttpOptions o;
+    Request q;
+    q.url = parse_url(base + "/redirect");
+    q.top_level = true;
+    Response r = http.fetch(q, "", o);
+    CHECK(r.error.empty() && r.status == 200 && has(r.body, "arrived"), "redirect followed");
+    CHECK(has(r.url.str(), "/final"), "address after redirects");
+    std::string req = srv.last();
+    CHECK(has(req, "User-Agent: Mozilla/5.0 (Windows NT 10.0; rv:140.0) Gecko/20100101 Firefox/140.0"), "the same User-Agent as Tor Browser");
+    CHECK(has(req, "Accept-Language: en-US"), "the same language for everybody");
+
+    q.url = parse_url(base + "/echo");
+    q.top_level = false;
+    q.referrer = base + "/page/secret?q=1";
+    r = http.fetch(q, "127.0.0.1", o);
+    req = srv.last();
+    CHECK(has(req, "Cookie: s=42"), "cookie sent back to its site");
+    CHECK(!has(req, "secret"), "referrer cut to the origin");
+
+    q.url = parse_url(base + "/chunked");
+    r = http.fetch(q, "127.0.0.1", o);
+    CHECK(r.body == "hello world", "chunked");
+    q.url = parse_url(base + "/gzip");
+    r = http.fetch(q, "127.0.0.1", o);
+    CHECK(r.body == "compressed text", "gzip");
+    q.url = parse_url(base + "/big");
+    r = http.fetch(q, "127.0.0.1", o);
+    CHECK(r.error == "too-big", "size limit");
+
+    Request post;
+    post.method = "POST";
+    post.url = parse_url(base + "/echo");
+    post.body = "a=1&b=%C3%A9";
+    r = http.fetch(post, "127.0.0.1", o);
+    req = srv.last();
+    CHECK(has(req, "POST /echo") && has(req, "Content-Length: 12") && has(req, "a=1&b=%C3%A9"), "form sent with POST");
+    CHECK(srv.connections < 6, "connections are kept and reused");
+
+    Request tls;
+    tls.url = parse_url("https://127.0.0.1:1/");
+    r = http.fetch(tls, "", o);
+    CHECK(!r.error.empty(), "failed connection reported");
+    http.drop_all();
+    srv.end();
+}
+
+// ---------------- JavaScript ----------------
+
+static std::string run_js(const std::string &html, const std::string &code, std::string *err = nullptr, js::Limits lim = js::Limits()) {
+    auto d = parse_html(html);
+    js::Page pg;
+    pg.doc = d.get();
+    pg.url = "https://example.com/dir/page.html";
+    std::string out;
+    pg.log = [&](const std::string &s) { out += s + "\n"; };
+    pg.resolve = [](const std::string &s) { return "https://example.com" + s; };
+    js::Engine e(pg, lim);
+    std::string error;
+    e.run(code, "test.js", &error);
+    e.run_timers(e.now() + 100000);
+    if (err) *err = error;
+    e.collect();
+    return out;
+}
+
+static void test_js() {
+    std::string o = run_js("", R"(
+        var log = console.log;
+        log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        log(fib(15));
+        let fs = []; for (let i = 0; i < 3; i++) fs.push(x => x + i); log(fs.map(f => f(10)).join(","));
+        const {a, b: {c: [, s]}, ...rest} = {a: 5, b: {c: [7, 8]}, z: 1}; log(a, s, JSON.stringify(rest));
+        class A { constructor(n) { this.n = n; } hi() { return "hi " + this.n; } }
+        class B extends A { hi() { return super.hi() + "!"; } }
+        log(new B("x").hi(), new B(1) instanceof A);
+        log("2024-01-05".replace(/(\d+)-(\d+)-(\d+)/, "$3/$2/$1"), /a(?<n>b+)/.exec("xabbb").groups.n);
+        try { null.x; } catch (e) { log(e instanceof TypeError); }
+        log([..."héllo"].length, Math.max(...[1, 5, 3]), [5, 1, 10].sort((x, y) => x - y).join());
+        log(JSON.stringify({k: [1, "é", null]}), JSON.parse('{"x":[1,2]}').x[1]);
+        log(o?.p?.q, new Map([[1, "m"]]).get(1), new Set([1, 1, 2]).size, `t${1 + 1}`);
+        Promise.resolve(1).then(v => log("promise", v));
+        setTimeout(() => log("timeout"), 5);
+        log("sync");
+        var o;
+    )");
+    const char *want[] = {"3 a1 0.30000000000000004 object undefined", "610", "10,11,12", "5 8 {\"z\":1}", "hi x! true", "05/01/2024 bbb", "true",
+                          "5 5 1,5,10", "{\"k\":[1,\"é\",null]} 2", "undefined m 2 t2", "sync\npromise 1\ntimeout"};
+    for (auto w : want) CHECK(has(o, w), (std::string("JS output: ") + w + "\n--- got:\n" + o).c_str());
+
+    o = run_js("<body><div id=a class='x y'><p>one</p><p>two</p></div><button id=b onclick=\"console.log('inline')\">b</button>", R"(
+        var a = document.getElementById("a");
+        console.log(a.tagName, a.children.length, a.querySelectorAll("p")[1].textContent, a.classList.contains("y"));
+        var p = document.createElement("p"); p.textContent = "three"; a.appendChild(p);
+        console.log(a.innerHTML);
+        a.style.backgroundColor = "red"; console.log(a.getAttribute("style"));
+        document.getElementById("b").click();
+        document.getElementById("b").addEventListener("click", function (e) { e.preventDefault(); console.log("listener"); });
+        document.getElementById("b").click();
+        console.log(location.hostname, document.cookie === "", navigator.platform, screen.width);
+    )");
+    CHECK(has(o, "DIV 2 two true"), "DOM reading");
+    CHECK(has(o, "<p>one</p><p>two</p><p>three</p>"), "DOM changes");
+    CHECK(has(o, "background-color: red;"), "style writes the attribute");
+    CHECK(has(o, "inline\ninline\nlistener"), "inline handlers and listeners");
+    CHECK(has(o, "example.com true Win32 1000"), "location and the Tor Browser fingerprint");
+
+    // nothing that sends or stores
+    o = run_js("", "console.log(typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof localStorage, typeof indexedDB, navigator.sendBeacon('x'))");
+    CHECK(has(o, "undefined undefined undefined undefined undefined false"), "no network or storage for scripts");
+    std::string err;
+    run_js("", "eval('1+1')", &err);
+    CHECK(has(err, "EvalError"), "eval refused");
+
+    // limits
+    js::Limits lim;
+    lim.steps = 2000000;
+    run_js("", "while (true) {}", &err, lim);
+    CHECK(has(err, "steps"), "endless loop stopped");
+    run_js("", "var a = []; while (true) a.push('xxxxxxxxxxxxxxxx' + a.length);", &err);
+    CHECK(has(err, "memory"), "memory limit");
+    o = run_js("", "function r(n) { return r(n + 1); } try { r(0); } catch (e) { console.log(e.name); }");
+    CHECK(has(o, "RangeError"), "deep recursion is an error, not a crash");
+    o = run_js("", "var s = 0; for (var i = 0; i < 300000; i++) { s += i; } console.log(s);");
+    CHECK(has(o, "44999850000"), "long loops with blocks do not run out of memory");
+    run_js("", "var x = (", &err);
+    CHECK(has(err, "SyntaxError"), "syntax errors reported");
+}
+
+// ---------------- broken and random input ----------------
+
+static void test_fuzz() {
+    std::mt19937 rng(12345);
+    const char *seeds[] = {"<html><body><table><tr><td><p>a<b>b<i>c</table><form><input><select><option>x</select></form>",
+                           "<div style=\"width:50%;margin:-5px;padding:1e9px;font-size:-3px\"><span>x</span><img width=99999 height=99999></div>",
+                           "<ul><li><ol><li><dl><dt>a<dd>b</dl></ol></ul><pre>\t\tcode</pre><svg><foo/></svg>&#0;&#xD800;&bogus;"};
+    std::string alphabet = "<>/=\"' abcdeiptrlmhsvx&#;:{}()[]-.0123456789\n\t%!";
+    for (int round = 0; round < 300; round++) {
+        std::string s = seeds[round % 3];
+        for (int k = 0; k < 20; k++) {
+            size_t at = rng() % (s.size() + 1);
+            if (rng() % 2) s.insert(at, 1, alphabet[rng() % alphabet.size()]);
+            else if (!s.empty()) s.erase(at % s.size(), 1);
+        }
+        auto d = parse_html(s);
+        std::vector<Sheet> sh;
+        MediaEnv env;
+        sh.push_back(parse_css(s, env));
+        std::vector<const Sheet *> sp{&sh[0]};
+        apply_styles(*d, sp, env);
+        LayoutConfig c;
+        layout(*d, c);
+        dump_text(*d, 40);
+        Image im;
+        decode_image(s, im);
+    }
+    // random bytes behind real image headers
+    const char *heads[] = {"\x89PNG\r\n\x1a\n", "\xff\xd8\xff", "GIF89a"};
+    for (int round = 0; round < 300; round++) {
+        std::string s = heads[round % 3];
+        size_t n = rng() % 400;
+        for (size_t k = 0; k < n; k++) s += (char)(rng() & 0xff);
+        Image im;
+        decode_image(s, im);
+    }
+    // scripts made of random tokens
+    const char *tokens[] = {"var", "x", "=", "(", ")", "{", "}", "[", "]", ";", "1", "'s'", "+", "function", "f", "return", "if", "for", "while",
+                            "=>", ",", ".", "new", "class", "a", "?.", "...", "`t${", "}`", "/re/g", "try", "catch", "throw", "null", "this"};
+    js::Limits lim;
+    lim.steps = 100000;
+    for (int round = 0; round < 300; round++) {
+        std::string code;
+        for (int k = 0; k < 40; k++) code += std::string(tokens[rng() % (sizeof tokens / sizeof *tokens)]) + " ";
+        run_js("<p>x</p>", code, nullptr, lim);
+    }
+    CHECK(true, "fuzzing ended without crashing");
+}
+
+int main(int argc, char **argv) {
+    test_html();
+    test_css_layout();
+    if (argc > 1) test_images(argv[1]);
+    test_urls_cookies();
+    test_http();
+    test_js();
+    test_fuzz();
+    printf("web: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

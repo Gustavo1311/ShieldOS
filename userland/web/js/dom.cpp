@@ -1,0 +1,1638 @@
+// Véu: what scripts see of the page. window, document, elements, events and timers.
+// navigator, screen and the clock say the same as Tor Browser does, for everybody. There is no fetch,
+// XMLHttpRequest, WebSocket, cookie, localStorage, indexedDB or canvas: scripts cannot send or keep anything.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "js.h"
+#include "../css.h"
+#include "../net.h"
+
+namespace web {
+namespace js {
+
+namespace {
+
+Value arg(std::vector<Value> &a, size_t i) { return i < a.size() ? a[i] : Value(); }
+
+// "background-color" <-> "backgroundColor"
+std::string kebab(const std::string &camel) {
+    std::string o;
+    for (char c : camel) {
+        if (c >= 'A' && c <= 'Z') {
+            o += '-';
+            o += (char)(c + 32);
+        } else o += c;
+    }
+    if (o.compare(0, 4, "css-") == 0 && camel.compare(0, 3, "css") == 0) o = o.substr(4);  // cssFloat
+    return o;
+}
+
+std::vector<std::string> split_selector_list(const std::string &s) {
+    std::vector<std::string> out;
+    int depth = 0;
+    char quote = 0;
+    std::string cur;
+    for (char c : s) {
+        if (quote) {
+            if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') quote = c;
+        else if (c == '(' || c == '[') depth++;
+        else if (c == ')' || c == ']') depth--;
+        else if (c == ',' && depth == 0) {
+            out.push_back(cur);
+            cur.clear();
+            continue;
+        }
+        cur += c;
+    }
+    out.push_back(cur);
+    return out;
+}
+
+struct SelectorList {
+    std::vector<std::shared_ptr<Selector>> list;
+    bool match(const Node *n) const {
+        for (auto &s : list)
+            if (matches(*s, n)) return true;
+        return false;
+    }
+};
+
+SelectorList compile(Engine &E, const std::string &text) {
+    SelectorList l;
+    for (auto &part : split_selector_list(text)) {
+        auto s = parse_selector(part);
+        if (!s) E.throw_error("SyntaxError", "'" + text + "' is not a valid selector");
+        l.list.push_back(s);
+    }
+    return l;
+}
+
+std::vector<std::pair<std::string, std::string>> inline_decls(const Node *n) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto &d : parse_decls(n->get("style"))) {
+        bool found = false;
+        for (auto &o : out)
+            if (o.first == d.prop) {
+                o.second = d.value;
+                found = true;
+            }
+        if (!found) out.push_back({d.prop, d.value});
+    }
+    return out;
+}
+
+void write_decls(Node *n, const std::vector<std::pair<std::string, std::string>> &decls) {
+    std::string s;
+    for (auto &d : decls) {
+        if (d.second.empty()) continue;
+        if (!s.empty()) s += " ";
+        s += d.first + ": " + d.second + ";";
+    }
+    if (s.empty()) n->remove_attr("style");
+    else n->set("style", s);
+}
+
+Node *prev_sibling(Node *n, bool elements) {
+    if (!n->parent) return nullptr;
+    auto &k = n->parent->kids;
+    auto it = std::find(k.begin(), k.end(), n);
+    while (it != k.begin()) {
+        --it;
+        if (!elements || (*it)->type == NodeType::Element) return *it;
+    }
+    return nullptr;
+}
+
+Node *next_sibling(Node *n, bool elements) {
+    if (!n->parent) return nullptr;
+    auto &k = n->parent->kids;
+    auto it = std::find(k.begin(), k.end(), n);
+    if (it == k.end()) return nullptr;
+    for (++it; it != k.end(); ++it)
+        if (!elements || (*it)->type == NodeType::Element) return *it;
+    return nullptr;
+}
+
+bool contains(const Node *a, const Node *b) {
+    for (const Node *x = b; x; x = x->parent)
+        if (x == a) return true;
+    return false;
+}
+
+std::string outer_html(Node *n) {
+    Node holder;
+    holder.type = NodeType::Element;
+    holder.tag = "div";
+    holder.kids.push_back(n);
+    std::string s = serialize(&holder);
+    holder.kids.clear();
+    return s;
+}
+
+bool is_fragment(const Node *n) { return n->type == NodeType::Element && n->tag == "#document-fragment"; }
+
+}  // namespace
+
+// ================= wrappers =================
+
+Value Engine::wrap(Node *n) {
+    if (!n) return Value::null();
+    if (n->js_id && n->js_id <= wrappers.size() && wrappers[n->js_id - 1]) return Value(wrappers[n->js_id - 1]);
+    Obj *proto = n->type == NodeType::Document ? document_proto : node_proto;
+    Obj *o = make(Kind::Dom, proto);
+    o->node = n;
+    wrappers.push_back(o);
+    n->js_id = (uint32_t)wrappers.size();
+    return Value(o);
+}
+
+Node *Engine::node_of(const Value &v) const {
+    if (!v.obj() || v.o->kind != Kind::Dom || !v.o->name.empty()) return nullptr;
+    return v.o->node;
+}
+
+namespace {
+
+Node *need_node(Engine &E, const Value &v) {
+    Node *n = E.node_of(v);
+    if (!n) E.throw_error("TypeError", "parameter is not of type 'Node'");
+    return n;
+}
+
+Document &doc_of(Engine &E) {
+    if (!E.page.doc) E.throw_error("Error", "no document");
+    return *E.page.doc;
+}
+
+void check_room(Engine &E) {
+    if (doc_of(E).pool.size() >= MAX_NODES) E.throw_error("RangeError", "too many nodes");
+}
+
+Value list(Engine &E, const std::vector<Node *> &nodes) {
+    std::vector<Value> items;
+    for (Node *n : nodes) items.push_back(E.wrap(n));
+    Obj *a = E.make_array(items);
+    E.define(a, "item", E.get(Value(E.global), "__item"));
+    return Value(a);
+}
+
+std::vector<Node *> elements_under(Node *root, const std::function<bool(Node *)> &want, size_t max = (size_t)-1) {
+    std::vector<Node *> out;
+    walk(root, [&](Node *n) {
+        if (out.size() >= max) return false;
+        if (n != root && n->type == NodeType::Element && want(n)) out.push_back(n);
+        return true;
+    });
+    return out;
+}
+
+Node *by_id(Node *root, const std::string &id) {
+    Node *found = nullptr;
+    walk(root, [&](Node *n) {
+        if (found) return false;
+        if (n->type == NodeType::Element && n->get("id") == id) {
+            found = n;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+void changed(Engine &E) {
+    E.dirty = true;
+    if (E.page.changed) E.page.changed();
+}
+
+// moves kid under parent before ref (nullptr: at the end); fragments give their children
+void insert(Engine &E, Node *parent, Node *kid, Node *ref) {
+    if (contains(kid, parent)) E.throw_error("HierarchyRequestError", "the new child contains the parent");
+    if (parent->type == NodeType::Text || parent->type == NodeType::Comment) E.throw_error("HierarchyRequestError", "text cannot have children");
+    Document &d = doc_of(E);
+    std::vector<Node *> kids;
+    if (is_fragment(kid)) kids = kid->kids;
+    else kids.push_back(kid);
+    for (Node *k : kids) {
+        if (k->parent) d.detach(k);
+        if (ref && ref->parent == parent) d.insert_before(parent, k, ref);
+        else d.append(parent, k);
+    }
+    changed(E);
+}
+
+Node *clone(Document &d, Node *n, bool deep) {
+    Node *c = d.make(n->type, n->type == NodeType::Element ? n->tag : n->text);
+    c->attrs = n->attrs;
+    c->value = n->value;
+    c->checked = n->checked;
+    if (deep)
+        for (Node *k : n->kids) d.append(c, clone(d, k, true));
+    return c;
+}
+
+// a list of nodes or strings (append, prepend, before, after, replaceWith)
+std::vector<Node *> nodes_from(Engine &E, std::vector<Value> &a) {
+    std::vector<Node *> out;
+    for (auto &v : a) {
+        if (Node *n = E.node_of(v)) out.push_back(n);
+        else {
+            check_room(E);
+            out.push_back(doc_of(E).make(NodeType::Text, E.to_string(v)));
+        }
+    }
+    return out;
+}
+
+std::vector<Node *> options_of(Node *sel);
+
+std::string option_value(Node *o) { return o->has("value") ? o->get("value") : trim(o->text_content()); }
+
+std::string select_value(Node *sel) {
+    if (!sel->value.empty()) {  // the browser keeps the index of the chosen option here
+        auto opts = options_of(sel);
+        size_t i = (size_t)atol(sel->value.c_str());
+        return i < opts.size() ? option_value(opts[i]) : "";
+    }
+    Node *first = nullptr, *chosen = nullptr;
+    walk(sel, [&](Node *n) {
+        if (n->is("option")) {
+            if (!first) first = n;
+            if (n->has("selected") && !chosen) chosen = n;
+        }
+        return true;
+    });
+    Node *o = chosen ? chosen : first;
+    if (!o) return "";
+    return o->has("value") ? o->get("value") : trim(o->text_content());
+}
+
+std::vector<Node *> options_of(Node *sel) {
+    return elements_under(sel, [](Node *n) { return n->is("option"); });
+}
+
+std::string resolved(Engine &E, const std::string &v) { return E.page.resolve ? E.page.resolve(v) : v; }
+
+}  // namespace
+
+// properties of nodes and the helper objects (style, classList, dataset, location) read by Engine::get
+bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
+    const std::string &what = o->name;
+    Node *n = o->node;
+    if (what == "location") {
+        Url u = parse_url(E.page.url);
+        if (key == "href") out = Value(E.page.url);
+        else if (key == "protocol") out = Value(u.scheme + ":");
+        else if (key == "host") out = Value(u.host + (u.port ? ":" + std::to_string(u.port) : ""));
+        else if (key == "hostname") out = Value(u.host);
+        else if (key == "port") out = Value(u.port ? std::to_string(u.port) : "");
+        else if (key == "pathname") out = Value(u.opaque.empty() ? u.path : u.opaque);
+        else if (key == "search") out = Value(u.has_query && !u.query.empty() ? "?" + u.query : "");
+        else if (key == "hash") out = Value(u.fragment.empty() ? "" : "#" + u.fragment);
+        else if (key == "origin") out = Value(u.http() ? u.origin() : "null");
+        else return false;
+        return true;
+    }
+    if (!n) return false;
+    if (what == "style") {
+        if (key == "cssText") {
+            out = Value(n->get("style"));
+            return true;
+        }
+        if (key == "length") {
+            out = Value((double)inline_decls(n).size());
+            return true;
+        }
+        if (key.empty() || !isalpha((unsigned char)key[0]) || E.style_proto->props.count(key)) return false;
+        std::string prop = kebab(key);
+        out = Value("");
+        for (auto &d : inline_decls(n))
+            if (d.first == prop) out = Value(d.second);
+        return true;
+    }
+    if (what == "classList") {
+        if (key == "length") out = Value((double)split_ws(n->get("class")).size());
+        else if (key == "value") out = Value(n->get("class"));
+        else {
+            size_t idx = 0;
+            bool num = !key.empty() && std::all_of(key.begin(), key.end(), [](char c) { return isdigit((unsigned char)c); });
+            if (!num) return false;
+            idx = (size_t)atol(key.c_str());
+            auto c = split_ws(n->get("class"));
+            out = idx < c.size() ? Value(c[idx]) : Value();
+        }
+        return true;
+    }
+    if (what == "dataset") {
+        std::string attr = "data-" + kebab(key);
+        if (!n->has(attr)) return false;
+        out = Value(n->get(attr));
+        return true;
+    }
+    if (!what.empty()) return false;
+
+    // ----- every node -----
+    auto element_list = [&](const std::vector<Node *> &v) { out = list(E, v); };
+    if (key == "nodeType") {
+        out = Value(n->type == NodeType::Element ? (is_fragment(n) ? 11.0 : 1.0) : n->type == NodeType::Text ? 3.0 : n->type == NodeType::Comment ? 8.0 : 9.0);
+        return true;
+    }
+    if (key == "nodeName" || key == "tagName" || key == "localName") {
+        if (n->type == NodeType::Element) {
+            std::string t = is_fragment(n) ? "#document-fragment" : n->tag;
+            if (key != "localName")
+                for (auto &c : t) c = (char)toupper((unsigned char)c);
+            out = Value(t);
+        } else if (key == "tagName") out = Value();
+        else out = Value(n->type == NodeType::Text ? "#text" : n->type == NodeType::Comment ? "#comment" : "#document");
+        return true;
+    }
+    if (key == "parentNode" || key == "parentElement") {
+        Node *p = n->parent;
+        if (key == "parentElement" && p && p->type != NodeType::Element) p = nullptr;
+        out = E.wrap(p);
+        return true;
+    }
+    if (key == "childNodes") {
+        element_list(n->kids);
+        return true;
+    }
+    if (key == "children") {
+        std::vector<Node *> v;
+        for (Node *k : n->kids)
+            if (k->type == NodeType::Element) v.push_back(k);
+        element_list(v);
+        return true;
+    }
+    if (key == "childElementCount") {
+        double c = 0;
+        for (Node *k : n->kids) c += k->type == NodeType::Element;
+        out = Value(c);
+        return true;
+    }
+    if (key == "firstChild") {
+        out = E.wrap(n->kids.empty() ? nullptr : n->kids.front());
+        return true;
+    }
+    if (key == "lastChild") {
+        out = E.wrap(n->kids.empty() ? nullptr : n->kids.back());
+        return true;
+    }
+    if (key == "firstElementChild" || key == "lastElementChild") {
+        Node *f = nullptr;
+        for (Node *k : n->kids)
+            if (k->type == NodeType::Element) {
+                f = k;
+                if (key == "firstElementChild") break;
+            }
+        out = E.wrap(f);
+        return true;
+    }
+    if (key == "nextSibling" || key == "nextElementSibling") {
+        out = E.wrap(next_sibling(n, key == "nextElementSibling"));
+        return true;
+    }
+    if (key == "previousSibling" || key == "previousElementSibling") {
+        out = E.wrap(prev_sibling(n, key == "previousElementSibling"));
+        return true;
+    }
+    if (key == "ownerDocument") {
+        out = E.page.doc ? E.wrap(E.page.doc->root) : Value::null();
+        return true;
+    }
+    if (key == "isConnected") {
+        out = Value(E.page.doc && contains(E.page.doc->root, n));
+        return true;
+    }
+    if (key == "textContent" || key == "innerText" || key == "nodeValue" || key == "data") {
+        if (n->type == NodeType::Document && key != "textContent") out = Value::null();
+        else if ((key == "nodeValue" || key == "data") && n->type == NodeType::Element) out = Value::null();
+        else if (n->type == NodeType::Element || n->type == NodeType::Document) out = Value(n->text_content());
+        else out = Value(n->text);
+        return true;
+    }
+    if (n->type == NodeType::Text || n->type == NodeType::Comment) {
+        if (key == "length") {
+            out = E.get(Value(n->text), "length");
+            return true;
+        }
+        return false;
+    }
+
+    // ----- the document -----
+    if (n->type == NodeType::Document) {
+        Document *d = E.page.doc;
+        if (!d) return false;
+        if (key == "documentElement") out = E.wrap(d->html());
+        else if (key == "body") out = E.wrap(d->body());
+        else if (key == "head") out = E.wrap(d->head());
+        else if (key == "title") out = Value(d->title);
+        else if (key == "URL" || key == "documentURI") out = Value(E.page.url);
+        else if (key == "location") out = E.get(Value(E.global), "location");
+        else if (key == "defaultView") out = Value(E.global);
+        else if (key == "readyState") out = Value("complete");
+        else if (key == "cookie") out = Value("");  // no cookies for scripts
+        else if (key == "referrer") out = Value("");
+        else if (key == "domain") out = Value(parse_url(E.page.url).host);
+        else if (key == "characterSet" || key == "charset") out = Value("UTF-8");
+        else if (key == "compatMode") out = Value("CSS1Compat");
+        else if (key == "contentType") out = Value("text/html");
+        else if (key == "visibilityState") out = Value("visible");
+        else if (key == "hidden") out = Value(false);
+        else if (key == "activeElement") out = E.wrap(d->body());
+        else if (key == "scrollingElement") out = E.wrap(d->html());
+        else if (key == "forms") element_list(elements_under(d->root, [](Node *x) { return x->is("form"); }));
+        else if (key == "images") element_list(elements_under(d->root, [](Node *x) { return x->is("img"); }));
+        else if (key == "scripts") element_list(elements_under(d->root, [](Node *x) { return x->is("script"); }));
+        else if (key == "links") element_list(elements_under(d->root, [](Node *x) { return (x->is("a") || x->is("area")) && x->has("href"); }));
+        else return false;
+        return true;
+    }
+
+    // ----- elements -----
+    const std::string &tag = n->tag;
+    if (key == "id" || key == "className" || key == "title" || key == "lang" || key == "dir" || key == "name" || key == "alt" || key == "rel" || key == "target" ||
+        key == "placeholder" || key == "htmlFor" || key == "content" || key == "role") {
+        std::string attr = key == "className" ? "class" : key == "htmlFor" ? "for" : key;
+        out = Value(n->get(attr));
+        return true;
+    }
+    if (key == "type") {
+        std::string t = lower(n->get("type"));
+        if (t.empty() && tag == "input") t = "text";
+        if (t.empty() && tag == "button") t = "submit";
+        if (tag == "select") t = n->has("multiple") ? "select-multiple" : "select-one";
+        if (tag == "textarea") t = "textarea";
+        out = Value(t);
+        return true;
+    }
+    if (key == "href" || key == "src" || key == "action") {
+        if (!n->has(key)) out = Value(key == "action" ? E.page.url : "");
+        else out = Value(resolved(E, n->get(key)));
+        return true;
+    }
+    if (key == "disabled" || key == "hidden" || key == "required" || key == "readOnly" || key == "multiple" || key == "autofocus" || key == "selected" ||
+        key == "defer" || key == "async" || key == "open") {
+        std::string attr = key == "readOnly" ? "readonly" : key;
+        out = Value(n->has(attr));
+        return true;
+    }
+    if (key == "checked") {
+        out = Value(n->checked);
+        return true;
+    }
+    if (key == "value") {
+        if (tag == "select") out = Value(select_value(n));
+        else if (tag == "option") out = Value(n->has("value") ? n->get("value") : trim(n->text_content()));
+        else if (tag == "input" || tag == "textarea") out = Value(n->value);
+        else if (tag == "button" || tag == "li" || tag == "data" || tag == "meter" || tag == "progress" || tag == "param") out = Value(n->get("value"));
+        else return false;
+        return true;
+    }
+    if (key == "defaultValue") {
+        out = Value(tag == "textarea" ? n->text_content() : n->get("value"));
+        return true;
+    }
+    if (key == "text" && (tag == "option" || tag == "a" || tag == "script" || tag == "title")) {
+        out = Value(n->text_content());
+        return true;
+    }
+    if (tag == "select" && (key == "selectedIndex" || key == "options" || key == "length")) {
+        auto opts = options_of(n);
+        if (key == "options") element_list(opts);
+        else if (key == "length") out = Value((double)opts.size());
+        else {
+            double idx = opts.empty() ? -1 : 0;
+            if (!n->value.empty()) idx = (double)atol(n->value.c_str());
+            else
+            for (size_t i = 0; i < opts.size(); i++)
+                if (opts[i]->has("selected")) {
+                    idx = (double)i;
+                    break;
+                }
+            out = Value(idx);
+        }
+        return true;
+    }
+    if (tag == "form" && (key == "elements" || key == "length")) {
+        auto els = elements_under(n, [](Node *x) { return x->is("input") || x->is("select") || x->is("textarea") || x->is("button"); });
+        if (key == "length") out = Value((double)els.size());
+        else element_list(els);
+        return true;
+    }
+    if (key == "form") {
+        Node *f = n->parent;
+        while (f && !f->is("form")) f = f->parent;
+        out = E.wrap(f);
+        return true;
+    }
+    if (key == "innerHTML") {
+        out = Value(serialize(n));
+        return true;
+    }
+    if (key == "outerHTML") {
+        out = Value(outer_html(n));
+        return true;
+    }
+    if (key == "style" || key == "classList" || key == "dataset") {
+        // one helper object per element, kept in a hidden property
+        std::string hidden = "__" + key;
+        Value w = E.wrap(n);
+        auto it = w.o->props.find(hidden);
+        if (it != w.o->props.end()) {
+            out = it->second;
+            return true;
+        }
+        Obj *h = E.make(Kind::Dom, key == "style" ? E.style_proto : key == "classList" ? E.tokens_proto : E.dataset_proto);
+        h->node = n;
+        h->name = key;
+        w.o->props[hidden] = Value(h);
+        out = Value(h);
+        return true;
+    }
+    if (key == "width" || key == "height") {
+        if (!n->has(key)) return false;
+        out = Value((double)atof(n->get(key).c_str()));
+        return true;
+    }
+    // without a script view of the layout, sizes read as zero
+    static const char *zero[] = {"offsetWidth", "offsetHeight", "offsetTop", "offsetLeft", "clientWidth", "clientHeight", "clientTop", "clientLeft",
+                                 "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "naturalWidth", "naturalHeight", "tabIndex"};
+    for (auto z : zero)
+        if (key == z) {
+            out = Value(key == "tabIndex" ? (tag == "a" || tag == "input" || tag == "button" || tag == "select" || tag == "textarea" ? 0.0 : -1.0) : 0.0);
+            return true;
+        }
+    if (key == "offsetParent") {
+        out = E.page.doc ? E.wrap(E.page.doc->body()) : Value::null();
+        return true;
+    }
+    if (key == "complete" && tag == "img") {
+        out = Value(true);
+        return true;
+    }
+    return false;
+}
+
+bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
+    const std::string &what = o->name;
+    Node *n = o->node;
+    if (what == "location") {
+        if (key == "href" || key == "hash" || key == "search" || key == "pathname") {
+            std::string to = E.to_string(v);
+            if (key == "hash") to = (to.empty() || to[0] == '#') ? to : "#" + to;
+            if (key == "search") to = (to.empty() || to[0] == '?') ? to : "?" + to;
+            if (E.page.navigate) E.page.navigate(resolved(E, to));
+            return true;
+        }
+        return false;
+    }
+    if (!n) return false;
+    if (what == "style") {
+        if (key == "cssText") {
+            n->set("style", E.to_string(v));
+            changed(E);
+            return true;
+        }
+        if (key.empty() || !isalpha((unsigned char)key[0])) return false;
+        std::string prop = kebab(key), val = v.nullish() ? "" : E.to_string(v);
+        auto decls = inline_decls(n);
+        bool found = false;
+        for (auto &d : decls)
+            if (d.first == prop) {
+                d.second = val;
+                found = true;
+            }
+        if (!found) decls.push_back({prop, val});
+        write_decls(n, decls);
+        changed(E);
+        return true;
+    }
+    if (what == "classList") {
+        if (key == "value") {
+            n->set("class", E.to_string(v));
+            changed(E);
+            return true;
+        }
+        return false;
+    }
+    if (what == "dataset") {
+        n->set("data-" + kebab(key), E.to_string(v));
+        changed(E);
+        return true;
+    }
+    if (!what.empty()) return false;
+
+    if (key == "textContent" || key == "innerText" || key == "nodeValue" || key == "data") {
+        std::string s = v.nullish() ? "" : E.to_string(v);
+        E.account(s.size());
+        if (n->type == NodeType::Text || n->type == NodeType::Comment) n->text = s;
+        else if (n->type == NodeType::Element && key != "nodeValue" && key != "data") {
+            Document &d = doc_of(E);
+            while (!n->kids.empty()) d.detach(n->kids.back());
+            if (!s.empty()) {
+                check_room(E);
+                d.append(n, d.make(NodeType::Text, s));
+            }
+        } else return true;
+        changed(E);
+        return true;
+    }
+    if (n->type != NodeType::Element) {
+        if (n->type == NodeType::Document && key == "title" && E.page.doc) {
+            E.page.doc->title = E.to_string(v);
+            changed(E);
+            return true;
+        }
+        if (n->type == NodeType::Document && key == "cookie") return true;  // dropped
+        return false;
+    }
+    const std::string &tag = n->tag;
+    if (key == "id" || key == "className" || key == "title" || key == "lang" || key == "dir" || key == "name" || key == "alt" || key == "rel" || key == "target" ||
+        key == "placeholder" || key == "htmlFor" || key == "href" || key == "src" || key == "action" || key == "type" || key == "role") {
+        std::string attr = key == "className" ? "class" : key == "htmlFor" ? "for" : key;
+        n->set(attr, E.to_string(v));
+        changed(E);
+        return true;
+    }
+    if (key == "disabled" || key == "hidden" || key == "required" || key == "readOnly" || key == "multiple" || key == "selected" || key == "open") {
+        std::string attr = key == "readOnly" ? "readonly" : key;
+        if (E.truthy(v)) n->set(attr, "");
+        else n->remove_attr(attr);
+        if (key == "selected" && E.truthy(v) && n->parent) {
+            Node *sel = n->parent;
+            while (sel && !sel->is("select")) sel = sel->parent;
+            if (sel && !sel->has("multiple")) {
+                auto opts = options_of(sel);
+                for (size_t i = 0; i < opts.size(); i++) {
+                    if (opts[i] != n) opts[i]->remove_attr("selected");
+                    else sel->value = std::to_string(i);
+                }
+            }
+        }
+        changed(E);
+        return true;
+    }
+    if (key == "checked") {
+        n->checked = E.truthy(v);
+        if (n->checked && lower(n->get("type")) == "radio" && !n->get("name").empty() && E.page.doc) {
+            std::string name = n->get("name");
+            walk(E.page.doc->root, [&](Node *x) {
+                if (x != n && x->is("input") && lower(x->get("type")) == "radio" && x->get("name") == name) x->checked = false;
+                return true;
+            });
+        }
+        changed(E);
+        return true;
+    }
+    if (key == "value") {
+        std::string s = E.to_string(v);
+        if (tag == "select") {
+            auto opts = options_of(n);
+            n->value.clear();
+            for (size_t i = 0; i < opts.size(); i++) {
+                if (option_value(opts[i]) == s && n->value.empty()) {
+                    opts[i]->set("selected", "");
+                    n->value = std::to_string(i);
+                } else opts[i]->remove_attr("selected");
+            }
+        } else if (tag == "input" || tag == "textarea") n->value = s;
+        else n->set("value", s);
+        changed(E);
+        return true;
+    }
+    if (key == "selectedIndex" && tag == "select") {
+        auto opts = options_of(n);
+        long idx = to_long(E.to_number(v));
+        for (long i = 0; i < (long)opts.size(); i++) {
+            if (i == idx) opts[(size_t)i]->set("selected", "");
+            else opts[(size_t)i]->remove_attr("selected");
+        }
+        n->value = idx >= 0 && idx < (long)opts.size() ? std::to_string(idx) : "";
+        changed(E);
+        return true;
+    }
+    if (key == "innerHTML" || key == "outerHTML") {
+        Document &d = doc_of(E);
+        std::string html = v.nullish() ? "" : E.to_string(v);
+        E.account(html.size() * 4);
+        E.step((long)html.size() / 8);
+        if (key == "innerHTML") {
+            while (!n->kids.empty()) d.detach(n->kids.back());
+            parse_fragment(d, n, html);
+        } else if (n->parent) {
+            Node *holder = d.make(NodeType::Element, "div");
+            parse_fragment(d, holder, html);
+            Node *parent = n->parent;
+            std::vector<Node *> kids = holder->kids;
+            for (Node *k : kids) {
+                d.detach(k);
+                d.insert_before(parent, k, n);
+            }
+            d.detach(n);
+        }
+        changed(E);
+        return true;
+    }
+    if (key == "width" || key == "height") {
+        n->set(key, E.to_string(v));
+        changed(E);
+        return true;
+    }
+    if (key == "style") {
+        n->set("style", E.to_string(v));
+        changed(E);
+        return true;
+    }
+    return false;
+}
+
+// ================= events =================
+
+namespace {
+
+Value make_event(Engine &E, const std::string &type, bool bubbles, Node *target) {
+    Obj *ev = E.make(Kind::Plain, E.event_proto);
+    E.define(ev, "type", Value(type));
+    E.define(ev, "bubbles", Value(bubbles));
+    E.define(ev, "cancelable", Value(true));
+    E.define(ev, "defaultPrevented", Value(false));
+    E.define(ev, "target", target ? E.wrap(target) : Value(E.global));
+    E.define(ev, "currentTarget", Value::null());
+    E.define(ev, "timeStamp", Value(std::floor((double)E.now() / 100) * 100));
+    E.define(ev, "isTrusted", Value(true));
+    E.define(ev, "__stop", Value(false));
+    return Value(ev);
+}
+
+void fire_on(Engine &E, Node *at, const Value &ev, const std::string &type) {
+    E.set(ev, "currentTarget", at ? E.wrap(at) : Value(E.global));
+    // inline handler: onclick="..." or el.onclick = function
+    Value holder = at ? E.wrap(at) : Value(E.global);
+    std::string prop = "on" + type;
+    Value h;
+    auto it = holder.o->props.find(prop);
+    if (it != holder.o->props.end()) h = it->second;
+    else if (at && at->type == NodeType::Element && at->has(prop)) {
+        h = E.compile_handler(at->get(prop));
+        holder.o->props[prop] = h;
+        holder.o->order.push_back(prop);
+    }
+    if (E.callable(h)) {
+        Value r = E.call(h, holder, {ev});
+        if (r.t == Value::Bool && !r.b) E.set(ev, "defaultPrevented", Value(true));
+    }
+    std::vector<Engine::Listener> copy = at ? E.listeners[at] : E.window_listeners;
+    for (auto &l : copy) {
+        if (l.type != type) continue;
+        if (l.once) {
+            auto &live = at ? E.listeners[at] : E.window_listeners;
+            for (size_t i = 0; i < live.size(); i++)
+                if (live[i].type == type && E.strict_equal(live[i].fn, l.fn)) {
+                    live.erase(live.begin() + (long)i);
+                    break;
+                }
+        }
+        if (E.callable(l.fn)) E.call(l.fn, holder, {ev});
+        else if (l.fn.obj()) {
+            Value handle = E.get(l.fn, "handleEvent");
+            if (E.callable(handle)) E.call(handle, l.fn, {ev});
+        }
+    }
+}
+
+bool propagate(Engine &E, Node *target, const Value &ev, const std::string &type, bool bubbles) {
+    std::vector<Node *> path;
+    for (Node *x = target; x; x = x->parent) path.push_back(x);
+    for (size_t i = 0; i < path.size(); i++) {
+        if (i > 0 && !bubbles) break;
+        fire_on(E, path[i], ev, type);
+        if (E.truthy(E.get(ev, "__stop"))) return !E.truthy(E.get(ev, "defaultPrevented"));
+    }
+    if (bubbles || !target) fire_on(E, nullptr, ev, type);
+    return !E.truthy(E.get(ev, "defaultPrevented"));
+}
+
+}  // namespace
+
+bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
+    StackBase sb(*this);
+    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    reset_counters();
+    bool ok = true;
+    try {
+        Value ev = make_event(*this, type, bubbles, target);
+        ok = propagate(*this, target, ev, type, bubbles);
+    } catch (Thrown &t) {
+        std::string msg;
+        try {
+            msg = t.v.obj() && t.v.o->kind == Kind::Error ? t.v.o->name + ": " + to_string(get(t.v, "message")) : "Uncaught " + to_string(t.v);
+        } catch (...) {
+            msg = "Uncaught exception";
+        }
+        last_error = type + ": " + msg;
+        if (page.log) page.log(last_error);
+    } catch (Abort &a) {
+        last_error = type + ": stopped (" + a.why + ")";
+        if (page.log) page.log(last_error);
+    }
+    return ok;
+}
+
+long Engine::run_timers(long now_ms) {
+    StackBase sb(*this);
+    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    reset_counters();
+    // runs what is due; timers added while running (promises) run in this turn too, up to a limit
+    for (int rounds = 0; rounds < 10000; rounds++) {
+        size_t best = timers.size();
+        for (size_t i = 0; i < timers.size(); i++)
+            if (timers[i].at <= now_ms && (best == timers.size() || timers[i].at < timers[best].at || (timers[i].at == timers[best].at && timers[i].id < timers[best].id)))
+                best = i;
+        if (best == timers.size()) break;
+        Timer t = timers[best];
+        if (t.every > 0) timers[best].at = now_ms + std::max(t.every, 10L);
+        else timers.erase(timers.begin() + (long)best);
+        try {
+            if (callable(t.fn)) call(t.fn, Value(global), t.args);
+        } catch (Thrown &th) {
+            std::string msg;
+            try {
+                msg = th.v.obj() && th.v.o->kind == Kind::Error ? th.v.o->name + ": " + to_string(get(th.v, "message")) : "Uncaught " + to_string(th.v);
+            } catch (...) {
+                msg = "Uncaught exception";
+            }
+            last_error = "timer: " + msg;
+            if (page.log) page.log(last_error);
+        } catch (Abort &a) {
+            last_error = "timer: stopped (" + a.why + ")";
+            if (page.log) page.log(last_error);
+            // a runaway interval would stop the page every time: drop it
+            for (size_t i = 0; i < timers.size(); i++)
+                if (timers[i].id == t.id) {
+                    timers.erase(timers.begin() + (long)i);
+                    break;
+                }
+            reset_counters();
+        }
+    }
+    long next = -1;
+    for (auto &t : timers) {
+        long d = std::max(0L, t.at - now_ms);
+        if (next < 0 || d < next) next = d;
+    }
+    return next;
+}
+
+// ================= setup =================
+
+void Engine::setup_dom() {
+    auto fn = [&](Obj *target, const std::string &name, int len, Native f) {
+        Obj *o = make_function(name, std::move(f), len);
+        define(target, name, Value(o));
+        return o;
+    };
+    auto klass = [&](const std::string &name, Obj *proto) {
+        Obj *c = make_function(name, [name](Engine &E, Value, std::vector<Value> &) -> Value { E.throw_error("TypeError", "Illegal constructor"); }, 0);
+        define(c, "prototype", Value(proto));
+        define(proto, "constructor", Value(c));
+        define(global, name, Value(c));
+        return c;
+    };
+
+    node_proto = make();
+    document_proto = make(Kind::Plain, node_proto);
+    style_proto = make();
+    tokens_proto = make();
+    dataset_proto = make();
+    location_proto = make();
+    event_proto = make();
+
+    Obj *NodeC = klass("Node", node_proto);
+    for (const char *name : {"Element", "HTMLElement", "HTMLDivElement", "HTMLInputElement", "HTMLAnchorElement", "HTMLFormElement", "HTMLImageElement",
+                             "HTMLButtonElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLScriptElement", "Text", "CharacterData", "DocumentFragment",
+                             "Comment", "SVGElement", "HTMLCollection", "NodeList"}) {
+        define(global, name, Value(NodeC));
+    }
+    klass("Document", document_proto);
+    define(global, "HTMLDocument", get(Value(global), "Document"));
+    klass("CSSStyleDeclaration", style_proto);
+    klass("DOMTokenList", tokens_proto);
+    klass("DOMStringMap", dataset_proto);
+    klass("Location", location_proto);
+    define(NodeC, "ELEMENT_NODE", Value(1));
+    define(NodeC, "TEXT_NODE", Value(3));
+    define(NodeC, "COMMENT_NODE", Value(8));
+    define(NodeC, "DOCUMENT_NODE", Value(9));
+    define(NodeC, "DOCUMENT_FRAGMENT_NODE", Value(11));
+    fn(global, "__item", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Value v = E.get(s, E.to_string(Value(std::floor(E.to_number(arg(a, 0))))));
+        return v.undef() ? Value::null() : v;
+    });
+
+    // ----- node methods -----
+    fn(node_proto, "getAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        const std::string *v = n->attr(lower(E.to_string(arg(a, 0))));
+        return v ? Value(*v) : Value::null();
+    });
+    fn(node_proto, "setAttribute", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        std::string name = lower(E.to_string(arg(a, 0))), v = E.to_string(arg(a, 1));
+        if (name.empty() || name.find_first_of(" \t\n\"'<>/=") != std::string::npos) E.throw_error("InvalidCharacterError", "invalid attribute name");
+        n->set(name, v);
+        if (name.compare(0, 2, "on") == 0) {
+            Value w = E.wrap(n);
+            E.remove(w.o, name);  // compiled again on the next event
+        }
+        if (name == "value" && n->is("input")) n->value = v;
+        if (name == "checked") n->checked = true;
+        changed(E);
+        return Value();
+    });
+    fn(node_proto, "removeAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        n->remove_attr(lower(E.to_string(arg(a, 0))));
+        changed(E);
+        return Value();
+    });
+    fn(node_proto, "hasAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(need_node(E, s)->has(lower(E.to_string(arg(a, 0))))); });
+    fn(node_proto, "toggleAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        std::string name = lower(E.to_string(arg(a, 0)));
+        bool on = a.size() > 1 ? E.truthy(a[1]) : !n->has(name);
+        if (on) n->set(name, n->get(name));
+        else n->remove_attr(name);
+        changed(E);
+        return Value(on);
+    });
+    fn(node_proto, "getAttributeNames", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        std::vector<Value> r;
+        for (auto &at : need_node(E, s)->attrs) r.push_back(Value(at.first));
+        return Value(E.make_array(r));
+    });
+    fn(node_proto, "hasAttributes", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value { return Value(!need_node(E, s)->attrs.empty()); });
+    fn(node_proto, "appendChild", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        insert(E, need_node(E, s), need_node(E, arg(a, 0)), nullptr);
+        return arg(a, 0);
+    });
+    fn(node_proto, "insertBefore", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *ref = E.node_of(arg(a, 1));
+        Node *p = need_node(E, s);
+        if (ref && ref->parent != p) E.throw_error("NotFoundError", "the reference node is not a child of this node");
+        insert(E, p, need_node(E, arg(a, 0)), ref);
+        return arg(a, 0);
+    });
+    fn(node_proto, "removeChild", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *p = need_node(E, s), *k = need_node(E, arg(a, 0));
+        if (k->parent != p) E.throw_error("NotFoundError", "the node to be removed is not a child of this node");
+        doc_of(E).detach(k);
+        changed(E);
+        return arg(a, 0);
+    });
+    fn(node_proto, "replaceChild", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *p = need_node(E, s), *nw = need_node(E, arg(a, 0)), *old = need_node(E, arg(a, 1));
+        if (old->parent != p) E.throw_error("NotFoundError", "the node to be replaced is not a child of this node");
+        if (nw == old) return arg(a, 1);
+        insert(E, p, nw, old);
+        doc_of(E).detach(old);
+        return arg(a, 1);
+    });
+    fn(node_proto, "remove", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        Node *n = need_node(E, s);
+        if (n->parent) {
+            doc_of(E).detach(n);
+            changed(E);
+        }
+        return Value();
+    });
+    fn(node_proto, "append", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *p = need_node(E, s);
+        for (Node *k : nodes_from(E, a)) insert(E, p, k, nullptr);
+        return Value();
+    });
+    fn(node_proto, "prepend", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *p = need_node(E, s);
+        Node *first = p->kids.empty() ? nullptr : p->kids.front();
+        for (Node *k : nodes_from(E, a)) insert(E, p, k, first);
+        return Value();
+    });
+    fn(node_proto, "before", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        if (!n->parent) return Value();
+        for (Node *k : nodes_from(E, a)) insert(E, n->parent, k, n);
+        return Value();
+    });
+    fn(node_proto, "after", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        if (!n->parent) return Value();
+        Node *next = next_sibling(n, false);
+        for (Node *k : nodes_from(E, a)) insert(E, n->parent, k, next);
+        return Value();
+    });
+    fn(node_proto, "replaceWith", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        if (!n->parent) return Value();
+        Node *parent = n->parent;
+        for (Node *k : nodes_from(E, a))
+            if (k != n) insert(E, parent, k, n);
+        if (n->parent) doc_of(E).detach(n);
+        changed(E);
+        return Value();
+    });
+    fn(node_proto, "replaceChildren", 0, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *p = need_node(E, s);
+        Document &d = doc_of(E);
+        auto add = nodes_from(E, a);
+        while (!p->kids.empty()) d.detach(p->kids.back());
+        for (Node *k : add) insert(E, p, k, nullptr);
+        changed(E);
+        return Value();
+    });
+    fn(node_proto, "insertAdjacentHTML", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        Document &d = doc_of(E);
+        std::string where = lower(E.to_string(arg(a, 0))), html = E.to_string(arg(a, 1));
+        E.account(html.size() * 4);
+        Node *holder = d.make(NodeType::Element, "div");
+        parse_fragment(d, holder, html);
+        std::vector<Node *> kids = holder->kids;
+        for (Node *k : kids) d.detach(k);
+        Node *parent = where == "beforebegin" || where == "afterend" ? n->parent : n;
+        if (!parent) return Value();
+        Node *ref = where == "beforebegin" ? n : where == "afterend" ? next_sibling(n, false) : where == "afterbegin" ? (n->kids.empty() ? nullptr : n->kids.front()) : nullptr;
+        for (Node *k : kids) insert(E, parent, k, ref);
+        return Value();
+    });
+    define(node_proto, "insertAdjacentElement", Value(make_function("insertAdjacentElement", [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s), *k = need_node(E, arg(a, 1));
+        std::string where = lower(E.to_string(arg(a, 0)));
+        Node *parent = where == "beforebegin" || where == "afterend" ? n->parent : n;
+        if (!parent) return Value::null();
+        Node *ref = where == "beforebegin" ? n : where == "afterend" ? next_sibling(n, false) : where == "afterbegin" ? (n->kids.empty() ? nullptr : n->kids.front()) : nullptr;
+        insert(E, parent, k, ref);
+        return arg(a, 1);
+    }, 2)));
+    fn(node_proto, "cloneNode", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        check_room(E);
+        return E.wrap(clone(doc_of(E), n, E.truthy(arg(a, 0))));
+    });
+    fn(node_proto, "contains", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *k = E.node_of(arg(a, 0));
+        return Value(k && contains(need_node(E, s), k));
+    });
+    fn(node_proto, "hasChildNodes", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value { return Value(!need_node(E, s)->kids.empty()); });
+    fn(node_proto, "isSameNode", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(E.node_of(arg(a, 0)) == need_node(E, s)); });
+    fn(node_proto, "isEqualNode", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *x = E.node_of(arg(a, 0));
+        return Value(x && outer_html(x) == outer_html(need_node(E, s)));
+    });
+    fn(node_proto, "normalize", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(node_proto, "querySelector", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        SelectorList l = compile(E, E.to_string(arg(a, 0)));
+        auto r = elements_under(n, [&](Node *x) { E.step(); return l.match(x); }, 1);
+        return r.empty() ? Value::null() : E.wrap(r[0]);
+    });
+    fn(node_proto, "querySelectorAll", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        SelectorList l = compile(E, E.to_string(arg(a, 0)));
+        return list(E, elements_under(n, [&](Node *x) { E.step(); return l.match(x); }));
+    });
+    fn(node_proto, "matches", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        return Value(n->type == NodeType::Element && compile(E, E.to_string(arg(a, 0))).match(n));
+    });
+    define(node_proto, "webkitMatchesSelector", get(Value(node_proto), "matches"));
+    fn(node_proto, "closest", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        SelectorList l = compile(E, E.to_string(arg(a, 0)));
+        for (Node *x = need_node(E, s); x; x = x->parent)
+            if (x->type == NodeType::Element && l.match(x)) return E.wrap(x);
+        return Value::null();
+    });
+    fn(node_proto, "getElementsByTagName", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        std::string t = lower(E.to_string(arg(a, 0)));
+        return list(E, elements_under(need_node(E, s), [&](Node *x) { return t == "*" || x->tag == t; }));
+    });
+    fn(node_proto, "getElementsByClassName", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        auto want = split_ws(E.to_string(arg(a, 0)));
+        return list(E, elements_under(need_node(E, s), [&](Node *x) {
+            for (auto &c : want)
+                if (!x->has_class(c)) return false;
+            return !want.empty();
+        }));
+    });
+    fn(node_proto, "addEventListener", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        Engine::Listener l;
+        l.type = E.to_string(arg(a, 0));
+        l.fn = arg(a, 1);
+        if (!l.fn.obj()) return Value();
+        if (a.size() > 2 && a[2].obj()) l.once = E.truthy(E.get(a[2], "once"));
+        auto &v = E.listeners[n];
+        for (auto &x : v)
+            if (x.type == l.type && E.strict_equal(x.fn, l.fn)) return Value();
+        if (v.size() > 1000) E.throw_error("RangeError", "too many listeners");
+        v.push_back(l);
+        return Value();
+    });
+    fn(node_proto, "removeEventListener", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        auto &v = E.listeners[n];
+        std::string type = E.to_string(arg(a, 0));
+        for (size_t i = 0; i < v.size(); i++)
+            if (v[i].type == type && E.strict_equal(v[i].fn, arg(a, 1))) {
+                v.erase(v.begin() + (long)i);
+                break;
+            }
+        return Value();
+    });
+    fn(node_proto, "dispatchEvent", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = need_node(E, s);
+        Value ev = arg(a, 0);
+        if (!ev.obj()) E.throw_error("TypeError", "parameter is not of type 'Event'");
+        E.set(ev, "target", s);
+        return Value(propagate(E, n, ev, E.to_string(E.get(ev, "type")), E.truthy(E.get(ev, "bubbles"))));
+    });
+    fn(node_proto, "click", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        Node *n = need_node(E, s);
+        Value ev = make_event(E, "click", true, n);
+        propagate(E, n, ev, "click", true);
+        return Value();
+    });
+    for (const char *name : {"focus", "blur", "scrollIntoView", "scrollTo", "scrollBy", "select", "setSelectionRange", "reset", "requestSubmit", "submit",
+                             "setPointerCapture", "releasePointerCapture", "attachShadow", "animate", "showModal", "close", "show"})
+        fn(node_proto, name, 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(node_proto, "getBoundingClientRect", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        Obj *r = E.make();
+        for (const char *k : {"x", "y", "top", "left", "right", "bottom", "width", "height"}) E.define(r, k, Value(0));
+        return Value(r);
+    });
+    fn(node_proto, "getClientRects", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(E.make_array()); });
+    fn(node_proto, "toString", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        Node *n = E.node_of(s);
+        if (!n) return Value("[object Object]");
+        if (n->type == NodeType::Document) return Value("[object HTMLDocument]");
+        if (n->type == NodeType::Text) return Value("[object Text]");
+        return Value("[object HTMLElement]");
+    });
+
+    // ----- document -----
+    fn(document_proto, "getElementById", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        return E.wrap(by_id(doc_of(E).root, E.to_string(arg(a, 0))));
+    });
+    fn(document_proto, "getElementsByName", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        std::string name = E.to_string(arg(a, 0));
+        return list(E, elements_under(doc_of(E).root, [&](Node *x) { return x->get("name") == name; }));
+    });
+    fn(document_proto, "createElement", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        std::string t = lower(E.to_string(arg(a, 0)));
+        if (t.empty() || t.find_first_of(" \t\n<>/\"'=") != std::string::npos) E.throw_error("InvalidCharacterError", "invalid tag name");
+        check_room(E);
+        return E.wrap(doc_of(E).make(NodeType::Element, t));
+    });
+    define(document_proto, "createElementNS", Value(make_function("createElementNS", [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        std::vector<Value> rest{arg(a, 1)};
+        return E.call(E.get(s, "createElement"), s, rest);
+    }, 2)));
+    fn(document_proto, "createTextNode", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        check_room(E);
+        return E.wrap(doc_of(E).make(NodeType::Text, E.to_string(arg(a, 0))));
+    });
+    fn(document_proto, "createComment", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        check_room(E);
+        return E.wrap(doc_of(E).make(NodeType::Comment, E.to_string(arg(a, 0))));
+    });
+    fn(document_proto, "createDocumentFragment", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        check_room(E);
+        return E.wrap(doc_of(E).make(NodeType::Element, "#document-fragment"));
+    });
+    fn(document_proto, "createEvent", 1, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        Value ev = make_event(E, "", false, nullptr);
+        E.define(ev.o, "initEvent", Value(E.make_function("initEvent", [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
+            E2.set(s, "type", Value(E2.to_string(arg(a, 0))));
+            E2.set(s, "bubbles", Value(E2.truthy(arg(a, 1))));
+            return Value();
+        }, 3)));
+        return ev;
+    });
+    fn(document_proto, "write", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Document &d = doc_of(E);
+        std::string html;
+        for (auto &v : a) html += E.to_string(v);
+        E.account(html.size() * 4);
+        Node *body = d.body();
+        if (body) parse_fragment(d, body, html);
+        changed(E);
+        return Value();
+    });
+    define(document_proto, "writeln", get(Value(document_proto), "write"));
+    fn(document_proto, "open", 0, [](Engine &, Value s, std::vector<Value> &) -> Value { return s; });
+    fn(document_proto, "hasFocus", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(true); });
+    fn(document_proto, "execCommand", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(false); });
+    fn(document_proto, "getSelection", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });
+    define(document_proto, "elementFromPoint", Value(make_function("elementFromPoint", [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); })));
+
+    // ----- style -----
+    fn(style_proto, "getPropertyValue", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        if (!s.obj() || !s.o->node) return Value("");
+        std::string prop = lower(E.to_string(arg(a, 0)));
+        for (auto &d : inline_decls(s.o->node))
+            if (d.first == prop) return Value(d.second);
+        return Value("");
+    });
+    fn(style_proto, "setProperty", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        if (!s.obj() || !s.o->node) return Value();
+        Node *n = s.o->node;
+        std::string prop = lower(E.to_string(arg(a, 0))), val = arg(a, 1).nullish() ? "" : E.to_string(arg(a, 1));
+        if (a.size() > 2 && E.to_string(a[2]) == "important" && !val.empty()) val += " !important";
+        auto decls = inline_decls(n);
+        bool found = false;
+        for (auto &d : decls)
+            if (d.first == prop) {
+                d.second = val;
+                found = true;
+            }
+        if (!found) decls.push_back({prop, val});
+        write_decls(n, decls);
+        changed(E);
+        return Value();
+    });
+    fn(style_proto, "removeProperty", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        if (!s.obj() || !s.o->node) return Value("");
+        Node *n = s.o->node;
+        std::string prop = lower(E.to_string(arg(a, 0))), old;
+        auto decls = inline_decls(n);
+        for (auto &d : decls)
+            if (d.first == prop) {
+                old = d.second;
+                d.second.clear();
+            }
+        write_decls(n, decls);
+        changed(E);
+        return Value(old);
+    });
+
+    // ----- classList -----
+    auto classes = [](Engine &E, const Value &s) -> Node * {
+        if (!s.obj() || !s.o->node) E.throw_error("TypeError", "Illegal invocation");
+        return s.o->node;
+    };
+    auto store = [](Engine &E, Node *n, const std::vector<std::string> &c) {
+        std::string v;
+        for (auto &x : c) v += (v.empty() ? "" : " ") + x;
+        n->set("class", v);
+        changed(E);
+    };
+    fn(tokens_proto, "contains", 1, [classes](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(classes(E, s)->has_class(E.to_string(arg(a, 0)))); });
+    fn(tokens_proto, "add", 1, [classes, store](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = classes(E, s);
+        auto c = split_ws(n->get("class"));
+        for (auto &v : a) {
+            std::string x = E.to_string(v);
+            if (x.empty() || x.find_first_of(" \t\n") != std::string::npos) E.throw_error("SyntaxError", "invalid class name");
+            if (std::find(c.begin(), c.end(), x) == c.end()) c.push_back(x);
+        }
+        store(E, n, c);
+        return Value();
+    });
+    fn(tokens_proto, "remove", 1, [classes, store](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = classes(E, s);
+        auto c = split_ws(n->get("class"));
+        for (auto &v : a) {
+            std::string x = E.to_string(v);
+            c.erase(std::remove(c.begin(), c.end(), x), c.end());
+        }
+        store(E, n, c);
+        return Value();
+    });
+    fn(tokens_proto, "toggle", 1, [classes, store](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = classes(E, s);
+        auto c = split_ws(n->get("class"));
+        std::string x = E.to_string(arg(a, 0));
+        bool has = std::find(c.begin(), c.end(), x) != c.end();
+        bool want = a.size() > 1 && !a[1].undef() ? E.truthy(a[1]) : !has;
+        if (want && !has) c.push_back(x);
+        if (!want && has) c.erase(std::remove(c.begin(), c.end(), x), c.end());
+        store(E, n, c);
+        return Value(want);
+    });
+    fn(tokens_proto, "replace", 2, [classes, store](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *n = classes(E, s);
+        auto c = split_ws(n->get("class"));
+        std::string from = E.to_string(arg(a, 0)), to = E.to_string(arg(a, 1));
+        bool done = false;
+        for (auto &x : c)
+            if (x == from) {
+                x = to;
+                done = true;
+            }
+        if (done) store(E, n, c);
+        return Value(done);
+    });
+    fn(tokens_proto, "item", 1, [classes](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        auto c = split_ws(classes(E, s)->get("class"));
+        double i = E.to_number(arg(a, 0));
+        return i >= 0 && i < (double)c.size() ? Value(c[(size_t)i]) : Value::null();
+    });
+    fn(tokens_proto, "toString", 0, [classes](Engine &E, Value s, std::vector<Value> &) -> Value { return Value(classes(E, s)->get("class")); });
+    fn(tokens_proto, "forEach", 1, [classes](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        auto c = split_ws(classes(E, s)->get("class"));
+        for (size_t i = 0; i < c.size(); i++) E.call(arg(a, 0), arg(a, 1), {Value(c[i]), Value((double)i), s});
+        return Value();
+    });
+
+    // ----- window -----
+    define(global, "document", Value());  // set by attach_document below when the page has one
+    if (page.doc) define(global, "document", wrap(page.doc->root));
+    Obj *loc = make(Kind::Dom, location_proto);
+    loc->name = "location";
+    define(global, "location", Value(loc));
+    fn(location_proto, "assign", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        if (E.page.navigate) E.page.navigate(resolved(E, E.to_string(arg(a, 0))));
+        return Value();
+    });
+    define(location_proto, "replace", get(Value(location_proto), "assign"));
+    fn(location_proto, "reload", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        if (E.page.navigate) E.page.navigate(E.page.url);
+        return Value();
+    });
+    fn(location_proto, "toString", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(E.page.url); });
+
+    // the same answers as Tor Browser on every device
+    Obj *nav = make();
+    define(global, "navigator", Value(nav));
+    define(nav, "userAgent", Value("Mozilla/5.0 (Windows NT 10.0; rv:140.0) Gecko/20100101 Firefox/140.0"));
+    define(nav, "appVersion", Value("5.0 (Windows)"));
+    define(nav, "appName", Value("Netscape"));
+    define(nav, "appCodeName", Value("Mozilla"));
+    define(nav, "product", Value("Gecko"));
+    define(nav, "productSub", Value("20100101"));
+    define(nav, "vendor", Value(""));
+    define(nav, "vendorSub", Value(""));
+    define(nav, "platform", Value("Win32"));
+    define(nav, "oscpu", Value("Windows NT 10.0"));
+    define(nav, "language", Value("en-US"));
+    define(nav, "languages", Value(make_array({Value("en-US"), Value("en")})));
+    define(nav, "hardwareConcurrency", Value(2));
+    define(nav, "maxTouchPoints", Value(0));
+    define(nav, "cookieEnabled", Value(false));
+    define(nav, "onLine", Value(true));
+    define(nav, "doNotTrack", Value("unspecified"));
+    define(nav, "webdriver", Value(false));
+    define(nav, "pdfViewerEnabled", Value(false));
+    define(nav, "plugins", Value(make_array()));
+    define(nav, "mimeTypes", Value(make_array()));
+    fn(nav, "javaEnabled", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(false); });
+    fn(nav, "sendBeacon", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(false); });  // nothing leaves
+
+    Obj *screen = make();
+    define(global, "screen", Value(screen));
+    for (const char *k : {"width", "availWidth"}) define(screen, k, Value(1000));
+    for (const char *k : {"height", "availHeight"}) define(screen, k, Value(900));
+    define(screen, "colorDepth", Value(24));
+    define(screen, "pixelDepth", Value(24));
+    define(screen, "availTop", Value(0));
+    define(screen, "availLeft", Value(0));
+    define(global, "innerWidth", Value(1000));
+    define(global, "innerHeight", Value(900));
+    define(global, "outerWidth", Value(1000));
+    define(global, "outerHeight", Value(900));
+    define(global, "devicePixelRatio", Value(1));
+    for (const char *k : {"scrollX", "scrollY", "pageXOffset", "pageYOffset", "screenX", "screenY", "screenLeft", "screenTop"}) define(global, k, Value(0));
+    define(global, "name", Value(""));
+    define(global, "closed", Value(false));
+    define(global, "parent", Value(global));
+    define(global, "top", Value(global));
+    define(global, "frames", Value(global));
+    define(global, "opener", Value::null());
+    define(global, "isSecureContext", Value(true));
+    define(global, "origin", Value(parse_url(page.url).http() ? parse_url(page.url).origin() : "null"));
+
+    Obj *perf = make();
+    define(global, "performance", Value(perf));
+    fn(perf, "now", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(std::floor((double)E.now() / 100) * 100); });
+    fn(perf, "mark", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(perf, "measure", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(perf, "getEntriesByType", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(E.make_array()); });
+    define(perf, "getEntriesByName", get(Value(perf), "getEntriesByType"));
+    define(perf, "getEntries", get(Value(perf), "getEntriesByType"));
+    define(perf, "timeOrigin", Value(0));
+
+    Obj *hist = make();
+    define(global, "history", Value(hist));
+    define(hist, "length", Value(1));
+    define(hist, "state", Value::null());
+    fn(hist, "back", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        if (E.page.history) E.page.history(-1);
+        return Value();
+    });
+    fn(hist, "forward", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        if (E.page.history) E.page.history(1);
+        return Value();
+    });
+    fn(hist, "go", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        int d = (int)to_long(E.to_number(arg(a, 0)));
+        if (E.page.history && d) E.page.history(d < 0 ? -1 : 1);
+        return Value();
+    });
+    fn(hist, "pushState", 3, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        E.set(s, "state", arg(a, 0));
+        return Value();
+    });
+    define(hist, "replaceState", get(Value(hist), "pushState"));
+
+    // timers
+    auto add_timer = [](Engine &E, std::vector<Value> &a, bool repeat) -> Value {
+        Value f = arg(a, 0);
+        if (!E.callable(f)) {
+            if (f.t == Value::Str) {
+                f = E.compile_handler(f.str());  // setTimeout("code"): as a handler
+                if (!E.callable(f)) return Value(0);
+            } else return Value(0);
+        }
+        if ((int)E.timers.size() >= E.limits.timers) E.throw_error("RangeError", "too many timers");
+        double ms = a.size() > 1 ? E.to_number(a[1]) : 0;
+        if (!(ms >= 0)) ms = 0;
+        ms = std::min(ms, 2147483647.0);
+        Engine::Timer t;
+        t.id = E.next_timer++;
+        t.every = repeat ? std::max(10L, to_long(ms)) : 0;
+        t.at = E.now() + to_long(ms);
+        t.fn = f;
+        for (size_t i = 2; i < a.size(); i++) t.args.push_back(a[i]);
+        E.timers.push_back(t);
+        return Value((double)t.id);
+    };
+    auto clear_timer = [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        long id = to_long(E.to_number(arg(a, 0)));
+        for (size_t i = 0; i < E.timers.size(); i++)
+            if (E.timers[i].id == id) {
+                E.timers.erase(E.timers.begin() + (long)i);
+                break;
+            }
+        return Value();
+    };
+    fn(global, "setTimeout", 2, [add_timer](Engine &E, Value, std::vector<Value> &a) { return add_timer(E, a, false); });
+    fn(global, "setInterval", 2, [add_timer](Engine &E, Value, std::vector<Value> &a) { return add_timer(E, a, true); });
+    fn(global, "clearTimeout", 1, clear_timer);
+    fn(global, "clearInterval", 1, clear_timer);
+    fn(global, "requestAnimationFrame", 1, [add_timer](Engine &E, Value, std::vector<Value> &a) {
+        std::vector<Value> b{arg(a, 0), Value(16), Value(std::floor((double)E.now() / 100) * 100)};
+        return add_timer(E, b, false);
+    });
+    fn(global, "cancelAnimationFrame", 1, clear_timer);
+    fn(global, "requestIdleCallback", 1, [add_timer](Engine &E, Value, std::vector<Value> &a) {
+        std::vector<Value> b{arg(a, 0), Value(50)};
+        return add_timer(E, b, false);
+    });
+    fn(global, "cancelIdleCallback", 1, clear_timer);
+
+    // dialogs
+    fn(global, "alert", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        if (E.page.alert) E.page.alert(E.to_string(arg(a, 0)));
+        return Value();
+    });
+    fn(global, "confirm", 1, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(false); });
+    fn(global, "prompt", 1, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });
+    fn(global, "print", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(global, "open", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });  // no pop-ups
+    fn(global, "close", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(global, "focus", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(global, "blur", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(global, "scrollTo", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    define(global, "scroll", get(Value(global), "scrollTo"));
+    define(global, "scrollBy", get(Value(global), "scrollTo"));
+    fn(global, "postMessage", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    fn(global, "getSelection", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });
+
+    // window events
+    fn(global, "addEventListener", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Engine::Listener l;
+        l.type = E.to_string(arg(a, 0));
+        l.fn = arg(a, 1);
+        if (!l.fn.obj()) return Value();
+        if (a.size() > 2 && a[2].obj()) l.once = E.truthy(E.get(a[2], "once"));
+        for (auto &x : E.window_listeners)
+            if (x.type == l.type && E.strict_equal(x.fn, l.fn)) return Value();
+        if (E.window_listeners.size() > 1000) E.throw_error("RangeError", "too many listeners");
+        E.window_listeners.push_back(l);
+        return Value();
+    });
+    fn(global, "removeEventListener", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        auto &v = E.window_listeners;
+        std::string type = E.to_string(arg(a, 0));
+        for (size_t i = 0; i < v.size(); i++)
+            if (v[i].type == type && E.strict_equal(v[i].fn, arg(a, 1))) {
+                v.erase(v.begin() + (long)i);
+                break;
+            }
+        return Value();
+    });
+    fn(global, "dispatchEvent", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Value ev = arg(a, 0);
+        if (!ev.obj()) return Value(false);
+        return Value(propagate(E, nullptr, ev, E.to_string(E.get(ev, "type")), false));
+    });
+
+    // events made by scripts
+    fn(event_proto, "preventDefault", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        E.set(s, "defaultPrevented", Value(true));
+        return Value();
+    });
+    fn(event_proto, "stopPropagation", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        E.set(s, "__stop", Value(true));
+        return Value();
+    });
+    define(event_proto, "stopImmediatePropagation", get(Value(event_proto), "stopPropagation"));
+    fn(event_proto, "composedPath", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        std::vector<Value> p;
+        for (Node *x = E.node_of(E.get(s, "target")); x; x = x->parent) p.push_back(E.wrap(x));
+        p.push_back(Value(E.global));
+        return Value(E.make_array(p));
+    });
+    for (const char *name : {"Event", "CustomEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent", "UIEvent", "PointerEvent", "TouchEvent"}) {
+        Obj *c = make_function(name, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Value ev = make_event(E, E.to_string(arg(a, 0)), false, nullptr);
+            E.set(ev, "isTrusted", Value(false));
+            E.set(ev, "target", Value::null());
+            if (a.size() > 1 && a[1].obj()) {
+                E.set(ev, "bubbles", Value(E.truthy(E.get(a[1], "bubbles"))));
+                if (E.has(a[1], "detail")) E.set(ev, "detail", E.get(a[1], "detail"));
+                for (const char *k : {"key", "code", "keyCode", "clientX", "clientY", "button"})
+                    if (E.has(a[1], k)) E.set(ev, k, E.get(a[1], k));
+            }
+            return ev;
+        }, 2);
+        define(c, "prototype", Value(event_proto));
+        define(global, name, Value(c));
+    }
+
+    // styles as computed: only display and visibility are known to scripts
+    fn(global, "getComputedStyle", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Node *n = E.node_of(arg(a, 0));
+        Obj *r = E.make();
+        std::string display = "block", visibility = "visible";
+        if (n && n->style) {
+            if (n->style->hidden) visibility = "hidden";
+            auto d = n->style->display;
+            display = d == Display::None ? "none" : d == Display::Inline ? "inline" : d == Display::InlineBlock ? "inline-block" : "block";
+        }
+        E.define(r, "display", Value(display));
+        E.define(r, "visibility", Value(visibility));
+        E.define(r, "getPropertyValue", Value(E.make_function("getPropertyValue", [r](Engine &E2, Value, std::vector<Value> &x) -> Value {
+            Value v = E2.get(Value(r), E2.to_string(arg(x, 0)));
+            return v.undef() ? Value("") : v;
+        }, 1)));
+        return Value(r);
+    });
+    fn(global, "matchMedia", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Obj *m = E.make();
+        E.define(m, "matches", Value(false));
+        E.define(m, "media", Value(E.to_string(arg(a, 0))));
+        for (const char *k : {"addListener", "removeListener", "addEventListener", "removeEventListener"})
+            E.define(m, k, Value(E.make_function(k, [](Engine &, Value, std::vector<Value> &) { return Value(); })));
+        return Value(m);
+    });
+    // observers never fire (no layout for scripts), but pages that create them keep working
+    for (const char *name : {"MutationObserver", "IntersectionObserver", "ResizeObserver", "PerformanceObserver"}) {
+        Obj *c = make_function(name, [](Engine &E, Value, std::vector<Value> &) -> Value {
+            Obj *o = E.make();
+            for (const char *k : {"observe", "unobserve", "disconnect"}) E.define(o, k, Value(E.make_function(k, [](Engine &, Value, std::vector<Value> &) { return Value(); })));
+            E.define(o, "takeRecords", Value(E.make_function("takeRecords", [](Engine &E2, Value, std::vector<Value> &) { return Value(E2.make_array()); })));
+            return Value(o);
+        }, 1);
+        define(global, name, Value(c));
+    }
+    // URL and URLSearchParams: parsing only
+    fn(global, "URL", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Url base;
+        bool has_base = a.size() > 1 && !arg(a, 1).undef();
+        if (has_base) base = parse_url(E.to_string(a[1]));
+        Url u = parse_url(E.to_string(arg(a, 0)), has_base ? &base : nullptr);
+        if (!u.valid) E.throw_error("TypeError", "Invalid URL");
+        Obj *o = E.make();
+        E.define(o, "href", Value(u.str()));
+        E.define(o, "protocol", Value(u.scheme + ":"));
+        E.define(o, "host", Value(u.host + (u.port ? ":" + std::to_string(u.port) : "")));
+        E.define(o, "hostname", Value(u.host));
+        E.define(o, "port", Value(u.port ? std::to_string(u.port) : ""));
+        E.define(o, "pathname", Value(u.path));
+        E.define(o, "search", Value(u.query.empty() ? "" : "?" + u.query));
+        E.define(o, "hash", Value(u.fragment.empty() ? "" : "#" + u.fragment));
+        E.define(o, "origin", Value(u.http() ? u.origin() : "null"));
+        std::string href = u.str();
+        E.define(o, "toString", Value(E.make_function("toString", [href](Engine &, Value, std::vector<Value> &) { return Value(href); })));
+        E.define(o, "toJSON", E.get(Value(o), "toString"));
+        return Value(o);
+    });
+
+    // deliberately absent: fetch, XMLHttpRequest, WebSocket, EventSource, localStorage, sessionStorage, indexedDB,
+    // caches, serviceWorker, RTCPeerConnection, Worker, canvas getContext. typeof gives "undefined" for all of them.
+}
+
+}  // namespace js
+}  // namespace web

@@ -1,0 +1,1702 @@
+// Véu: the JavaScript interpreter (tree walking) and the engine's core: values, objects, calls, garbage collection.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+#include "js.h"
+
+namespace web {
+namespace js {
+
+namespace {
+
+long long wall_ms() {
+    using namespace std::chrono;
+    return (long long)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string num_str(double d) {
+    if (std::isnan(d)) return "NaN";
+    if (std::isinf(d)) return d < 0 ? "-Infinity" : "Infinity";
+    if (d == 0) return "0";
+    if (std::floor(d) == d && std::fabs(d) < 1e21) {
+        char b[64];
+        snprintf(b, sizeof b, "%.0f", d);
+        return b;
+    }
+    char b[64];
+    for (int prec = 1; prec <= 17; prec++) {
+        snprintf(b, sizeof b, "%.*g", prec, d);
+        if (strtod(b, nullptr) == d) break;
+    }
+    std::string s = b;
+    // 1e+21 -> 1e+21 (same as JavaScript); 1e-7 -> 1e-7
+    size_t e = s.find('e');
+    if (e != std::string::npos) {
+        std::string mant = s.substr(0, e), ex = s.substr(e + 1);
+        int x = atoi(ex.c_str());
+        s = mant + "e" + (x >= 0 ? "+" : "-") + std::to_string(std::abs(x));
+    }
+    return s;
+}
+
+enum class Flow { Normal, Break, Continue, Return };
+
+}  // namespace
+
+// the interpreter: one per call to run/dispatch, sharing the engine
+class Interp {
+public:
+    explicit Interp(Engine &e) : E(e) {}
+
+    Value ret;
+    std::string label;
+
+    // ---------- environments ----------
+
+    Value *lookup(Env *env, const std::string &name) {
+        for (Env *e = env; e; e = e->parent) {
+            auto it = e->vars.find(name);
+            if (it != e->vars.end()) return &it->second;
+        }
+        return nullptr;
+    }
+
+    Value get_var(Env *env, const std::string &name) {
+        if (Value *v = lookup(env, name)) return *v;
+        // the global object holds window, document and everything declared with var at the top
+        auto it = E.global->props.find(name);
+        if (it != E.global->props.end()) {
+            if (it->second.obj() && it->second.o->kind == Kind::Accessor) return E.get(Value(E.global), name);
+            return it->second;
+        }
+        if (name == "undefined") return Value();
+        if (name == "NaN") return Value(NAN);
+        if (name == "Infinity") return Value(INFINITY);
+        E.throw_error("ReferenceError", name + " is not defined");
+    }
+
+    void set_var(Env *env, const std::string &name, const Value &v) {
+        if (Value *p = lookup(env, name)) {
+            *p = v;
+            return;
+        }
+        E.set(Value(E.global), name, v);
+    }
+
+    Value this_of(Env *env) {
+        for (Env *e = env; e; e = e->parent)
+            if (e->has_this) return e->this_val;
+        return Value(E.global);
+    }
+
+    Env *function_env(Env *env) {
+        for (Env *e = env; e; e = e->parent)
+            if (e->function_scope) return e;
+        return E.top;
+    }
+
+    // var and function declarations are hoisted to the top of their function
+    void hoist(const Ast *n, Env *env, bool top) {
+        if (!n) return;
+        switch (n->type) {
+            case Ast::Var:
+                if (n->kind == 0)
+                    for (auto &pair : n->k) declare_names(pair->k[0].get(), env);
+                return;
+            case Ast::FuncDecl:
+                if (!top) return;
+                env->vars[n->s] = make_closure(n, env);
+                return;
+            case Ast::Func:
+            case Ast::Arrow:
+            case Ast::Class:
+            case Ast::ClassDecl: return;
+            case Ast::Program:
+                for (auto &c : n->k) hoist(c.get(), env, top);
+                return;
+            case Ast::Block:
+                for (auto &c : n->k) hoist(c.get(), env, false);
+                return;
+            case Ast::If:
+            case Ast::For:
+            case Ast::ForIn:
+            case Ast::ForOf:
+            case Ast::While:
+            case Ast::DoWhile:
+            case Ast::Try:
+            case Ast::Labeled:
+            case Ast::Switch:
+            case Ast::Case:
+                for (auto &c : n->k) hoist(c.get(), env, false);
+                return;
+            default: return;
+        }
+    }
+
+    void declare_names(const Ast *pat, Env *env) {
+        switch (pat->type) {
+            case Ast::Ident:
+                if (!env->vars.count(pat->s)) env->vars[pat->s] = Value();
+                return;
+            case Ast::AssignPat: declare_names(pat->k[0].get(), env); return;
+            case Ast::RestElem: declare_names(pat->k[0].get(), env); return;
+            case Ast::ArrayPat:
+                for (auto &c : pat->k)
+                    if (c->type != Ast::Hole) declare_names(c.get(), env);
+                return;
+            case Ast::ObjectPat:
+                for (auto &c : pat->k) declare_names(c->type == Ast::Prop ? c->k.back().get() : c.get(), env);
+                return;
+            default: return;
+        }
+    }
+
+    // block-level function declarations
+    void hoist_block(const std::vector<std::unique_ptr<Ast>> &body, Env *env) {
+        for (auto &s : body)
+            if (s->type == Ast::FuncDecl) env->vars[s->s] = make_closure(s.get(), env);
+    }
+
+    // ---------- binding patterns ----------
+
+    void bind(const Ast *pat, const Value &v, Env *env, int mode) {
+        // mode: 0 var (assign to the hoisted one), 1 let/const/param (define here), 2 plain assignment
+        E.step();
+        switch (pat->type) {
+            case Ast::Ident:
+                if (mode == 1) env->vars[pat->s] = v;
+                else set_var(env, pat->s, v);
+                return;
+            case Ast::Member:
+            case Ast::Index: {
+                Value o = eval(pat->k[0].get(), env);
+                std::string key = pat->type == Ast::Member ? pat->s : E.to_string(eval(pat->k[1].get(), env));
+                E.set(o, key, v);
+                return;
+            }
+            case Ast::AssignPat: {
+                Value x = v;
+                if (x.undef() && pat->k.size() > 1) x = eval(pat->k[1].get(), env);
+                bind(pat->k[0].get(), x, env, mode);
+                return;
+            }
+            case Ast::ArrayPat: {
+                std::vector<Value> items = iterate(v);
+                size_t i = 0;
+                for (auto &c : pat->k) {
+                    if (c->type == Ast::Hole) {
+                        i++;
+                        continue;
+                    }
+                    if (c->type == Ast::RestElem) {
+                        std::vector<Value> rest(items.begin() + (long)std::min(i, items.size()), items.end());
+                        bind(c->k[0].get(), Value(E.make_array(rest)), env, mode);
+                        return;
+                    }
+                    bind(c.get(), i < items.size() ? items[i] : Value(), env, mode);
+                    i++;
+                }
+                return;
+            }
+            case Ast::ObjectPat: {
+                if (v.nullish()) E.throw_error("TypeError", "cannot destructure " + E.to_string(v));
+                std::vector<std::string> used;
+                for (auto &c : pat->k) {
+                    if (c->type == Ast::RestElem) {
+                        Obj *rest = E.make();
+                        if (v.obj())
+                            for (auto &key : E.keys(v.o))
+                                if (std::find(used.begin(), used.end(), key) == used.end()) E.define(rest, key, E.get(v, key));
+                        bind(c->k[0].get(), Value(rest), env, mode);
+                        continue;
+                    }
+                    std::string key = c->flag ? E.to_string(eval(c->k[0].get(), env)) : c->k[0]->s;
+                    used.push_back(key);
+                    bind(c->k[1].get(), E.get(v, key), env, mode);
+                }
+                return;
+            }
+            default: E.throw_error("SyntaxError", "invalid assignment target");
+        }
+    }
+
+    std::vector<Value> iterate(const Value &v) {
+        std::vector<Value> out;
+        if (v.t == Value::Str) {
+            const std::string &s = v.str();
+            for (size_t i = 0; i < s.size();) {
+                size_t a = i;
+                next_utf8(s, i);
+                out.push_back(Value(s.substr(a, i - a)));
+            }
+            return out;
+        }
+        if (!v.obj()) E.throw_error("TypeError", E.to_string(v) + " is not iterable");
+        Obj *o = v.o;
+        if (o->kind == Kind::Array || o->kind == Kind::Arguments || o->kind == Kind::Set) return o->arr;
+        if (o->kind == Kind::Map) {
+            for (size_t i = 0; i + 1 < o->arr.size(); i += 2) out.push_back(Value(E.make_array({o->arr[i], o->arr[i + 1]})));
+            return out;
+        }
+        // NodeList and other array-likes
+        Value len = E.get(v, "length");
+        if (len.t == Value::Num) {
+            long n = to_long(len.n);
+            for (long i = 0; i < n && i < 10000000; i++) out.push_back(E.get(v, std::to_string(i)));
+            return out;
+        }
+        // an object with next(): iterators written by the page
+        Value next = E.get(v, "next");
+        if (E.callable(next)) {
+            for (int i = 0; i < 1000000; i++) {
+                Value r = E.call(next, v, {});
+                if (E.truthy(E.get(r, "done"))) break;
+                out.push_back(E.get(r, "value"));
+            }
+            return out;
+        }
+        E.throw_error("TypeError", "object is not iterable");
+    }
+
+    // ---------- facts about the code ----------
+
+    enum { LEXICAL = 1, ARGUMENTS = 2 };
+
+    static bool uses_arguments(const Ast *n) {
+        if (n->type == Ast::Ident && n->s == "arguments") return true;
+        if (n->type == Ast::Func || n->type == Ast::FuncDecl || n->type == Ast::Class || n->type == Ast::ClassDecl) return false;
+        for (auto &c : n->k)
+            if (c && uses_arguments(c.get())) return true;
+        return false;
+    }
+
+    uint8_t info_of(const Ast *n) {
+        auto it = E.info.find(n);
+        if (it != E.info.end()) return it->second;
+        uint8_t v = 0;
+        if (n->type == Ast::Func || n->type == Ast::FuncDecl || n->type == Ast::Arrow) {
+            for (auto &c : n->k)
+                if (c && uses_arguments(c.get())) v |= ARGUMENTS;
+        } else {
+            for (auto &c : n->k)
+                if (c && ((c->type == Ast::Var && c->kind != 0) || c->type == Ast::ClassDecl || c->type == Ast::FuncDecl)) v |= LEXICAL;
+        }
+        E.info[n] = v;
+        return v;
+    }
+
+    static void capture(Env *e) {
+        for (; e && !e->captured; e = e->parent) e->captured = true;
+    }
+
+    // frees the scopes a call made, unless a closure kept them
+    struct Scopes {
+        Engine &E;
+        size_t from;
+        Scopes(Engine &e) : E(e), from(e.envs.size()) {}
+        ~Scopes() {
+            size_t kept = from;
+            for (size_t i = from; i < E.envs.size(); i++) {
+                Env *x = E.envs[i];
+                if (x->captured) E.envs[kept++] = x;
+                else {
+                    delete x;
+                    E.memory = E.memory > 96 ? E.memory - 96 : 0;
+                }
+            }
+            E.envs.resize(kept);
+        }
+    };
+
+    // ---------- functions ----------
+
+    Obj *make_closure(const Ast *f, Env *env) {
+        capture(env);
+        Obj *o = E.make(Kind::Function, E.function_proto);
+        o->fn = f;
+        o->scope = env;
+        o->arrow = f->type == Ast::Arrow;
+        o->name = f->s;
+        if (o->arrow) {
+            o->bound_this = this_of(env);
+            o->has_bound = false;
+        } else {
+            Obj *proto = E.make();
+            E.define(proto, "constructor", Value(o));
+            o->props["prototype"] = Value(proto);
+            o->order.push_back("prototype");
+        }
+        int len = 0;
+        if (!f->k.empty() && f->k[0]->type == Ast::ArrayPat)
+            for (auto &p : f->k[0]->k)
+                if (p->type != Ast::AssignPat && p->type != Ast::RestElem) len++;
+        o->num = len;
+        return o;
+    }
+
+    Value call_closure(Obj *fo, const Value &self, std::vector<Value> &args, const Value &new_target) {
+        const Ast *f = fo->fn;
+        Scopes scopes(E);
+        Env *env = E.new_env(fo->scope);
+        env->function_scope = true;
+        env->func = fo;
+        env->new_target = new_target;
+        if (!fo->arrow) {
+            env->has_this = true;
+            env->this_val = self;
+            if (info_of(f) & ARGUMENTS) {
+                Obj *argo = E.make(Kind::Arguments, E.object_proto);
+                argo->arr = args;
+                env->vars["arguments"] = Value(argo);
+            }
+        }
+        if (!fo->name.empty() && f->type == Ast::Func && !fo->home) env->vars.emplace(fo->name, Value(fo));
+        // parameters
+        const Ast *ps = f->k[0].get();
+        size_t i = 0;
+        for (auto &p : ps->k) {
+            if (p->type == Ast::RestElem) {
+                std::vector<Value> rest(args.begin() + (long)std::min(i, args.size()), args.end());
+                bind(p->k[0].get(), Value(E.make_array(rest)), env, 1);
+                break;
+            }
+            bind(p.get(), i < args.size() ? args[i] : Value(), env, 1);
+            i++;
+        }
+        const Ast *body = f->k[1].get();
+        if (f->type == Ast::Arrow && f->flag) return eval(body, env);
+        hoist(body, env, false);
+        hoist_block(body->k, env);
+        Flow fl = exec_list(body->k, env);
+        if (fl == Flow::Return) {
+            Value r = ret;
+            ret = Value();
+            return r;
+        }
+        return Value();
+    }
+
+    // ---------- statements ----------
+
+    Flow exec_list(const std::vector<std::unique_ptr<Ast>> &list, Env *env) {
+        for (auto &s : list) {
+            Flow f = exec(s.get(), env);
+            if (f != Flow::Normal) return f;
+        }
+        return Flow::Normal;
+    }
+
+    bool loop_flow(Flow f, const std::string &my_label, bool &stop) {
+        // true when the loop must leave with f
+        if (f == Flow::Break) {
+            if (label.empty() || label == my_label) {
+                label.clear();
+                stop = true;
+                return false;
+            }
+            return true;
+        }
+        if (f == Flow::Continue) {
+            if (label.empty() || label == my_label) {
+                label.clear();
+                return false;
+            }
+            return true;
+        }
+        return f == Flow::Return;
+    }
+
+    Flow exec(const Ast *n, Env *env, const std::string &my_label = "") {
+        E.step();
+        switch (n->type) {
+            case Ast::ExprStmt: eval(n->k[0].get(), env); return Flow::Normal;
+            case Ast::Empty: return Flow::Normal;
+            case Ast::FuncDecl: return Flow::Normal;  // hoisted
+            case Ast::Var:
+                for (auto &pair : n->k) {
+                    const Ast *target = pair->k[0].get();
+                    if (pair->k.size() > 1) {
+                        Value v = eval(pair->k[1].get(), env);
+                        if (target->type == Ast::Ident && v.obj() && v.o->kind == Kind::Function && v.o->name.empty() && !v.o->is_class) v.o->name = target->s;
+                        bind(target, v, env, n->kind == 0 ? 0 : 1);
+                    } else if (n->kind != 0) bind(target, Value(), env, 1);
+                }
+                return Flow::Normal;
+            case Ast::ClassDecl: env->vars[n->s] = make_class(n, env); return Flow::Normal;
+            case Ast::Block: {
+                if (!(info_of(n) & LEXICAL)) return exec_list(n->k, env);
+                Env *b = E.new_env(env);
+                hoist_block(n->k, b);
+                return exec_list(n->k, b);
+            }
+            case Ast::If:
+                if (E.truthy(eval(n->k[0].get(), env))) return exec(n->k[1].get(), env);
+                if (n->k.size() > 2) return exec(n->k[2].get(), env);
+                return Flow::Normal;
+            case Ast::While:
+                while (E.truthy(eval(n->k[0].get(), env))) {
+                    bool stop = false;
+                    Flow f = exec(n->k[1].get(), env);
+                    if (loop_flow(f, my_label, stop)) return f;
+                    if (stop) break;
+                }
+                return Flow::Normal;
+            case Ast::DoWhile:
+                do {
+                    bool stop = false;
+                    Flow f = exec(n->k[0].get(), env);
+                    if (loop_flow(f, my_label, stop)) return f;
+                    if (stop) break;
+                } while (E.truthy(eval(n->k[1].get(), env)));
+                return Flow::Normal;
+            case Ast::For: {
+                Env *loop = E.new_env(env);
+                const Ast *init = n->k[0].get();
+                bool per_iteration = init->type == Ast::Var && init->kind != 0;
+                if (init->type != Ast::Empty) exec(init, loop);
+                for (;;) {
+                    if (n->k[1]->type != Ast::Empty && !E.truthy(eval(n->k[1].get(), loop))) break;
+                    Env *iter = loop;
+                    if (per_iteration) {  // each turn has its own copy of let variables, for closures made inside
+                        iter = E.new_env(env);
+                        iter->vars = loop->vars;
+                    }
+                    bool stop = false;
+                    Flow f = exec(n->k[3].get(), iter);
+                    if (per_iteration) loop->vars = iter->vars;
+                    if (loop_flow(f, my_label, stop)) return f;
+                    if (stop) break;
+                    if (n->k[2]->type != Ast::Empty) eval(n->k[2].get(), loop);
+                }
+                return Flow::Normal;
+            }
+            case Ast::ForIn:
+            case Ast::ForOf: {
+                Value src = eval(n->k[1].get(), env);
+                std::vector<Value> items;
+                if (n->type == Ast::ForOf) items = iterate(src);
+                else if (src.obj()) {
+                    std::vector<std::string> seen;
+                    for (Obj *o = src.o; o && seen.size() < 1000000; o = o->proto) {
+                        for (auto &k : E.keys(o))
+                            if (std::find(seen.begin(), seen.end(), k) == seen.end()) {
+                                seen.push_back(k);
+                                items.push_back(Value(k));
+                            }
+                        if (o == E.object_proto || o->proto == E.object_proto) break;
+                    }
+                } else if (src.t == Value::Str)
+                    for (size_t i = 0; i < src.str().size(); i++) items.push_back(Value(std::to_string(i)));
+                const Ast *target = n->k[0].get();
+                bool lexical = target->type == Ast::Var && target->kind != 0;
+                for (auto &item : items) {
+                    Env *iter = lexical ? E.new_env(env) : env;
+                    if (target->type == Ast::Var) bind(target->k[0]->k[0].get(), item, iter, target->kind == 0 ? 0 : 1);
+                    else bind(target, item, iter, 2);
+                    bool stop = false;
+                    Flow f = exec(n->k[2].get(), iter);
+                    if (loop_flow(f, my_label, stop)) return f;
+                    if (stop) break;
+                }
+                return Flow::Normal;
+            }
+            case Ast::Labeled: {
+                Flow f = exec(n->k[0].get(), env, n->s);
+                if (f == Flow::Break && label == n->s) {
+                    label.clear();
+                    return Flow::Normal;
+                }
+                return f;
+            }
+            case Ast::Break: label = n->s; return Flow::Break;
+            case Ast::Continue: label = n->s; return Flow::Continue;
+            case Ast::Return: ret = n->k.empty() ? Value() : eval(n->k[0].get(), env); return Flow::Return;
+            case Ast::Throw: throw Thrown{eval(n->k[0].get(), env)};
+            case Ast::Try: {
+                Flow f = Flow::Normal;
+                bool has_catch = n->k[2]->type != Ast::Empty;
+                try {
+                    f = exec(n->k[0].get(), env);
+                } catch (Thrown &t) {
+                    if (!has_catch) {
+                        if (n->k.size() > 3) {
+                            Flow ff = exec(n->k[3].get(), env);
+                            if (ff != Flow::Normal) return ff;
+                        }
+                        throw;
+                    }
+                    Env *c = E.new_env(env);
+                    if (n->k[1]->type != Ast::Empty) bind(n->k[1].get(), t.v, c, 1);
+                    try {
+                        f = exec(n->k[2].get(), c);
+                    } catch (Thrown &) {
+                        if (n->k.size() > 3) {
+                            Flow ff = exec(n->k[3].get(), env);
+                            if (ff != Flow::Normal) return ff;
+                        }
+                        throw;
+                    }
+                }
+                if (n->k.size() > 3) {
+                    Value saved = ret;
+                    Flow ff = exec(n->k[3].get(), env);
+                    if (ff != Flow::Normal) return ff;
+                    ret = saved;
+                }
+                return f;
+            }
+            case Ast::Switch: {
+                Value v = eval(n->k[0].get(), env);
+                Env *b = E.new_env(env);
+                int start = -1, def = -1;
+                for (size_t i = 1; i < n->k.size(); i++) {
+                    const Ast *c = n->k[i].get();
+                    if (c->flag) {
+                        def = (int)i;
+                        continue;
+                    }
+                    if (E.strict_equal(v, eval(c->k[1].get(), b))) {
+                        start = (int)i;
+                        break;
+                    }
+                }
+                if (start < 0) start = def;
+                if (start < 0) return Flow::Normal;
+                for (size_t i = (size_t)start; i < n->k.size(); i++) {
+                    Flow f = exec_list(n->k[i]->k[0]->k, b);
+                    if (f == Flow::Break && (label.empty() || label == my_label)) {
+                        label.clear();
+                        return Flow::Normal;
+                    }
+                    if (f != Flow::Normal) return f;
+                }
+                return Flow::Normal;
+            }
+            default: eval(n, env); return Flow::Normal;
+        }
+    }
+
+    // ---------- classes ----------
+
+    Value make_class(const Ast *n, Env *env) {
+        Value parent;
+        bool derived = n->k[0]->type != Ast::Empty;
+        if (derived) {
+            parent = eval(n->k[0].get(), env);
+            if (!parent.nullish() && !E.callable(parent)) E.throw_error("TypeError", "class extends a value that is not a constructor");
+        }
+        Env *cenv = E.new_env(env);
+        // the constructor
+        const Ast *ctor = nullptr;
+        for (size_t i = 1; i < n->k.size(); i++) {
+            const Ast *m = n->k[i].get();
+            if (m->kind == 4 && !m->flag && m->k[0]->s == "constructor") ctor = m->k[1].get();
+        }
+        Obj *cls = E.make(Kind::Function, derived && parent.obj() ? parent.o : E.function_proto);
+        cls->is_class = true;
+        cls->derived = derived;
+        cls->name = n->s;
+        cls->fn = ctor;
+        cls->scope = cenv;
+        capture(cenv);
+        cls->fields = n;
+        Obj *proto = E.make(Kind::Plain, derived ? (parent.obj() ? E.get(parent, "prototype").o : nullptr) : E.object_proto);
+        if (derived && parent.obj()) cls->target = parent.o;
+        E.define(proto, "constructor", Value(cls));
+        cls->props["prototype"] = Value(proto);
+        cls->order.push_back("prototype");
+        if (!n->s.empty()) cenv->vars[n->s] = Value(cls);
+        for (size_t i = 1; i < n->k.size(); i++) {
+            const Ast *m = n->k[i].get();
+            bool is_static = m->kind >= 10;
+            int kind = m->kind % 10;
+            if (m->kind == 20) {  // static block
+                Obj *f = make_closure(m->k[1].get(), cenv);
+                std::vector<Value> none;
+                f->home = cls;
+                call_closure(f, Value(cls), none, Value());
+                continue;
+            }
+            if (kind == 1) {  // fields
+                if (is_static) {
+                    std::string key = m->flag ? E.to_string(eval(m->k[0].get(), cenv)) : m->k[0]->s;
+                    Env *fe = E.new_env(cenv);
+                    fe->has_this = true;
+                    fe->this_val = Value(cls);
+                    fe->function_scope = true;
+                    E.define(cls, key, m->k[1]->type == Ast::Empty ? Value() : eval(m->k[1].get(), fe));
+                }
+                continue;
+            }
+            if (kind == 4 && !m->flag && m->k[0]->s == "constructor" && !is_static) continue;
+            std::string key = m->flag ? E.to_string(eval(m->k[0].get(), cenv)) : m->k[0]->s;
+            Obj *target = is_static ? cls : proto;
+            Obj *f = make_closure(m->k[1].get(), cenv);
+            f->home = target;
+            f->name = key;
+            if (kind == 2 || kind == 3) accessor(target, key, f, kind == 2);
+            else E.define(target, key, Value(f));
+        }
+        return Value(cls);
+    }
+
+    void accessor(Obj *target, const std::string &key, Obj *f, bool getter) {
+        auto it = target->props.find(key);
+        Obj *acc;
+        if (it != target->props.end() && it->second.obj() && it->second.o->kind == Kind::Accessor) acc = it->second.o;
+        else {
+            acc = E.make(Kind::Accessor, nullptr);
+            E.define(target, key, Value(acc));
+        }
+        (getter ? acc->getter : acc->setter) = f;
+    }
+
+    // runs the field initializers of a class on a new instance
+    void init_fields(Obj *cls, const Value &self) {
+        const Ast *n = cls->fields;
+        if (!n) return;
+        for (size_t i = 1; i < n->k.size(); i++) {
+            const Ast *m = n->k[i].get();
+            if (m->kind != 1) continue;
+            Env *fe = E.new_env(cls->scope);
+            fe->has_this = true;
+            fe->this_val = self;
+            fe->function_scope = true;
+            std::string key = m->flag ? E.to_string(eval(m->k[0].get(), fe)) : m->k[0]->s;
+            E.set(self, key, m->k[1]->type == Ast::Empty ? Value() : eval(m->k[1].get(), fe));
+        }
+    }
+
+    Value construct_class(Obj *cls, std::vector<Value> &args, const Value &new_target) {
+        Value self;
+        Obj *nt = new_target.obj() ? new_target.o : cls;
+        if (!cls->derived) {
+            Value proto = E.get(Value(nt), "prototype");
+            self = Value(E.make(Kind::Plain, proto.obj() ? proto.o : E.object_proto));
+            init_fields(cls, self);
+        }
+        if (!cls->fn) {
+            // implicit constructor: passes everything to the parent
+            if (cls->derived) {
+                if (!cls->target) E.throw_error("TypeError", "class has no parent");
+                self = E.construct(Value(cls->target), args, Value(nt));
+                init_fields(cls, self);
+            }
+            return self;
+        }
+        Scopes scopes(E);
+        Env *env = E.new_env(cls->scope);
+        env->function_scope = true;
+        env->has_this = true;
+        env->this_val = self;
+        env->func = cls;
+        env->new_target = Value(nt);
+        if (info_of(cls->fn) & ARGUMENTS) {
+            Obj *argo = E.make(Kind::Arguments, E.object_proto);
+            argo->arr = args;
+            env->vars["arguments"] = Value(argo);
+        }
+        const Ast *f = cls->fn;
+        size_t i = 0;
+        for (auto &p : f->k[0]->k) {
+            if (p->type == Ast::RestElem) {
+                std::vector<Value> rest(args.begin() + (long)std::min(i, args.size()), args.end());
+                bind(p->k[0].get(), Value(E.make_array(rest)), env, 1);
+                break;
+            }
+            bind(p.get(), i < args.size() ? args[i] : Value(), env, 1);
+            i++;
+        }
+        const Ast *body = f->k[1].get();
+        hoist(body, env, false);
+        hoist_block(body->k, env);
+        Flow fl = exec_list(body->k, env);
+        if (fl == Flow::Return && ret.obj()) {
+            Value r = ret;
+            ret = Value();
+            return r;
+        }
+        ret = Value();
+        return env->this_val;
+    }
+
+    // ---------- expressions ----------
+
+    std::vector<Value> args_of(const Ast *call, size_t from, Env *env) {
+        std::vector<Value> a;
+        for (size_t i = from; i < call->k.size(); i++) {
+            const Ast *x = call->k[i].get();
+            if (x->type == Ast::Spread) {
+                for (auto &v : iterate(eval(x->k[0].get(), env))) a.push_back(v);
+            } else a.push_back(eval(x, env));
+        }
+        return a;
+    }
+
+    struct Short {};  // optional chain stopped at null or undefined
+
+    Value member_base(const Ast *n, Env *env) {
+        Value o = eval(n->k[0].get(), env);
+        if (n->flag && o.nullish()) throw Short{};
+        return o;
+    }
+
+    Obj *super_home(Env *env) {
+        for (Env *e = env; e; e = e->parent)
+            if (e->func && !e->func->arrow) return e->func->home ? e->func->home : (e->func->is_class ? e->func : nullptr);
+        return nullptr;
+    }
+
+    Value super_get(Env *env, const std::string &key) {
+        Obj *home = super_home(env);
+        if (!home || !home->proto) {
+            // in a constructor: the parent's prototype
+            for (Env *e = env; e; e = e->parent)
+                if (e->func && e->func->is_class && e->func->target) return E.get(E.get(Value(e->func->target), "prototype"), key);
+            return Value();
+        }
+        Obj *start = home->proto;
+        // getters run with the current this
+        for (Obj *o = start; o; o = o->proto) {
+            auto it = o->props.find(key);
+            if (it != o->props.end()) {
+                if (it->second.obj() && it->second.o->kind == Kind::Accessor)
+                    return it->second.o->getter ? E.call(Value(it->second.o->getter), this_of(env), {}) : Value();
+                return it->second;
+            }
+        }
+        return Value();
+    }
+
+    Value eval(const Ast *n, Env *env) {
+        E.step();
+        switch (n->type) {
+            case Ast::Num: return Value(n->n);
+            case Ast::Str: return Value(n->s);
+            case Ast::Template: {
+                std::string s;
+                for (size_t i = 0; i < n->k.size(); i++) s += i % 2 == 0 ? n->k[i]->s : E.to_string(eval(n->k[i].get(), env));
+                E.account(s.size());
+                return Value(s);
+            }
+            case Ast::TaggedTemplate: {
+                Value tag = eval(n->k[0].get(), env);
+                const Ast *t = n->k[1].get();
+                std::vector<Value> strings, args;
+                for (size_t i = 0; i < t->k.size(); i++) {
+                    if (i % 2 == 0) strings.push_back(Value(t->k[i]->s));
+                    else args.push_back(eval(t->k[i].get(), env));
+                }
+                Obj *arr = E.make_array(strings);
+                E.define(arr, "raw", Value(E.make_array(strings)));
+                args.insert(args.begin(), Value(arr));
+                return E.call(tag, Value(), args);
+            }
+            case Ast::Regex: {
+                std::vector<Value> a{Value(n->s), Value(n->k[0]->s)};
+                return E.construct(E.get(Value(E.global), "RegExp"), a);
+            }
+            case Ast::Ident: {
+                const std::string &s = n->s;
+                if (s == "null") return Value::null();
+                if (s == "true") return Value(true);
+                if (s == "false") return Value(false);
+                if (s == "undefined") {
+                    if (Value *v = lookup(env, s)) return *v;
+                    return Value();
+                }
+                if (s == "new.target") {
+                    for (Env *e = env; e; e = e->parent)
+                        if (e->function_scope && e->func && !e->func->arrow) return e->new_target;
+                    return Value();
+                }
+                return get_var(env, s);
+            }
+            case Ast::This: return this_of(env);
+            case Ast::Super: return super_get(env, "constructor");
+            case Ast::Array: {
+                Obj *a = E.make_array();
+                for (auto &c : n->k) {
+                    if (c->type == Ast::Hole) a->arr.push_back(Value());
+                    else if (c->type == Ast::Spread)
+                        for (auto &v : iterate(eval(c->k[0].get(), env))) a->arr.push_back(v);
+                    else a->arr.push_back(eval(c.get(), env));
+                }
+                E.account(a->arr.size() * 16);
+                return Value(a);
+            }
+            case Ast::Object: {
+                Obj *o = E.make();
+                for (auto &c : n->k) {
+                    if (c->type == Ast::Spread) {
+                        Value src = eval(c->k[0].get(), env);
+                        if (src.obj())
+                            for (auto &key : E.keys(src.o)) E.define(o, key, E.get(src, key));
+                        else if (src.t == Value::Str) {
+                            size_t i = 0;
+                            for (auto &ch : iterate(src)) E.define(o, std::to_string(i++), ch);
+                        }
+                        continue;
+                    }
+                    std::string key = c->flag ? E.to_string(eval(c->k[0].get(), env)) : c->k[0]->s;
+                    if (c->kind == 2 || c->kind == 3) {
+                        Obj *f = make_closure(c->k[1].get(), env);
+                        f->home = o;
+                        accessor(o, key, f, c->kind == 2);
+                        continue;
+                    }
+                    Value v = eval(c->k[1].get(), env);
+                    if (v.obj() && v.o->kind == Kind::Function) {
+                        if (c->kind == 4) v.o->home = o;
+                        if (v.o->name.empty() && !v.o->is_class) v.o->name = key;
+                    }
+                    if (key == "__proto__" && !c->flag) {
+                        if (v.obj() || v.t == Value::Null) o->proto = v.o;
+                        continue;
+                    }
+                    E.define(o, key, v);
+                }
+                return Value(o);
+            }
+            case Ast::Func:
+            case Ast::Arrow: return Value(make_closure(n, env));
+            case Ast::Class: return make_class(n, env);
+            case Ast::Member:
+            case Ast::Index: {
+                if (n->k[0]->type == Ast::Super) return super_get(env, n->type == Ast::Member ? n->s : E.to_string(eval(n->k[1].get(), env)));
+                Value o = member_base(n, env);
+                std::string key = n->type == Ast::Member ? n->s : key_of(eval(n->k[1].get(), env));
+                if (o.nullish()) E.throw_error("TypeError", "cannot read properties of " + E.to_string(o) + " (reading '" + key + "')");
+                return E.get(o, key);
+            }
+            case Ast::OptChain:
+                try {
+                    return eval(n->k[0].get(), env);
+                } catch (Short &) {
+                    return Value();
+                }
+            case Ast::Call: return call(n, env);
+            case Ast::New: {
+                Value f = eval(n->k[0].get(), env);
+                std::vector<Value> a = args_of(n, 1, env);
+                return E.construct(f, a);
+            }
+            case Ast::Unary: {
+                const std::string &op = n->s;
+                if (op == "typeof") {
+                    if (n->k[0]->type == Ast::Ident && !lookup(env, n->k[0]->s) && !E.global->props.count(n->k[0]->s)) {
+                        const std::string &s = n->k[0]->s;
+                        if (s == "undefined") return Value("undefined");
+                        if (s != "null" && s != "true" && s != "false" && s != "NaN" && s != "Infinity") return Value("undefined");
+                    }
+                    return Value(E.type_of(eval(n->k[0].get(), env)));
+                }
+                if (op == "delete") {
+                    const Ast *t = n->k[0].get();
+                    if (t->type == Ast::Member || t->type == Ast::Index) {
+                        Value o = eval(t->k[0].get(), env);
+                        std::string key = t->type == Ast::Member ? t->s : key_of(eval(t->k[1].get(), env));
+                        if (o.obj()) return Value(E.remove(o.o, key));
+                    }
+                    return Value(true);
+                }
+                Value v = eval(n->k[0].get(), env);
+                if (op == "!") return Value(!E.truthy(v));
+                if (op == "-") return Value(-E.to_number(v));
+                if (op == "+") return Value(E.to_number(v));
+                if (op == "~") return Value((double)~to_int32(E.to_number(v)));
+                if (op == "void") return Value();
+                return Value();
+            }
+            case Ast::Update: {
+                const Ast *t = n->k[0].get();
+                double old = E.to_number(eval(t, env));
+                double nv = n->s == "++" ? old + 1 : old - 1;
+                assign_to(t, Value(nv), env);
+                return Value(n->flag ? nv : old);
+            }
+            case Ast::Binary: {
+                Value a = eval(n->k[0].get(), env);
+                Value b = eval(n->k[1].get(), env);
+                return binary(n->s, a, b);
+            }
+            case Ast::Logical: {
+                Value a = eval(n->k[0].get(), env);
+                if (n->s == "&&") return E.truthy(a) ? eval(n->k[1].get(), env) : a;
+                if (n->s == "||") return E.truthy(a) ? a : eval(n->k[1].get(), env);
+                return a.nullish() ? eval(n->k[1].get(), env) : a;
+            }
+            case Ast::Cond: return E.truthy(eval(n->k[0].get(), env)) ? eval(n->k[1].get(), env) : eval(n->k[2].get(), env);
+            case Ast::Seq: {
+                Value v;
+                for (auto &c : n->k) v = eval(c.get(), env);
+                return v;
+            }
+            case Ast::Assign: {
+                const Ast *t = n->k[0].get();
+                const std::string &op = n->s;
+                if (op == "=") {
+                    Value v = eval(n->k[1].get(), env);
+                    if (t->type == Ast::ArrayPat || t->type == Ast::ObjectPat) bind(t, v, env, 2);
+                    else {
+                        if (t->type == Ast::Ident && v.obj() && v.o->kind == Kind::Function && v.o->name.empty() && !v.o->is_class) v.o->name = t->s;
+                        assign_to(t, v, env);
+                    }
+                    return v;
+                }
+                Value cur = eval(t, env);
+                if (op == "&&=" || op == "||=" || op == "?\?=") {
+                    bool go = op == "&&=" ? E.truthy(cur) : op == "||=" ? !E.truthy(cur) : cur.nullish();
+                    if (!go) return cur;
+                    Value v = eval(n->k[1].get(), env);
+                    assign_to(t, v, env);
+                    return v;
+                }
+                Value v = binary(op.substr(0, op.size() - 1), cur, eval(n->k[1].get(), env));
+                assign_to(t, v, env);
+                return v;
+            }
+            case Ast::Spread: E.throw_error("SyntaxError", "unexpected ...");
+            case Ast::Hole: return Value();
+            default: break;
+        }
+        E.throw_error("SyntaxError", "unsupported expression");
+    }
+
+    static std::string key_of_num(double d) { return num_str(d); }
+    std::string key_of(const Value &v) {
+        if (v.t == Value::Num) return key_of_num(v.n);
+        return E.to_string(v);
+    }
+
+    void assign_to(const Ast *t, const Value &v, Env *env) {
+        if (t->type == Ast::Ident) {
+            set_var(env, t->s, v);
+            return;
+        }
+        if (t->type == Ast::Member || t->type == Ast::Index) {
+            Value o = eval(t->k[0].get(), env);
+            std::string key = t->type == Ast::Member ? t->s : key_of(eval(t->k[1].get(), env));
+            if (o.nullish()) E.throw_error("TypeError", "cannot set properties of " + E.to_string(o) + " (setting '" + key + "')");
+            E.set(o, key, v);
+            return;
+        }
+        bind(t, v, env, 2);
+    }
+
+    static int32_t to_int32(double d) {
+        if (!std::isfinite(d)) return 0;
+        double m = std::fmod(std::trunc(d), 4294967296.0);
+        if (m < 0) m += 4294967296.0;
+        return (int32_t)(uint32_t)m;
+    }
+
+    Value binary(const std::string &op, const Value &a, const Value &b) {
+        char c = op[0];
+        if (op == "+") {
+            Value pa = E.to_primitive(a), pb = E.to_primitive(b);
+            if (pa.t == Value::Str || pb.t == Value::Str) {
+                std::string s = E.to_string(pa) + E.to_string(pb);
+                E.account(s.size());
+                return Value(s);
+            }
+            return Value(E.to_number(pa) + E.to_number(pb));
+        }
+        if (op == "-") return Value(E.to_number(a) - E.to_number(b));
+        if (op == "*") return Value(E.to_number(a) * E.to_number(b));
+        if (op == "/") return Value(E.to_number(a) / E.to_number(b));
+        if (op == "%") return Value(std::fmod(E.to_number(a), E.to_number(b)));
+        if (op == "**") return Value(std::pow(E.to_number(a), E.to_number(b)));
+        if (op == "===") return Value(E.strict_equal(a, b));
+        if (op == "!==") return Value(!E.strict_equal(a, b));
+        if (op == "==") return Value(E.loose_equal(a, b));
+        if (op == "!=") return Value(!E.loose_equal(a, b));
+        if (c == '<' || c == '>') {
+            if (op == "<<") return Value((double)(int32_t)((uint32_t)to_int32(E.to_number(a)) << (to_int32(E.to_number(b)) & 31)));
+            if (op == ">>") return Value((double)(to_int32(E.to_number(a)) >> (to_int32(E.to_number(b)) & 31)));
+            if (op == ">>>") return Value((double)((uint32_t)to_int32(E.to_number(a)) >> (to_int32(E.to_number(b)) & 31)));
+            Value pa = E.to_primitive(a), pb = E.to_primitive(b);
+            int r;  // -1 less, 0 equal, 1 greater, 2 undefined (NaN)
+            if (pa.t == Value::Str && pb.t == Value::Str) r = pa.str() < pb.str() ? -1 : pa.str() == pb.str() ? 0 : 1;
+            else {
+                double x = E.to_number(pa), y = E.to_number(pb);
+                r = std::isnan(x) || std::isnan(y) ? 2 : x < y ? -1 : x == y ? 0 : 1;
+            }
+            if (r == 2) return Value(false);
+            if (op == "<") return Value(r < 0);
+            if (op == ">") return Value(r > 0);
+            if (op == "<=") return Value(r <= 0);
+            return Value(r >= 0);
+        }
+        if (op == "&") return Value((double)(to_int32(E.to_number(a)) & to_int32(E.to_number(b))));
+        if (op == "|") return Value((double)(to_int32(E.to_number(a)) | to_int32(E.to_number(b))));
+        if (op == "^") return Value((double)(to_int32(E.to_number(a)) ^ to_int32(E.to_number(b))));
+        if (op == "instanceof") {
+            if (!E.callable(b)) E.throw_error("TypeError", "right side of instanceof is not callable");
+            if (!a.obj()) return Value(false);
+            Value proto = E.get(b, "prototype");
+            if (b.o->target && !proto.obj() && b.o->has_bound) proto = E.get(Value(b.o->target), "prototype");
+            for (Obj *o = a.o->proto; o; o = o->proto)
+                if (proto.obj() && o == proto.o) return Value(true);
+            return Value(false);
+        }
+        if (op == "in") {
+            if (!b.obj()) E.throw_error("TypeError", "cannot use 'in' on " + E.to_string(b));
+            return Value(E.has(b, key_of(a)));
+        }
+        E.throw_error("SyntaxError", "unknown operator " + op);
+    }
+
+    Value call(const Ast *n, Env *env) {
+        const Ast *callee = n->k[0].get();
+        Value self, fn;
+        if (callee->type == Ast::Super) {
+            // super(...) in a constructor
+            Env *fe = nullptr;
+            for (Env *e = env; e; e = e->parent)
+                if (e->function_scope && e->func && e->func->is_class) {
+                    fe = e;
+                    break;
+                }
+            if (!fe || !fe->func->target) E.throw_error("SyntaxError", "super() outside a derived constructor");
+            std::vector<Value> a = args_of(n, 1, env);
+            Value obj = E.construct(Value(fe->func->target), a, fe->new_target);
+            fe->this_val = obj;
+            init_fields(fe->func, obj);
+            return obj;
+        }
+        if (callee->type == Ast::Member || callee->type == Ast::Index) {
+            if (callee->k[0]->type == Ast::Super) {
+                self = this_of(env);
+                fn = super_get(env, callee->type == Ast::Member ? callee->s : E.to_string(eval(callee->k[1].get(), env)));
+            } else {
+                self = member_base(callee, env);
+                std::string key = callee->type == Ast::Member ? callee->s : key_of(eval(callee->k[1].get(), env));
+                if (self.nullish()) E.throw_error("TypeError", "cannot read properties of " + E.to_string(self) + " (reading '" + key + "')");
+                fn = E.get(self, key);
+                if (!E.callable(fn)) {
+                    if (n->flag && fn.nullish()) throw Short{};
+                    E.throw_error("TypeError", (callee->k[0]->type == Ast::Ident ? callee->k[0]->s + "." : std::string()) + key + " is not a function");
+                }
+            }
+        } else {
+            fn = eval(callee, env);
+            if (n->flag && fn.nullish()) throw Short{};
+        }
+        if (!E.callable(fn)) E.throw_error("TypeError", (callee->type == Ast::Ident ? callee->s : std::string("expression")) + " is not a function");
+        std::vector<Value> a = args_of(n, 1, env);
+        return E.call(fn, self, a);
+    }
+
+private:
+    Engine &E;
+};
+
+// ================= engine =================
+
+Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
+    started_ms = wall_ms();
+    top = new_env(nullptr);
+    top->function_scope = true;
+    setup_builtins();
+    setup_dom();
+}
+
+Engine::~Engine() {
+    for (Obj *o : objs) delete o;
+    for (Env *e : envs) delete e;
+}
+
+long Engine::now() const { return (long)(wall_ms() - started_ms); }
+
+void Engine::step(long n) {
+    steps += n;
+    if (steps > limits.steps) throw Abort{"steps"};
+    static thread_local bool building = false;  // the error itself is made with a little more stack
+    char here;
+    if (!building && stack_base && (stack_base - &here > 640 * 1024 || &here - stack_base > 640 * 1024)) {
+        building = true;
+        Value e;
+        try {
+            e = make_error("RangeError", "Maximum call stack size exceeded");
+        } catch (...) {
+            building = false;
+            throw;
+        }
+        building = false;
+        throw Thrown{e};
+    }
+}
+
+void Engine::account(size_t bytes) {
+    memory += bytes;
+    if (memory > limits.memory) throw Abort{"memory"};
+}
+
+void Engine::reset_counters() {
+    steps = 0;
+}
+
+Obj *Engine::make(Kind k, Obj *proto) {
+    Obj *o = new Obj();
+    o->kind = k;
+    o->proto = proto ? proto : (k == Kind::Accessor ? nullptr : object_proto);
+    objs.push_back(o);
+    account(160);
+    return o;
+}
+
+Env *Engine::new_env(Env *parent) {
+    Env *e = new Env();
+    e->parent = parent;
+    envs.push_back(e);
+    account(96);
+    return e;
+}
+
+Obj *Engine::make_array(const std::vector<Value> &items) {
+    Obj *a = make(Kind::Array, array_proto);
+    a->arr = items;
+    account(items.size() * 24);
+    return a;
+}
+
+Obj *Engine::make_function(const std::string &name, Native f, int length) {
+    Obj *o = make(Kind::Function, function_proto);
+    o->native = std::move(f);
+    o->name = name;
+    o->num = length;
+    return o;
+}
+
+Value Engine::make_error(const std::string &type, const std::string &message) {
+    Value ctor = global ? get(Value(global), type) : Value();
+    Obj *proto = error_proto;
+    if (ctor.obj()) {
+        Value p = get(ctor, "prototype");
+        if (p.obj()) proto = p.o;
+    }
+    Obj *e = make(Kind::Error, proto);
+    define(e, "message", Value(message));
+    e->name = type;
+    return Value(e);
+}
+
+void Engine::throw_error(const std::string &type, const std::string &message) { throw Thrown{make_error(type, message)}; }
+
+bool Engine::callable(const Value &v) const { return v.obj() && v.o->kind == Kind::Function; }
+
+bool Engine::truthy(const Value &v) const {
+    switch (v.t) {
+        case Value::Undef:
+        case Value::Null: return false;
+        case Value::Bool: return v.b;
+        case Value::Num: return v.n != 0 && !std::isnan(v.n);
+        case Value::Str: return !v.str().empty();
+        case Value::Object: return true;
+    }
+    return false;
+}
+
+std::string Engine::type_of(const Value &v) const {
+    switch (v.t) {
+        case Value::Undef: return "undefined";
+        case Value::Null: return "object";
+        case Value::Bool: return "boolean";
+        case Value::Num: return "number";
+        case Value::Str: return "string";
+        case Value::Object: return v.o->kind == Kind::Function ? "function" : "object";
+    }
+    return "undefined";
+}
+
+Value Engine::to_primitive(const Value &v, bool prefer_string) {
+    if (!v.obj()) return v;
+    Obj *o = v.o;
+    if (o->kind == Kind::Date && !prefer_string) return Value(o->num);
+    const char *order[2] = {prefer_string ? "toString" : "valueOf", prefer_string ? "valueOf" : "toString"};
+    for (auto name : order) {
+        Value f = get(v, name);
+        if (callable(f)) {
+            Value r = call(f, v, {});
+            if (!r.obj()) return r;
+        }
+    }
+    throw_error("TypeError", "cannot convert object to primitive value");
+}
+
+std::string Engine::to_string(const Value &v) {
+    switch (v.t) {
+        case Value::Undef: return "undefined";
+        case Value::Null: return "null";
+        case Value::Bool: return v.b ? "true" : "false";
+        case Value::Num: return num_str(v.n);
+        case Value::Str: return v.str();
+        case Value::Object: return to_string(to_primitive(v, true));
+    }
+    return "";
+}
+
+double Engine::to_number(const Value &v) {
+    switch (v.t) {
+        case Value::Undef: return NAN;
+        case Value::Null: return 0;
+        case Value::Bool: return v.b ? 1 : 0;
+        case Value::Num: return v.n;
+        case Value::Str: {
+            std::string s = trim(v.str());
+            if (s.empty()) return 0;
+            if (s == "Infinity" || s == "+Infinity") return INFINITY;
+            if (s == "-Infinity") return -INFINITY;
+            if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+                char *end;
+                double d = (double)strtoull(s.c_str() + 2, &end, 16);
+                return *end ? NAN : d;
+            }
+            if (s.size() > 2 && s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) {
+                char *end;
+                double d = (double)strtoull(s.c_str() + 2, &end, 2);
+                return *end ? NAN : d;
+            }
+            for (char c : s)
+                if (!(isdigit((unsigned char)c) || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')) return NAN;
+            char *end;
+            double d = strtod(s.c_str(), &end);
+            return *end ? NAN : d;
+        }
+        case Value::Object: return to_number(to_primitive(v));
+    }
+    return NAN;
+}
+
+Obj *Engine::to_object(const Value &v) {
+    if (v.obj()) return v.o;
+    if (v.nullish()) throw_error("TypeError", "cannot convert " + to_string(v) + " to object");
+    Obj *o = make(Kind::Plain, v.t == Value::Str ? string_proto : v.t == Value::Num ? number_proto : boolean_proto);
+    define(o, "__value", v);
+    return o;
+}
+
+bool Engine::strict_equal(const Value &a, const Value &b) const {
+    if (a.t != b.t) return false;
+    switch (a.t) {
+        case Value::Undef:
+        case Value::Null: return true;
+        case Value::Bool: return a.b == b.b;
+        case Value::Num: return a.n == b.n;
+        case Value::Str: return a.str() == b.str();
+        case Value::Object: return a.o == b.o;
+    }
+    return false;
+}
+
+bool Engine::loose_equal(const Value &a, const Value &b) {
+    if (a.t == b.t) return strict_equal(a, b);
+    if (a.nullish() && b.nullish()) return true;
+    if (a.nullish() || b.nullish()) return false;
+    if (a.t == Value::Num && b.t == Value::Str) return a.n == to_number(b);
+    if (a.t == Value::Str && b.t == Value::Num) return to_number(a) == b.n;
+    if (a.t == Value::Bool) return loose_equal(Value(a.b ? 1.0 : 0.0), b);
+    if (b.t == Value::Bool) return loose_equal(a, Value(b.b ? 1.0 : 0.0));
+    if (a.obj() && !b.obj()) return loose_equal(to_primitive(a), b);
+    if (b.obj() && !a.obj()) return loose_equal(a, to_primitive(b));
+    return false;
+}
+
+static bool index_key(const std::string &k, size_t &i) {
+    if (k.empty() || k.size() > 10) return false;
+    for (char c : k)
+        if (!isdigit((unsigned char)c)) return false;
+    if (k.size() > 1 && k[0] == '0') return false;
+    i = (size_t)strtoul(k.c_str(), nullptr, 10);
+    return true;
+}
+
+// the DOM bindings (js/dom.cpp)
+bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out);
+bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v);
+
+Value Engine::get(const Value &v, const std::string &key) {
+    step();
+    if (v.t == Value::Str) {
+        const std::string &s = v.str();
+        if (key == "length") {
+            size_t n = 0;
+            for (size_t i = 0; i < s.size();) {
+                uint32_t cp = next_utf8(s, i);
+                n += cp >= 0x10000 ? 2 : 1;
+            }
+            return Value((double)n);
+        }
+        size_t idx;
+        if (index_key(key, idx)) {
+            size_t i = 0, n = 0;
+            while (i < s.size()) {
+                size_t a = i;
+                next_utf8(s, i);
+                if (n++ == idx) return Value(s.substr(a, i - a));
+            }
+            return Value();
+        }
+        return get(Value(string_proto), key);
+    }
+    if (v.t == Value::Num) return get(Value(number_proto), key);
+    if (v.t == Value::Bool) return get(Value(boolean_proto), key);
+    if (!v.obj()) return Value();
+    Obj *o = v.o;
+    if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
+        if (key == "length") return Value((double)o->arr.size());
+        size_t idx;
+        if (index_key(key, idx)) return idx < o->arr.size() ? o->arr[idx] : Value();
+    }
+    if (o->kind == Kind::Function) {
+        if (key == "name" && !o->props.count("name")) return Value(o->name);
+        if (key == "length" && !o->props.count("length")) return Value(o->num);
+    }
+    if ((o->kind == Kind::Map || o->kind == Kind::Set) && key == "size") return Value((double)(o->kind == Kind::Map ? o->arr.size() / 2 : o->arr.size()));
+    if (o->kind == Kind::Dom) {
+        Value out;
+        if (dom_get(*this, o, key, out)) return out;
+    }
+    if (o->kind == Kind::Error && key == "name" && !o->props.count("name")) {
+    }
+    for (Obj *p = o; p; p = p->proto) {
+        auto it = p->props.find(key);
+        if (it != p->props.end()) {
+            if (it->second.obj() && it->second.o->kind == Kind::Accessor) {
+                Obj *g = it->second.o->getter;
+                return g ? call(Value(g), v, {}) : Value();
+            }
+            return it->second;
+        }
+        if (p->kind == Kind::Dom && p != o) {
+            Value out;
+            if (dom_get(*this, p, key, out)) return out;
+        }
+    }
+    return Value();
+}
+
+void Engine::define(Obj *o, const std::string &key, const Value &v) {
+    auto it = o->props.find(key);
+    if (it == o->props.end()) {
+        o->order.push_back(key);
+        account(key.size() + 48);
+    }
+    o->props[key] = v;
+}
+
+void Engine::set(const Value &v, const std::string &key, const Value &val) {
+    step();
+    if (!v.obj()) return;  // properties of primitives are dropped
+    Obj *o = v.o;
+    if (o->frozen) return;
+    if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
+        size_t idx;
+        if (index_key(key, idx)) {
+            if (idx > 10000000) throw_error("RangeError", "array too large");
+            if (idx >= o->arr.size()) {
+                account((idx + 1 - o->arr.size()) * 24);
+                o->arr.resize(idx + 1);
+            }
+            o->arr[idx] = val;
+            return;
+        }
+        if (key == "length") {
+            double n = to_number(val);
+            if (n < 0 || n > 10000000 || std::floor(n) != n) throw_error("RangeError", "invalid array length");
+            o->arr.resize((size_t)n);
+            return;
+        }
+    }
+    if (o->kind == Kind::Dom && dom_set(*this, o, key, val)) return;
+    // setters along the prototype chain
+    for (Obj *p = o; p; p = p->proto) {
+        auto it = p->props.find(key);
+        if (it != p->props.end()) {
+            if (it->second.obj() && it->second.o->kind == Kind::Accessor) {
+                Obj *s = it->second.o->setter;
+                if (s) call(Value(s), v, {val});
+                return;
+            }
+            if (p == o) {
+                it->second = val;
+                return;
+            }
+            break;
+        }
+        if (p != o && p->kind == Kind::Dom && dom_set(*this, p, key, val)) return;
+    }
+    define(o, key, val);
+    if (o == global && page.changed && false) page.changed();
+}
+
+bool Engine::has(const Value &v, const std::string &key) {
+    if (!v.obj()) return false;
+    Obj *o = v.o;
+    if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
+        size_t idx;
+        if (key == "length") return true;
+        if (index_key(key, idx)) return idx < o->arr.size();
+    }
+    if (o->kind == Kind::Dom) {
+        Value out;
+        if (dom_get(*this, o, key, out)) return true;
+    }
+    for (Obj *p = o; p; p = p->proto)
+        if (p->props.count(key)) return true;
+    return false;
+}
+
+bool Engine::remove(Obj *o, const std::string &key) {
+    if (o->frozen) return false;
+    if (o->kind == Kind::Array) {
+        size_t idx;
+        if (index_key(key, idx) && idx < o->arr.size()) {
+            o->arr[idx] = Value();
+            return true;
+        }
+    }
+    if (o->props.erase(key)) o->order.erase(std::find(o->order.begin(), o->order.end(), key));
+    return true;
+}
+
+std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
+    std::vector<std::string> k;
+    if (o->kind == Kind::Array || o->kind == Kind::Arguments)
+        for (size_t i = 0; i < o->arr.size(); i++) k.push_back(std::to_string(i));
+    // integer keys first in ascending order, then the rest in insertion order
+    std::vector<std::pair<size_t, std::string>> ints;
+    for (auto &key : o->order) {
+        size_t idx;
+        if (index_key(key, idx)) ints.push_back({idx, key});
+    }
+    std::sort(ints.begin(), ints.end());
+    for (auto &x : ints) k.push_back(x.second);
+    for (auto &key : o->order) {
+        size_t idx;
+        if (index_key(key, idx)) continue;
+        if (only_enumerable && (key == "constructor" && o->kind == Kind::Plain && o->props["constructor"].obj() && o->props["constructor"].o->kind == Kind::Function &&
+                                o->proto == object_proto && false))
+            continue;
+        if (only_enumerable && key.compare(0, 2, "__") == 0 && key == "__value") continue;
+        k.push_back(key);
+    }
+    // methods and constructors of classes are not enumerable
+    if (only_enumerable) {
+        std::vector<std::string> out;
+        for (auto &key : k) {
+            auto it = o->props.find(key);
+            if (it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Function && it->second.o->home == o && it->second.o->fn &&
+                it->second.o->fn->type == Ast::Func && o->props.count("constructor"))
+                continue;
+            if (key == "constructor" && it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Function && it->second.o->props.count("prototype") &&
+                it->second.o->props["prototype"].o == o)
+                continue;
+            if (it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Accessor && o->props.count("constructor")) continue;
+            out.push_back(key);
+        }
+        return out;
+    }
+    return k;
+}
+
+Value Engine::call(const Value &fn, const Value &self, std::vector<Value> args) {
+    if (!callable(fn)) throw_error("TypeError", to_string(fn) + " is not a function");
+    Obj *f = fn.o;
+    static thread_local int depth = 0;
+    if (depth > 1000) throw_error("RangeError", "Maximum call stack size exceeded");
+    struct D {
+        D() { depth++; }
+        ~D() { depth--; }
+    } d;
+    step(4);
+    if (f->target && f->has_bound) {  // bound function
+        std::vector<Value> all = f->bound_args;
+        all.insert(all.end(), args.begin(), args.end());
+        return call(Value(f->target), f->bound_this, all);
+    }
+    if (f->native) return f->native(*this, self, args);
+    if (f->is_class) throw_error("TypeError", "class constructor " + f->name + " cannot be invoked without 'new'");
+    if (!f->fn) return Value();
+    Interp in(*this);
+    return in.call_closure(f, f->arrow ? f->bound_this : self, args, Value());
+}
+
+Value Engine::construct(const Value &fn, std::vector<Value> args, const Value &new_target) {
+    if (!callable(fn)) throw_error("TypeError", to_string(fn) + " is not a constructor");
+    Obj *f = fn.o;
+    if (f->arrow) throw_error("TypeError", "arrow functions are not constructors");
+    if (f->target && f->has_bound) return construct(Value(f->target), args, new_target);
+    Interp in(*this);
+    if (f->is_class) return in.construct_class(f, args, new_target.obj() ? new_target : fn);
+    if (f->native) {
+        // natives check new.target through "self" being undefined; they build their own object
+        Obj *proto_holder = new_target.obj() ? new_target.o : f;
+        Value proto = get(Value(proto_holder), "prototype");
+        Value r = f->native(*this, Value(), args);
+        if (r.obj() && proto.obj() && new_target.obj() && new_target.o != f) r.o->proto = proto.o;
+        return r;
+    }
+    Value proto = get(new_target.obj() ? new_target : fn, "prototype");
+    Obj *self = make(Kind::Plain, proto.obj() ? proto.o : object_proto);
+    Value r = in.call_closure(f, Value(self), args, new_target.obj() ? new_target : fn);
+    return r.obj() ? r : Value(self);
+}
+
+Value Engine::eval_program(const Ast *program) {
+    Interp in(*this);
+    // var and function declarations at the top become properties of window; let and const stay in the top scope
+    Env *decl = new_env(top);
+    in.hoist(program, decl, true);
+    for (auto &kv : decl->vars)
+        if (kv.second.obj() || !global->props.count(kv.first)) define(global, kv.first, kv.second);
+    for (auto &s : program->k) {
+        if (s->type == Ast::FuncDecl) continue;
+        in.exec(s.get(), top);
+    }
+    return Value();
+}
+
+Value Engine::compile_handler(const std::string &code) {
+    std::unique_ptr<Ast> prog;
+    try {
+        prog = parse("(function(event){" + code + "\n})");
+    } catch (const SyntaxError &e) {
+        if (page.log) page.log("handler: SyntaxError: " + e.message);
+        return Value();
+    }
+    if (prog->k.size() != 1 || prog->k[0]->type != Ast::ExprStmt || prog->k[0]->k[0]->type != Ast::Func) return Value();
+    const Ast *f = prog->k[0]->k[0].get();
+    programs.push_back(std::move(prog));
+    Interp in(*this);
+    return Value(in.make_closure(f, top));
+}
+
+bool Engine::run(const std::string &source, const std::string &name, std::string *error) {
+    StackBase sb(*this);
+    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    reset_counters();
+    std::unique_ptr<Ast> prog;
+    try {
+        prog = parse(source);
+    } catch (const SyntaxError &e) {
+        last_error = name + ":" + std::to_string(e.line) + ": SyntaxError: " + e.message;
+        if (error) *error = last_error;
+        if (page.log) page.log(last_error);
+        return false;
+    }
+    const Ast *p = prog.get();
+    programs.push_back(std::move(prog));
+    try {
+        eval_program(p);
+    } catch (Thrown &t) {
+        std::string msg;
+        try {
+            if (t.v.obj() && t.v.o->kind == Kind::Error) msg = t.v.o->name + ": " + to_string(get(t.v, "message"));
+            else msg = "Uncaught " + to_string(t.v);
+        } catch (...) {
+            msg = "Uncaught exception";
+        }
+        last_error = name + ": " + msg;
+        if (error) *error = last_error;
+        if (page.log) page.log(last_error);
+        return false;
+    } catch (Abort &a) {
+        last_error = name + ": stopped (" + a.why + ")";
+        if (error) *error = last_error;
+        if (page.log) page.log(last_error);
+        return false;
+    } catch (Interp::Short &) {
+    }
+    return true;
+}
+
+// ---------------- garbage collection ----------------
+
+void Engine::mark(const Value &v) {
+    if (v.obj()) mark(v.o);
+}
+
+void Engine::mark(Obj *o) {
+    // iterative, so deep structures do not use the C++ stack
+    std::vector<Obj *> todo{o};
+    std::vector<Env *> envs_todo;
+    while (!todo.empty() || !envs_todo.empty()) {
+        if (!envs_todo.empty()) {
+            Env *e = envs_todo.back();
+            envs_todo.pop_back();
+            if (!e || e->marked) continue;
+            e->marked = true;
+            for (auto &kv : e->vars)
+                if (kv.second.obj()) todo.push_back(kv.second.o);
+            if (e->this_val.obj()) todo.push_back(e->this_val.o);
+            if (e->new_target.obj()) todo.push_back(e->new_target.o);
+            if (e->func) todo.push_back(e->func);
+            envs_todo.push_back(e->parent);
+            continue;
+        }
+        Obj *x = todo.back();
+        todo.pop_back();
+        if (!x || x->marked) continue;
+        x->marked = true;
+        if (x->proto) todo.push_back(x->proto);
+        for (auto &kv : x->props)
+            if (kv.second.obj()) todo.push_back(kv.second.o);
+        for (auto &v : x->arr)
+            if (v.obj()) todo.push_back(v.o);
+        if (x->bound_this.obj()) todo.push_back(x->bound_this.o);
+        for (auto &v : x->bound_args)
+            if (v.obj()) todo.push_back(v.o);
+        if (x->target) todo.push_back(x->target);
+        if (x->home) todo.push_back(x->home);
+        if (x->getter) todo.push_back(x->getter);
+        if (x->setter) todo.push_back(x->setter);
+        if (x->scope) envs_todo.push_back(x->scope);
+    }
+}
+
+void Engine::mark(Env *e) {
+    if (!e || e->marked) return;
+    Obj tmp;
+    tmp.scope = e;
+    mark(&tmp);
+}
+
+void Engine::collect() {
+    for (Obj *o : objs) o->marked = false;
+    for (Env *e : envs) e->marked = false;
+    mark(global);
+    mark(top);
+    Obj *protos[] = {object_proto, function_proto, array_proto, string_proto, number_proto, boolean_proto, error_proto, regexp_proto, date_proto, map_proto, set_proto,
+                     node_proto, event_proto, document_proto, style_proto, tokens_proto, dataset_proto, location_proto};
+    for (Obj *p : protos)
+        if (p) mark(p);
+    for (Obj *w : wrappers)
+        if (w) mark(w);
+    for (auto &kv : listeners)
+        for (auto &l : kv.second) mark(l.fn);
+    for (auto &l : window_listeners) mark(l.fn);
+    for (auto &t : timers) {
+        mark(t.fn);
+        for (auto &a : t.args) mark(a);
+    }
+    size_t kept = 0;
+    for (Obj *o : objs) {
+        if (o->marked) objs[kept++] = o;
+        else delete o;
+    }
+    objs.resize(kept);
+    kept = 0;
+    for (Env *e : envs) {
+        if (e->marked) envs[kept++] = e;
+        else delete e;
+    }
+    envs.resize(kept);
+    memory = objs.size() * 160 + envs.size() * 96;
+}
+
+}  // namespace js
+}  // namespace web

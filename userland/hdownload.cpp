@@ -36,31 +36,35 @@ int file_step(long done, long total) {
     return !u::interrupted();
 }
 
+int install_tor() {
+    u::out("hdownload: instalando o Tor, só desta vez\n");
+    return u::run({"/bin/spi", "install", std::string("tor-") + u::arch()});
+}
+
 // port of Tor, or an error already shown
 int start_tor() {
-    const char *lib = "/usr/lib/tor/libtor.so.gz";
-    std::string data, sig, tag = std::string("tor:") + u::arch();
-    if (!u::exists(lib)) {
-        u::out("hdownload: instalando o Tor, só desta vez\n");
-        if (u::run({"/bin/spi", "install", std::string("tor-") + u::arch()}) != 0) return -1;
-    }
-    char key[65] = "";
-    uint8_t pk[32], s[64], msg[64];
-    int r = u::read_file(lib, data);
-    if (r == 0) r = u::read_file("/usr/lib/tor/libtor.sig", sig);
-    sha256(tag.data(), tag.size(), msg);
-    sha256(data.data(), data.size(), msg + 32);
-    if (r < 0 || sys_app_key(key) < 0 || !spi::from_hex(key, pk, 32) || !spi::from_hex(u::trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
-        sys_audit("tor.reject", "");
-        u::err("hdownload: o Tor foi recusado porque a assinatura não confere. Instale de novo: spi install --reinstall tor-%s\n", u::arch());
-        return -1;
-    }
-    u::out("hdownload: conectando à rede Tor...\n");
-    u::bar_start(false);
-    shown = -1;
-    r = sys_tor_start(data.data(), data.size(), tor_step);
+    if (u::exists("/usr/lib/tor/libtor.so.gz")) u::out("hdownload: conectando à rede Tor...\n");
+    bool shown_start = false;
+    static thread_local bool *started_bar;
+    started_bar = &shown_start;
+    int r = u::tor_start(
+        [](long done, long total) {
+            if (!*started_bar) {
+                u::bar_start(false);
+                shown = -1;
+                *started_bar = true;
+            }
+            return tor_step(done, total);
+        },
+        [] {
+            int r = install_tor();
+            if (r == 0) u::out("hdownload: conectando à rede Tor...\n");
+            return r;
+        });
     if (r > 0) return r;
-    if (r == -EINTR || u::interrupted()) u::err("\nhdownload: cancelado\n");
+    if (r == -ENOPKG) return -1;  // spi already said why
+    if (r == -EBADMSG) u::err("hdownload: o Tor foi recusado porque a assinatura não confere. Instale de novo: spi install --reinstall tor-%s\n", u::arch());
+    else if (r == -EINTR || u::interrupted()) u::err("\nhdownload: cancelado\n");
     else u::err("\nhdownload: não foi possível conectar à rede Tor. Nada foi baixado.\n");
     return -1;
 }

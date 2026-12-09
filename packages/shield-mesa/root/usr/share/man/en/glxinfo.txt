@@ -1,7 +1,0 @@
-GLXINFO - INFORMATION ABOUT THE 3D RENDERER
-
-  glxinfo        vendor, renderer, version, extensions and limits
-  glxinfo -B     only the summary
-
-  The renderer is "sgl softpipe": everything is computed by the processor.
-  See also: sgl, glxgears.

@@ -199,6 +199,12 @@ int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total))
 void sys_tor_stop(void);
 /* fd: read and write; tor: port of Tor, or 0 to connect directly; reply: see hal/Download.java */
 int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n);
+/* connections of the browser (sxweb); same checks as hdownload. tor: port of Tor or 0. Answers a handle.
+ * Errors: -EKEYREJECTED bad certificate, -ENOENT unknown site, -ECONNREFUSED, -ETIMEDOUT, -EPROTO plain http not allowed */
+int sys_conn_open(const char *host, int port, int tls, int tor, const char *isolation);
+int sys_conn_read(int h, void *buf, size_t n, int timeout_ms); /* 0 at the end, -ETIMEDOUT */
+int sys_conn_write(int h, const void *buf, size_t n);
+int sys_conn_close(int h);
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
 /* runs Java code in an isolated Android process; sock is the only thing it has. Then sys_java_stop */
 int sys_java_start(const char *code, size_t n, int *sock);

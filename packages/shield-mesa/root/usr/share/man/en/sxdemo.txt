@@ -1,0 +1,15 @@
+SXDEMO - 3D SCENES OF SHIELD GL
+
+  sxdemo                    spinning gears, in the Terminal
+  sxdemo cubo               textured cube
+  sxdemo toro               lit torus
+  sxdemo esfera             sphere with two lights
+  sxdemo terreno            mesh with relief and fog
+  sxdemo toro -o t.png      writes a frame as PNG
+  sxdemo -s 640x480 -o x.png  size of the frame
+  sxdemo -f 100             draws 100 frames and shows the frames per second
+
+  The 3D Demos app shows the same scenes in a window, with a button for
+  each one: drag to rotate and tap the picture to pause.
+
+  See also: sxglgears, sxinfo, sgl.

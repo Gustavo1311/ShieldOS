@@ -224,7 +224,7 @@ int main(int argc, char **argv) {
     check(!has("counter.run"), "closing the window ends the program");
 
     // Shield GL: a native program drawing in a window (canvas) with buttons, like the 3D Demos app
-    check(open("gldemo") == 0 && wait("320x240") && frame.find(std::string("canvas") + '\0') != std::string::npos, "3D Demos opens with a picture");
+    check(open("sxdemo") == 0 && wait("320x240") && frame.find(std::string("canvas") + '\0') != std::string::npos, "3D Demos opens with a picture");
     {
         size_t at = frame.find(std::string("320x240") + '\0');
         std::string px = at == std::string::npos ? "" : frame.substr(at + 8, frame.find('\0', at + 8) - at - 8);
@@ -237,7 +237,35 @@ int main(int argc, char **argv) {
     call({"win_close", std::to_string(win)});
     usleep(300000);
     call({"ps"});
-    check(!has("gldemo"), "closing the 3D Demos window ends the program");
+    check(!has("sxdemo"), "closing the 3D Demos window ends the program");
+    // Véu: the browser draws its page (a list of things to draw) and reacts to taps on it
+    int vr = open("sxweb");
+    bool vok = vr == 0 && wait(std::string("page") + '\0') && frame.find("Tor") != std::string::npos;
+    if (!vok) {
+        std::string shown = frame.substr(0, 600);
+        for (auto &ch : shown) if (ch == '\0') ch = '|';
+        fprintf(stderr, "sxweb open=%d frame: %s\n", vr, shown.c_str());
+    }
+    check(vok, "Véu opens its home page in Tor mode");
+    check(frame.find(std::string("T\x1f")) != std::string::npos && frame.find("\x1f" "Véu\n") != std::string::npos, "the page is sent as text to draw");
+    {
+        // the search field of the home page: tap on its placeholder
+        size_t at = frame.find("\x1f" "ff80868b\x1f");  // the gray placeholder of the search field
+        size_t ln = at == std::string::npos ? at : frame.rfind('\n', at) + 1;
+        float x = 0, y = 0;
+        if (ln != std::string::npos) sscanf(frame.c_str() + ln, "T\x1f%f\x1f%f", &x, &y);
+        appwin::send(win, std::string("3") + '\0' + "tap" + '\0' + std::to_string(seen) + ":1" + '\0' + std::to_string((int)x + 4) + " " + std::to_string((int)y - 4));
+        bool typing = at != std::string::npos && wait(std::string("input") + '\0' + "40" + '\0');
+        check(typing && frame.find("Pesquisar no DuckDuckGo") != std::string::npos, "tapping a field opens it for typing");
+        tap("Cancelar");
+        check(wait(std::string("page") + '\0'), "cancelling goes back to the page");
+        tap("\xE2\x98\xB0");
+        check(wait("JavaScript neste site"), "the menu shows the privacy switches");
+    }
+    call({"win_close", std::to_string(win)});
+    usleep(300000);
+    call({"ps"});
+    check(!has("sxweb"), "closing the Véu window ends the tab's process");
     call({"write", "/home/ana/nao.run", "#!native ls\n"});
     check(call({"win_open", "/home/ana/nao.run"}) == -ENOEXEC, "other native commands do not get a window");
 

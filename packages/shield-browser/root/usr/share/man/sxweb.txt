@@ -1,0 +1,20 @@
+SXWEB - O NAVEGADOR VEU NO TERMINAL
+
+  sxweb                      abre a janela do Veu
+  sxweb exemplo.com          mostra a pagina como texto, com os links numerados
+  sxweb -d exemplo.com       o mesmo (como lynx -dump)
+  sxweb pesquisa com espacos pesquisa no DuckDuckGo
+  sxweb -j exemplo.com       roda o JavaScript da pagina antes de mostrar
+  sxweb -s pagina.html URL   grava o HTML recebido
+  sxweb --direct URL         sem o Tor: o site ve o seu endereco IP
+  sxweb file:///home/eu/a.html   abre um arquivo do sistema
+
+  Pelo Tor, a primeira pagina demora: o Tor e instalado (so na primeira
+  vez) e precisa montar os caminhos. Se o Tor nao subir, nada e
+  carregado, para o seu endereco nunca aparecer.
+
+  Endereco http:// tenta https:// primeiro. O firewall do sistema
+  (fw) vale para o Veu: "deny" bloqueia sites, e https-only, ligado
+  por padrao, recusa paginas sem criptografia (menos .onion).
+
+  Veja tambem: veu, hdownload, fw.

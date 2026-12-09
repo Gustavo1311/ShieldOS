@@ -131,11 +131,18 @@ rmdir /mnt/pen/Fotos > /dev/null 2>&1; echo "R:fatrmdirfull=$?"
 sudo disk eject -f sda > /dev/null; echo "R:fatejectf=$?"
 sudo disk attach sda > /dev/null
 sudo disk eject sda > /dev/null; lsblk | grep -q "disk attach sda" && echo "R:usbeject=ok"
-glxinfo | grep -q "sgl softpipe" && echo "R:glxinfo=ok"
-glxgears -o /home/teste/g.png -f 2 > /dev/null; echo "R:glpng=$?"
-gldemo toro -s 64x48 -o /home/teste/toro.png > /dev/null; echo "R:gltoro=$?"
-glxgears -t -f 1 -s 40x20 > /home/teste/t.txt; grep -q "38;5;" /home/teste/t.txt && echo "R:glansi=ok"
-gldemo nada > /dev/null 2>&1; echo "R:glbad=$?"
+sxinfo | grep -q "sgl softpipe" && echo "R:sxinfo=ok"
+sxglgears -o /home/teste/g.png -f 2 > /dev/null; echo "R:glpng=$?"
+sxdemo toro -s 64x48 -o /home/teste/toro.png > /dev/null; echo "R:gltoro=$?"
+sxglgears -t -f 1 -s 40x20 > /home/teste/t.txt; grep -q "38;5;" /home/teste/t.txt && echo "R:glansi=ok"
+sxdemo nada > /dev/null 2>&1; echo "R:glbad=$?"
+glxgears 2> /dev/null; a=$?; gldemo 2> /dev/null; echo "R:oldgl=$a,$?"
+echo '<title>Teste</title><p>Ol&aacute; <a href="https://b.org/x?utm_source=y&id=1">link</a></p><ul><li>um<li>dois</ul><p style="display:none">oculto</p>' > /home/teste/p.html
+sxweb -d file:///home/teste/p.html > /home/teste/w.txt 2> /dev/null; echo "R:sxweb=$?"
+grep -q "Olá link[1]" /home/teste/w.txt && echo "R:sxwebtext=ok"
+grep -q "https://b.org/x?id=1" /home/teste/w.txt && echo "R:sxwebclean=ok"
+grep -q "oculto" /home/teste/w.txt || echo "R:sxwebhidden=ok"
+grep -q "dois" /home/teste/w.txt && echo "R:sxweblist=ok"
 mkdir -p /tmp/l/Download /tmp/l/Mídia /tmp/l/Área /tmp/l/um-nome-de-pasta-bem-comprido-mesmo; ls /tmp/l
 sudo useradd bia > /dev/null
 senha-bia1
@@ -201,7 +208,7 @@ expect out2.txt "^1$" "sudo reads /etc/shadow with PBKDF2 hash"
 expect out2.txt "R:jail=/" "path jail"
 expect out2.txt "R:meta=1" "meta.db is inaccessible"
 expect out2.txt "R:audit_write=1" "audit log is immutable even for root"
-expect out2.txt "R:pkgs= *12 *$" "spi list"
+expect out2.txt "R:pkgs= *14 *$" "spi list"
 expect out2.txt "R:hello=ok" "program from a .spi package"
 expect out2.txt "R:cap_denied=ok" "package without permission cannot read sensors"
 expect out2.txt "R:location=1" "location off for privacy"
@@ -258,11 +265,17 @@ expect out2.txt "R:fat16write=ok" "a long name is written in FAT16"
 expect out2.txt "R:fatbusytable=1" "the table of a mounted pen drive does not change"
 expect out2.txt "R:fat16umount=0" "umount /dev/sda2 unmounts the pen drive"
 expect out2.txt "^Download  Mídia  um-nome-de-pasta-bem-comprido-mesmo  Área$" "ls columns are as wide as their own names (accents count as one)"
-expect out2.txt "R:glxinfo=ok" "glxinfo shows the Shield GL renderer"
-expect out2.txt "R:glpng=0" "glxgears writes a PNG frame"
-expect out2.txt "R:gltoro=0" "gldemo draws another scene in another size"
-expect out2.txt "R:glansi=ok" "glxgears draws in the Terminal with colors"
+expect out2.txt "R:sxinfo=ok" "sxinfo shows the Shield GL renderer"
+expect out2.txt "R:glpng=0" "sxglgears writes a PNG frame"
+expect out2.txt "R:gltoro=0" "sxdemo draws another scene in another size"
+expect out2.txt "R:glansi=ok" "sxglgears draws in the Terminal with colors"
 expect out2.txt "R:glbad=2" "an unknown scene is refused"
+expect out2.txt "R:oldgl=127,127" "the old names glxgears and gldemo are gone"
+expect out2.txt "R:sxweb=0" "sxweb -d opens a local page"
+expect out2.txt "R:sxwebtext=ok" "the page as text, with entities and numbered links"
+expect out2.txt "R:sxwebclean=ok" "tracking parameters leave the links"
+expect out2.txt "R:sxwebhidden=ok" "display:none is not shown"
+expect out2.txt "R:sxweblist=ok" "lists without closing tags"
 expect out2.txt "R:fatmount=0" "mount /dev/sda1 opens the FAT32 with Shield OS's own driver"
 expect out2.txt "R:fatlisted=ok" "mount lists the FAT32 of the pen drive"
 expect out2.txt "R:fatmkdir=0" "a folder is made in the FAT32"
@@ -346,8 +359,8 @@ body = b"".join(f[data + (k - 2) * spc * 512:data + (k - 1) * spc * 512] for k i
 assert body == "".join(f"{i}\n" for i in range(1, 400001)).encode(), "content"
 assert not any(k.startswith(b"CHEIO") for k in root), "removed files"
 PY
-# the frame of glxgears: a real PNG, 320x240, with the three gears (red, green and blue) on a dark background
-python3 - "$WORK/data/rootfs/home/teste/g.png" <<'PY' && echo "ok     glxgears draws the three gears (PNG checked)" || { echo "FAILED glxgears draws the three gears (PNG checked)"; fail=1; }
+# the frame of sxglgears: a real PNG, 320x240, with the three gears (red, green and blue) on a dark background
+python3 - "$WORK/data/rootfs/home/teste/g.png" <<'PY' && echo "ok     sxglgears draws the three gears (PNG checked)" || { echo "FAILED sxglgears draws the three gears (PNG checked)"; fail=1; }
 import struct, sys, zlib
 f = open(sys.argv[1], "rb").read()
 assert f[:8] == b"\x89PNG\r\n\x1a\n", "signature"

@@ -1,0 +1,15 @@
+SXDEMO - CENAS 3D DO SHIELD GL
+
+  sxdemo                    engrenagens girando, no Terminal
+  sxdemo cubo               cubo com textura
+  sxdemo toro               toro iluminado
+  sxdemo esfera             esfera com duas luzes
+  sxdemo terreno            malha com relevo e neblina
+  sxdemo toro -o t.png      grava um quadro em PNG
+  sxdemo -s 640x480 -o x.png  tamanho do quadro
+  sxdemo -f 100             desenha 100 quadros e mostra os quadros por segundo
+
+  O app Demos 3D mostra as mesmas cenas numa janela, com um botao
+  para cada uma: arraste para girar e toque na imagem para pausar.
+
+  Veja tambem: sxglgears, sxinfo, sgl.

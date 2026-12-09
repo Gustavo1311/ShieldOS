@@ -1,0 +1,10 @@
+name=shield-browser
+version=1.0.0
+title=Véu
+author=Shield OS Team
+license=MIT
+description=Véu, o navegador feito do zero: Tor por padrão, nada salvo no disco, rastreadores e imagens bloqueados, JavaScript desligado
+permissions=net
+relocatable=no
+title.en=Véu
+description.en=Véu, the browser made from scratch: Tor by default, nothing saved to disk, trackers and images blocked, JavaScript off

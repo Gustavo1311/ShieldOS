@@ -13,6 +13,9 @@
 #include <pthread.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <poll.h>
+#include <errno.h>
 
 /* ---------- permission helpers ---------- */
 
@@ -1160,6 +1163,121 @@ int sys_download(const char *url, int fd, int tor, int (*step)(long done, long t
     r = hal_download(url, h, tor, dl_step, reply, n);
     t_dl_step = NULL;
     if (r == 0 && reply && strcmp(reply, "ok") == 0) net_count(proc_self()->pkg, (long long)t_dl_done);
+    return r;
+}
+
+/* ---------- browser connections ---------- */
+
+#define MAX_CONNS 256
+#define CONNS_PER_PROC 48
+static struct {
+    int used, pid, fd;
+    long long bytes;
+    char pkg[64];
+} conns[MAX_CONNS];
+static pthread_mutex_t conns_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void conn_free(int i) {
+    close(conns[i].fd);
+    net_count(conns[i].pkg, conns[i].bytes);
+    conns[i].used = 0;
+}
+
+int sys_conn_open(const char *host, int port, int tls, int tor, const char *isolation) {
+    kproc_t *p = proc_self();
+    int r, fd = -1, i, slot = -1, mine = 0;
+    char iso[256];
+    if (!host || port <= 0 || port > 65535 || tor < 0 || tor > 65535) return -EINVAL;
+    if ((r = security_conn_check(host, tls, tor > 0)) < 0) return r;
+    /* the isolation key carries the process, so two programs never share a Tor circuit */
+    snprintf(iso, sizeof iso, "%d:%s", p->pid, isolation ? isolation : "");
+    pthread_mutex_lock(&conns_lock);
+    for (i = 0; i < MAX_CONNS; i++) {
+        if (conns[i].used && !proc_exists(conns[i].pid)) conn_free(i); /* left open by a program that ended */
+        if (conns[i].used && conns[i].pid == p->pid) mine++;
+        if (!conns[i].used && slot < 0) slot = i;
+    }
+    if (slot >= 0) conns[slot].used = 2; /* reserved */
+    pthread_mutex_unlock(&conns_lock);
+    if (slot < 0 || mine >= CONNS_PER_PROC) {
+        if (slot >= 0) conns[slot].used = 0;
+        return -EMFILE;
+    }
+    r = hal_conn_open(host, port, tls, tor, iso, &fd);
+    pthread_mutex_lock(&conns_lock);
+    if (r < 0) conns[slot].used = 0;
+    else {
+        conns[slot].used = 1;
+        conns[slot].pid = p->pid;
+        conns[slot].fd = fd;
+        conns[slot].bytes = 0;
+        snprintf(conns[slot].pkg, sizeof conns[slot].pkg, "%s", p->pkg);
+        r = slot;
+    }
+    pthread_mutex_unlock(&conns_lock);
+    return r;
+}
+
+static int conn_fd(int h) {
+    int fd = -EBADF;
+    if (h < 0 || h >= MAX_CONNS) return -EBADF;
+    pthread_mutex_lock(&conns_lock);
+    if (conns[h].used == 1 && conns[h].pid == proc_self()->pid) fd = conns[h].fd;
+    pthread_mutex_unlock(&conns_lock);
+    return fd;
+}
+
+int sys_conn_read(int h, void *buf, size_t n, int timeout_ms) {
+    kproc_t *p = proc_self();
+    int fd = conn_fd(h), waited = 0;
+    ssize_t r;
+    if (fd < 0) return fd;
+    if (!buf) return -EINVAL;
+    if (n > (1 << 20)) n = 1 << 20;
+    /* waits in slices, so a program that is killed does not stay stuck on a slow site */
+    for (;;) {
+        struct pollfd pf = {fd, POLLIN, 0};
+        int slice = timeout_ms < 0 ? 250 : (timeout_ms - waited < 250 ? timeout_ms - waited : 250);
+        int pr = poll(&pf, 1, slice > 0 ? slice : 0);
+        if (pr < 0 && errno != EINTR) return -errno;
+        if (pr > 0) break;
+        if (p->killed || p->pending) return -EINTR;
+        waited += slice;
+        if (timeout_ms >= 0 && waited >= timeout_ms) return -ETIMEDOUT;
+    }
+    r = read(fd, buf, n);
+    if (r < 0) return -errno;
+    pthread_mutex_lock(&conns_lock);
+    if (conns[h].used == 1) conns[h].bytes += r;
+    pthread_mutex_unlock(&conns_lock);
+    return (int)r;
+}
+
+int sys_conn_write(int h, const void *buf, size_t n) {
+    int fd = conn_fd(h);
+    size_t done = 0;
+    if (fd < 0) return fd;
+    if (!buf) return -EINVAL;
+    while (done < n) {
+        ssize_t w = send(fd, (const char *)buf + done, n - done, MSG_NOSIGNAL);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        done += (size_t)w;
+    }
+    return (int)done;
+}
+
+int sys_conn_close(int h) {
+    int r = -EBADF;
+    if (h < 0 || h >= MAX_CONNS) return -EBADF;
+    pthread_mutex_lock(&conns_lock);
+    if (conns[h].used == 1 && conns[h].pid == proc_self()->pid) {
+        conn_free(h);
+        r = 0;
+    }
+    pthread_mutex_unlock(&conns_lock);
     return r;
 }
 

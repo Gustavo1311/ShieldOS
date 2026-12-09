@@ -486,7 +486,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         if (r < 0) return r;
         // programs that draw in a window: Java ones and the native ones that know the window protocol (Shield GL)
         bool ok = false;
-        for (auto n : {"javavm", "gldemo", "glxgears"}) ok |= u::starts_with(head, std::string("#!native ") + n + "\n");
+        for (auto n : {"javavm", "sxdemo", "sxglgears", "sxweb"}) ok |= u::starts_with(head, std::string("#!native ") + n + "\n");
         if (!ok) return -ENOEXEC;
         int64_t win = appwin::create();
         int pid = u::spawn({u::basename(path), std::to_string(win)}, -1, -1, -1, -1, 0, path);

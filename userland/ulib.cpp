@@ -1,5 +1,11 @@
 // Shield OS - implementation of the userland base library.
 #include "ulib.h"
+#include "spi_format.h"
+#include <cerrno>
+
+extern "C" {
+#include "shield/crypto.h"
+}
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -594,6 +600,24 @@ bool Args::has(char c) const { return flags.find(c) != std::string::npos; }
 std::string Args::val(char c, const std::string &def) const {
     auto it = vals.find(c);
     return it == vals.end() ? def : it->second;
+}
+
+int tor_start(int (*step)(long done, long total), int (*install)()) {
+    const char *lib = "/usr/lib/tor/libtor.so.gz";
+    std::string data, sig, tag = std::string("tor:") + arch();
+    if (!exists(lib) && (!install || install() != 0 || !exists(lib))) return -ENOPKG;
+    char key[65] = "";
+    uint8_t pk[32], s[64], msg[64];
+    int r = read_file(lib, data);
+    if (r == 0) r = read_file("/usr/lib/tor/libtor.sig", sig);
+    sha256(tag.data(), tag.size(), msg);
+    sha256(data.data(), data.size(), msg + 32);
+    if (r < 0 || sys_app_key(key) < 0 || !spi::from_hex(key, pk, 32) || !spi::from_hex(trim(sig), s, 64) || ed25519_verify(s, msg, 64, pk) != 0) {
+        sys_audit("tor.reject", "");
+        return -EBADMSG;
+    }
+    r = sys_tor_start(data.data(), data.size(), step);
+    return r > 0 ? r : r < 0 ? r : -EIO;
 }
 
 }  // namespace u

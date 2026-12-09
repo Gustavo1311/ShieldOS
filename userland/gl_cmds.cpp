@@ -1,4 +1,4 @@
-// glxinfo, glxgears and gldemo: programs of Shield GL (sgl.h), the 3D renderer of Shield OS.
+// sxinfo, sxglgears and sxdemo: programs of Shield GL (sgl.h), the 3D renderer of Shield OS.
 // In a window they draw into a "canvas" (a picture the graphical interface shows and touches);
 // in the Terminal they draw with colored half blocks; with -o they write a PNG.
 #include "ulib.h"
@@ -340,7 +340,7 @@ bool save(const std::string &prog, const std::string &path) {
     return true;
 }
 
-// a window of the graphical interface: canvas, buttons of the scenes (gldemo) and the frame rate
+// a window of the graphical interface: canvas, buttons of the scenes (sxdemo) and the frame rate
 int window_loop(int64_t win, const std::string &prog, std::string which, bool chooser) {
     const int W = 320, H = 240;
     sgl::Context *ctx = sgl::CreateContext(W, H);
@@ -426,7 +426,7 @@ int window_loop(int64_t win, const std::string &prog, std::string which, bool ch
     return 0;
 }
 
-// glxgears and gldemo share everything: the scene, the window, the Terminal and PNG
+// sxglgears and sxdemo share everything: the scene, the window, the Terminal and PNG
 int gl_main(const char *prog, int argc, char **argv, const std::string &def, bool chooser) {
     if (argc == 2 && argv[1][0] >= '0' && argv[1][0] <= '9') {  // opened as an app: argv[1] is the window
         int64_t win = strtoll(argv[1], nullptr, 10);
@@ -492,7 +492,7 @@ int gl_main(const char *prog, int argc, char **argv, const std::string &def, boo
             if (frames <= 0) sys_sleep_ms(30);
         }
         u::write_str(1, "\033[0m\033[?25h");
-    } else {  // no Terminal and no file: measures the speed, like glxgears without a screen
+    } else {  // no Terminal and no file: measures the speed, like sxglgears without a screen
         double start = now_s();
         int n = frames > 0 ? frames : 60;
         for (int i = 0; i < n; i++, s.angle += 5) render(s, which);
@@ -505,10 +505,10 @@ int gl_main(const char *prog, int argc, char **argv, const std::string &def, boo
 
 }  // namespace
 
-int cmd_glxgears(int argc, char **argv) { return gl_main("glxgears", argc, argv, "engrenagens", false); }
-int cmd_gldemo(int argc, char **argv) { return gl_main("gldemo", argc, argv, "engrenagens", true); }
+int cmd_sxglgears(int argc, char **argv) { return gl_main("sxglgears", argc, argv, "engrenagens", false); }
+int cmd_sxdemo(int argc, char **argv) { return gl_main("sxdemo", argc, argv, "engrenagens", true); }
 
-int cmd_glxinfo(int argc, char **argv) {
+int cmd_sxinfo(int argc, char **argv) {
     u::Args a(argc, argv);
     sgl::Context *ctx = sgl::CreateContext(1, 1);
     sgl::MakeCurrent(ctx);
