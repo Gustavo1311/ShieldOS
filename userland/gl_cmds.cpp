@@ -507,18 +507,18 @@ int cmd_glxinfo(int argc, char **argv) {
     u::Args a(argc, argv);
     sgl::Context *ctx = sgl::CreateContext(1, 1);
     sgl::MakeCurrent(ctx);
-    u::out(u::tr("nome da tela: interface grafica do Shield OS\n"));
-    u::out(u::tr("renderizacao direta: Sim (no processador, sem GPU)\n"));
+    u::out("%s", u::tr("nome da tela: interface grafica do Shield OS\n"));
+    u::out("%s", u::tr("renderizacao direta: Sim (no processador, sem GPU)\n"));
     u::out("OpenGL vendor string: %s\n", sgl::GetString(sgl::VENDOR));
     u::out("OpenGL renderer string: %s\n", sgl::GetString(sgl::RENDERER));
     u::out("OpenGL version string: %s\n", sgl::GetString(sgl::VERSION));
     if (!a.has('B')) {
         u::out("OpenGL extensions:\n");
         for (auto &e : u::split_ws(sgl::GetString(sgl::EXTENSIONS))) u::out("    %s\n", e.c_str());
-        u::out(u::tr("Limites:\n"));
+        u::out("%s", u::tr("Limites:\n"));
         u::out(u::tr("    tamanho maximo de textura: %d\n"), sgl::MaxTextureSize());
-        u::out(u::tr("    pilha de matrizes: 32    luzes: 2    profundidade: 32 bits (float)\n"));
-        u::out(u::tr("    primitivas: pontos, linhas, triangulos, faixas, leques, quads, poligonos\n"));
+        u::out("%s", u::tr("    pilha de matrizes: 32    luzes: 2    profundidade: 32 bits (float)\n"));
+        u::out("%s", u::tr("    primitivas: pontos, linhas, triangulos, faixas, leques, quads, poligonos\n"));
     }
     sgl::DestroyContext(ctx);
     return 0;
