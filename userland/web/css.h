@@ -60,6 +60,7 @@ struct ComputedStyle {
     bool center_block = false;  // <center> and align=center
     bool positioned_away = false;
     bool floated = false;
+    Length radius;  // border-radius: one value for every corner
 
     float line() const;  // line height in px
 };

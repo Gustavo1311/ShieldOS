@@ -133,6 +133,25 @@ static void test_css_layout() {
     CHECK(!hidden, "display:none draws nothing");
     CHECK(r.height > y_title, "height covers the content");
 
+    // rounded corners and light-dark()
+    auto rd = parse_html("<style>html{background:light-dark(#eee,#222)} .c{display:inline-block;width:56px;height:56px;border-radius:50%;background:#123456}"
+                         " .b{background-color:red;border-radius:6px;height:20px}</style><span class=c>I</span><div class=b>x</div>");
+    styled(*rd);
+    LayoutResult rr = layout(*rd, c);
+    float circle = -1, box = -1;
+    for (auto &op : rr.ops) {
+        if (op.kind == Op::Rect && op.color == 0xFF123456) circle = op.radius;
+        if (op.kind == Op::Rect && op.color == 0xFFFF0000) box = op.radius;
+    }
+    CHECK(std::fabs(circle - 28) < 0.01f, "border-radius: 50% makes a circle");
+    CHECK(std::fabs(box - 6) < 0.01f, "border-radius in px");
+    Node *html_el = nullptr;
+    walk(rd->root, [&](Node *n) {
+        if (n->is("html")) html_el = n;
+        return !html_el;
+    });
+    CHECK(html_el && html_el->style && html_el->style->background == 0xFFEEEEEE, "light-dark() takes the light color");
+
     // words wrap inside the width
     std::string words;
     for (int i = 0; i < 200; i++) words += "palavra ";

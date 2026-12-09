@@ -7,10 +7,12 @@ VEU - O NAVEGADOR DO SHIELD OS
 O QUE ELE FAZ
   Tor por padrao      os sites nao veem o seu endereco IP; cada site
                       usa um caminho diferente no Tor. Abre .onion.
-  Nada no disco       sem historico, cache, cookies ou favoritos.
-                      Fechar a janela apaga tudo.
-  Cookies             so na memoria, separados por site; cookies de
-                      terceiros sao recusados.
+  Sem rastro          sem cache e sem cookies no disco. Historico,
+                      favoritos e atalhos ficam so neste aparelho,
+                      em /data/user/<voce>/shield-browser.
+  Cookies             so na memoria de cada aba, separados por site;
+                      cookies de terceiros sao recusados. Um login
+                      nao passa de uma aba para outra.
   Mesma identidade    o navegador diz o mesmo que o Tor Browser:
                       tela 1000x900, ingles, fuso UTC, sem fontes.
   Referer             so dentro do mesmo site, e so a origem.
@@ -26,11 +28,27 @@ O QUE ELE FAZ
   Abas isoladas       cada aba e um processo: se uma pagina quebrar
                       o navegador, so aquela aba fecha.
 
+TELA
+  Topo                pesquise ou digite um endereco (Enter abre).
+  Inicio              atalhos para Instagram, Facebook e DuckDuckGo,
+                      e ate quatro seus com o botao +.
+  Barra de baixo      Voltar, Avancar, Menu e o gerenciador de abas.
+
+ABAS
+  Gerenciador         uma previa de cada pagina, com X para fechar;
+                      o botao + flutuante abre uma aba nova, e o
+                      botao de tres pontos fecha todas.
+  Abas anonimas       sempre pelo Tor, sem a conexao direta, e nao
+                      gravam historico. Barras escuras.
+
 MENU
+  Favoritos           adicionar a pagina, ver e remover.
+  Historico           as paginas abertas, com Apagar historico.
   Conexao direta      sem o Tor, depois de um aviso. A barra mostra
                       o modo o tempo todo.
   Nova identidade     apaga cookies, historico e liberacoes de
-                      JavaScript, e troca os caminhos do Tor.
+                      JavaScript, fecha as outras abas e troca os
+                      caminhos do Tor. Favoritos e atalhos ficam.
   Bloqueados          o que nao foi carregado na pagina.
 
 O QUE ELE NAO FAZ

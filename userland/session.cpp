@@ -473,7 +473,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         // signature matches. The key comes from the APK, so not even root here can replace it.
         return signed_app(arg(1), arg(2), false, out);
     }
-    if (op == "win_open") {  // win_open <app or file>: starts a program and returns its window
+    if (op == "win_open") {  // win_open <app or file> [anon]: starts a program and returns its window
         std::string path = arg(1), pre;
         if (path.empty()) return -EINVAL;
         if (path[0] != '/') {
@@ -488,8 +488,12 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         bool ok = false;
         for (auto n : {"javavm", "sxdemo", "sxglgears", "sxweb"}) ok |= u::starts_with(head, std::string("#!native ") + n + "\n");
         if (!ok) return -ENOEXEC;
+        bool anon = arg(2) == "anon";  // an anonymous tab of Véu
+        if ((anon && !u::starts_with(head, "#!native sxweb\n")) || (!anon && !arg(2).empty())) return -EINVAL;
         int64_t win = appwin::create();
-        int pid = u::spawn({u::basename(path), std::to_string(win)}, -1, -1, -1, -1, 0, path);
+        std::vector<std::string> args{u::basename(path), std::to_string(win)};
+        if (anon) args.push_back("--anon");
+        int pid = u::spawn(args, -1, -1, -1, -1, 0, path);
         if (pid < 0) {
             appwin::close(win);
             return pid;

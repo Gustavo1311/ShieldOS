@@ -7,10 +7,12 @@ VEU - THE BROWSER OF SHIELD OS
 WHAT IT DOES
   Tor by default      sites do not see your IP address; each site
                       uses a different path in Tor. Opens .onion.
-  Nothing on disk     no history, cache, cookies or bookmarks.
-                      Closing the window erases everything.
-  Cookies             only in memory, kept apart per site; third
-                      party cookies are refused.
+  No trail            no cache and no cookies on disk. History,
+                      favorites and shortcuts stay only on this
+                      device, in /data/user/<you>/shield-browser.
+  Cookies             only in the memory of each tab, kept apart per
+                      site; third party cookies are refused. A login
+                      does not pass from one tab to another.
   Same identity       the browser says the same as Tor Browser:
                       1000x900 screen, English, UTC, no fonts.
   Referer             only within the same site, and only the origin.
@@ -26,11 +28,27 @@ WHAT IT DOES
   Isolated tabs       each tab is a process: if a page breaks the
                       browser, only that tab closes.
 
+SCREEN
+  Top                 search or type an address (Enter opens it).
+  Home                shortcuts to Instagram, Facebook and DuckDuckGo,
+                      and up to four of your own with the + button.
+  Bottom bar          Back, Forward, Menu and the tab manager.
+
+TABS
+  Tab manager         a preview of each page, with X to close it; the
+                      floating + button opens a new tab, and the
+                      three dots button closes them all.
+  Anonymous tabs      always through Tor, without the direct
+                      connection, and they write no history. Dark bars.
+
 MENU
+  Favorites           add the page, see and remove them.
+  History             the pages opened, with Clear history.
   Direct connection   without Tor, after a warning. The bar shows the
                       mode all the time.
   New identity        erases cookies, history and JavaScript choices,
-                      and changes the Tor paths.
+                      closes the other tabs and changes the Tor paths.
+                      Favorites and shortcuts stay.
   Blocked             what was not loaded on the page.
 
 WHAT IT DOES NOT DO

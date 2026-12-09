@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
     usleep(300000);
     call({"ps"});
     check(!has("sxdemo"), "closing the 3D Demos window ends the program");
-    // Véu: the browser draws its page (a list of things to draw) and reacts to taps on it
+    // Véu: the browser draws its page (a list of things to draw), with fixed bars above and below it
     int vr = open("sxweb");
     bool vok = vr == 0 && wait(std::string("page") + '\0') && frame.find("Tor") != std::string::npos;
     if (!vok) {
@@ -247,25 +247,100 @@ int main(int argc, char **argv) {
         fprintf(stderr, "sxweb open=%d frame: %s\n", vr, shown.c_str());
     }
     check(vok, "Véu opens its home page in Tor mode");
-    check(frame.find(std::string("T\x1f")) != std::string::npos && frame.find("\x1f" "Véu\n") != std::string::npos, "the page is sent as text to draw");
     {
-        // the search field of the home page: tap on its placeholder
-        size_t at = frame.find("\x1f" "ff80868b\x1f");  // the gray placeholder of the search field
-        size_t ln = at == std::string::npos ? at : frame.rfind('\n', at) + 1;
-        float x = 0, y = 0;
-        if (ln != std::string::npos) sscanf(frame.c_str() + ln, "T\x1f%f\x1f%f", &x, &y);
-        appwin::send(win, std::string("3") + '\0' + "tap" + '\0' + std::to_string(seen) + ":1" + '\0' + std::to_string((int)x + 4) + " " + std::to_string((int)y - 4));
-        bool typing = at != std::string::npos && wait(std::string("input") + '\0' + "40" + '\0');
-        check(typing && frame.find("Pesquisar no DuckDuckGo") != std::string::npos, "tapping a field opens it for typing");
-        tap("Cancelar");
-        check(wait(std::string("page") + '\0'), "cancelling goes back to the page");
-        tap("\xE2\x98\xB0");
-        check(wait("JavaScript neste site"), "the menu shows the privacy switches");
+        auto in = [&](const std::string &a, const std::string &b2 = "", const std::string &c3 = "", const std::string &d4 = "") {
+            std::string x = a + '\0' + b2;
+            if (!c3.empty() || !d4.empty()) x += std::string(1, '\0') + c3 + '\0' + d4;
+            return frame.find(x) != std::string::npos;
+        };
+        int ev = 10;
+        auto event = [&](const char *kind, int id, const std::string &value) {
+            appwin::send(win, std::to_string(++ev) + '\0' + kind + '\0' + std::to_string(seen) + ":" + std::to_string(id) + '\0' + value);
+        };
+        // a tap on a text the page draws
+        auto page_tap = [&](const std::string &text) {
+            size_t at = frame.find("\x1f" + text + "\n");
+            if (at == std::string::npos) return false;
+            size_t ln = frame.rfind('\n', at);
+            size_t start = frame.rfind('\0', at);
+            ln = ln == std::string::npos || (start != std::string::npos && start > ln) ? start + 1 : ln + 1;
+            float x = 0, y = 0;
+            if (sscanf(frame.c_str() + ln, "T\x1f%f\x1f%f", &x, &y) != 2) return false;
+            event("tap", 1, std::to_string((int)x + 3) + " " + std::to_string((int)y - 6));
+            return true;
+        };
+        check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && in("icon", "3", "Pesquisar", "search"), "the bar at the top: search field and button");
+        check(in("foot") && in("icon", "4", "Voltar", "back:off") && in("icon", "5", "Avançar", "next:off") && in("icon", "7", "Menu", "menu") && in("tabs", "9", "Abas"),
+              "the bar at the bottom: back and forward (off), menu and tabs");
+        check(frame.find("\x1fInstagram\n") != std::string::npos && frame.find("\x1f" "Facebook\n") != std::string::npos && frame.find("\x1f" "DuckDuckGo\n") != std::string::npos &&
+                  frame.find("\x1f+\n") != std::string::npos,
+              "the home page has the Instagram, Facebook and DuckDuckGo shortcuts and the + button");
+        call({"write", "/data/user/ana/shield-browser/atalhos", ""});
+        const char *sites[] = {"exemplo.org", "wikipedia.org", "kernel.org", "gnu.org"};
+        bool added = true;
+        for (int k = 0; k < 4 && added; k++) {
+            added = page_tap("+") && wait("Novo atalho");
+            event("value", 34, k == 0 ? "Exemplo" : "");
+            event("value", 35, sites[k]);
+            tap("Salvar");
+            added = added && wait(std::string("page") + '\0');
+        }
+        check(added && frame.find("\x1f" "Exemplo\n") != std::string::npos && frame.find("\x1fwikipedia.org\n") != std::string::npos, "+ adds shortcuts of your own, with a name or the site's");
+        check(frame.find("\x1f+\n") == std::string::npos && frame.find("Editar atalhos") != std::string::npos, "with four shortcuts the + button goes away");
+        call({"read", "/data/user/ana/shield-browser/atalhos"});
+        check(has("Exemplo\thttps://exemplo.org") && has("https://gnu.org"), "the shortcuts are saved in the person's data folder");
+
+        call({"write", "/home/ana/p.html", "<title>Teste</title><p>Olá</p>"});
+        call({"write", "/data/user/ana/shield-browser/historico", ""});
+        event("value", 2, "file:///home/ana/p.html");
+        event("submit", 2, "file:///home/ana/p.html");
+        check(wait("Olá") && in("icon", "4", "Voltar", "back"), "Enter in the bar opens the page, and Back turns on");
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
+        tap("Menu");
+        check(wait("☆ Adicionar aos favoritos") && frame.find("Conexão direta (sem Tor)") != std::string::npos, "the menu: favorites, history and the privacy switches");
+        tap("☆ Adicionar aos favoritos");
+        check(wait("Adicionado aos favoritos"), "the page is added to the favorites");
+        tap("Menu");
+        wait("Favoritos");
+        tap("Favoritos");
+        check(wait(std::string("Teste\nfile")), "the favorites list the page");
+        tap("Menu");
+        wait("Histórico");
+        tap("Histórico");
+        check(wait(std::string("Teste\nfile")) && frame.find("Apagar histórico") != std::string::npos, "the history lists the page");
+        tap("Menu");
+        wait("Nova identidade");
+        tap("Nova identidade (apaga o histórico)");
+        check(wait("Nova identidade:"), "new identity");
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        bool empty_hist = out.find("Teste") == std::string::npos;
+        call({"read", "/data/user/ana/shield-browser/favoritos"});
+        bool fav_kept = has("Teste");
+        call({"read", "/data/user/ana/shield-browser/atalhos"});
+        check(empty_hist && fav_kept && has("gnu.org"), "new identity erases the history and keeps favorites and shortcuts");
     }
     call({"win_close", std::to_string(win)});
     usleep(300000);
     call({"ps"});
     check(!has("sxweb"), "closing the Véu window ends the tab's process");
+    {
+        // an anonymous tab: dark bars, Tor only and no history
+        int r = call({"win_open", "sxweb", "anon"});
+        win = r == 0 ? strtoll(out.c_str(), nullptr, 10) : 0;
+        seen = 0;
+        check(r == 0 && wait(std::string("mode") + '\0' + "-1" + '\0' + "dark") && frame.find("Anônima") != std::string::npos, "an anonymous tab has dark bars and says so");
+        appwin::send(win, std::string("1") + '\0' + "value" + '\0' + std::to_string(seen) + ":2" + '\0' + "file:///home/ana/p.html");
+        appwin::send(win, std::string("2") + '\0' + "submit" + '\0' + std::to_string(seen) + ":2" + '\0' + "");
+        wait("Olá");
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        check(out.find("Teste") == std::string::npos, "an anonymous tab writes no history");
+        tap("Menu");
+        check(wait("Favoritos") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
+        check(call({"win_open", "counter", "anon"}) == -EINVAL, "only Véu opens anonymous windows");
+        call({"win_close", std::to_string(win)});
+        usleep(300000);
+    }
     call({"write", "/home/ana/nao.run", "#!native ls\n"});
     check(call({"win_open", "/home/ana/nao.run"}) == -ENOEXEC, "other native commands do not get a window");
 

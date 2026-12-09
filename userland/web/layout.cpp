@@ -355,7 +355,12 @@ private:
         if (!s.min_height.autom && s.min_height.pct == 0) h = std::max(h, s.min_height.px);
         if (n->tag == "hr" && h < 1 && bt == 0) h = 0;
         r.h = h;
-        if (r.bg >= 0) (*out)[(size_t)r.bg].h = h;
+        if (r.bg >= 0) {
+            Op &bg = (*out)[(size_t)r.bg];
+            bg.h = h;
+            float side = std::min(w, h);
+            bg.radius = std::min(side / 2, s.radius.pct > 0 ? side * s.radius.pct / 100 : s.radius.px);
+        }
         if (!s.hidden) {
             float sides[4][4] = {{bx, y, w, bt}, {bx + w - br, y, br, h}, {bx, y + h - bb, w, bb}, {bx, y, bl, h}};
             for (int k = 0; k < 4; k++) {

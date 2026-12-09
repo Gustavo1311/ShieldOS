@@ -26,6 +26,7 @@ struct Op {
     enum Kind : uint8_t { Rect, Text, Image, Field } kind = Rect;
     float x = 0, y = 0, w = 0, h = 0;  // Text: x and baseline y; w is the measured width
     uint32_t color = 0;
+    float radius = 0;  // Rect: rounded corners
     float size = 0;
     uint8_t flags = 0;  // 1 bold, 2 italic, 4 underline, 8 line-through
     Family family = Family::Sans;

@@ -1,6 +1,7 @@
 // Shield OS - Véu, the browser (sxweb). Written from scratch in C++ (userland/web): HTML, CSS, layout, images,
 // HTTP and a small JavaScript, all in this process. The system only gives the connection (Tor or direct, with the
-// TLS of Android). Nothing is written to disk: no history, cache or cookies survive the window.
+// TLS of Android). No cache and no cookies are written to disk; history, favorites and shortcuts are kept in the
+// person's data folder (anonymous tabs write no history).
 // Each window (tab) is its own process: a page that breaks the engine closes only its tab.
 #include "appwin.h"
 #include "ulib.h"
@@ -16,6 +17,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <set>
@@ -41,6 +43,56 @@ public:
     long write(long h, const char *buf, size_t n) override { return sys_conn_write((int)h, buf, n); }
     void close(long h) override { sys_conn_close((int)h); }
 };
+
+// ---------------- what is kept: shortcuts, favorites and history ----------------
+
+// one file per list in /data/user/<name>/shield-browser, a line per entry and fields separated by tabs
+struct Store {
+    std::string dir;
+    bool on = false;
+    void open() {
+        dir = "/data/user/" + u::username(sys_getuid()) + "/shield-browser";
+        on = u::mkdir_p(dir, 0700) >= 0 || u::exists(dir);
+    }
+    static std::string field(const std::string &s) {
+        std::string o = s.substr(0, 2048);
+        for (auto &c : o)
+            if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        return o;
+    }
+    std::vector<std::vector<std::string>> read(const char *name) const {
+        std::vector<std::vector<std::string>> out;
+        std::string data;
+        if (!on || u::read_file(dir + "/" + name, data) < 0) return out;
+        for (auto &ln : u::split(data, '\n')) out.push_back(u::split(ln, '\t', false));
+        return out;
+    }
+    static std::string line(const std::vector<std::string> &row) {
+        std::string s;
+        for (size_t i = 0; i < row.size(); i++) s += (i ? "\t" : "") + field(row[i]);
+        return s + "\n";
+    }
+    int write(const char *name, const std::vector<std::vector<std::string>> &rows) const {
+        if (!on) return -EROFS;
+        std::string s;
+        for (auto &r : rows) s += line(r);
+        return u::write_file(dir + "/" + name, s, false, 0600);
+    }
+    int append(const char *name, const std::vector<std::string> &row) const {
+        if (!on) return -EROFS;
+        return u::write_file(dir + "/" + name, line(row), true, 0600);
+    }
+};
+
+const size_t MAX_SHORTCUTS = 4, MAX_FAVORITES = 200, MAX_HISTORY = 500;
+
+struct Shortcut {
+    const char *name, *url, *color, *letter;
+};
+// the fixed ones: a colored circle with an initial (not the logos of the brands)
+const Shortcut DEFAULT_SHORTCUTS[] = {{"Instagram", "https://www.instagram.com/", "#D62976", "I"},
+                                      {"Facebook", "https://www.facebook.com/", "#1877F2", "f"},
+                                      {"DuckDuckGo", "https://html.duckduckgo.com/html/", "#DE5833", "D"}};
 
 // ---------------- trackers ----------------
 
@@ -139,6 +191,10 @@ public:
     Blocklist block;
     Metrics metrics;
     bool direct = false, tor_failed = false, all_js = false, images_all = false;
+    bool anon = false;          // anonymous tab: Tor only, no history
+    const Store *store = nullptr;  // the window's lists; none in the Terminal
+    std::string request;        // a veu-atalho: link asked the window for a screen
+    std::function<void(const Page &)> on_visit;  // a page from a site opened (for the history)
     std::set<std::string> js_sites;  // only in memory
     Page page;
     std::vector<std::string> back_list, forward_list;
@@ -158,7 +214,7 @@ public:
 
     // ----- Tor -----
     bool ensure_net(std::string &why) {
-        if (direct) {
+        if (direct && !anon) {
             net.tor = 0;
             return true;
         }
@@ -360,6 +416,7 @@ public:
         start_scripts();
         relayout();
         scroll_to_fragment();
+        if (on_visit) on_visit(page);
         return true;
     }
 
@@ -620,25 +677,78 @@ public:
             }
             return h;
         }
-        std::string h = "<title>Véu</title><style>body{font-family:sans-serif} .m{padding:10px;border:1px solid #ccc;border-radius:8px}</style>";
-        h += "<h1>Véu</h1><p>" + esc(u::tr("Um navegador feito do zero para o Shield OS, pensado para privacidade, segurança e anonimato.")) + "</p>";
-        h += "<p class=m><b>" + esc(u::tr("Conexão")) + ":</b> " + esc(mode) + "</p>";
-        h += "<h3>" + esc(u::tr("O que o Véu faz por você")) + "</h3><ul>";
-        for (const char *t : {"Nada vai para o disco: sem histórico, cache ou cookies salvos. Fechar a janela apaga tudo.",
-                              "Cookies separados por site e cookies de terceiros recusados.",
-                              "A mesma identificação do Tor Browser para todos: tela, idioma e fuso iguais.",
-                              "Rastreadores conhecidos, quadros (iframe), vídeos e fontes da web não carregam.",
-                              "Imagens só carregam quando você toca nelas.",
-                              "JavaScript desligado. Ligado num site, ele não tem rede nem armazenamento.",
-                              "Parâmetros de rastreio (utm_, fbclid...) saem dos endereços."})
-            h += "<li>" + esc(u::tr(t)) + "</li>";
-        h += "</ul><h3>" + esc(u::tr("O que ele não faz")) + "</h3><p>" +
-             esc(u::tr("Sites que dependem de JavaScript moderno podem não funcionar. O Tor esconde o seu endereço, mas o que você digita num site continua indo para ele.")) +
-             "</p>";
-        h += "<form action=\"" + esc(std::string(SEARCH).substr(0, std::string(SEARCH).find('?'))) + "\"><input name=q placeholder=\"" + esc(u::tr("Pesquisar no DuckDuckGo")) +
-             "\"> <input type=submit value=\"" + esc(u::tr("Pesquisar")) + "\"></form>";
-        h += "<p><small>man veu</small></p>";
+        if (which == "sobre") {
+            std::string h = "<title>" + esc(u::tr("Sobre o Véu")) + "</title><style>body{font-family:sans-serif} .m{padding:10px;border:1px solid #ccc;border-radius:8px}</style>";
+            h += "<h1>Véu</h1><p>" + esc(u::tr("Um navegador feito do zero para o Shield OS, pensado para privacidade, segurança e anonimato.")) + "</p>";
+            h += "<p class=m><b>" + esc(u::tr("Conexão")) + ":</b> " + esc(mode) + "</p>";
+            h += "<h3>" + esc(u::tr("O que o Véu faz por você")) + "</h3><ul>";
+            for (const char *t : {"Sem cache e sem cookies no disco: fechar a aba apaga os cookies dela.",
+                                  "Histórico, favoritos e atalhos ficam só neste aparelho. Abas anônimas não gravam histórico.",
+                                  "Cada aba tem os seus cookies, separados por site, e cookies de terceiros são recusados.",
+                                  "A mesma identificação do Tor Browser para todos: tela, idioma e fuso iguais.",
+                                  "Rastreadores conhecidos, quadros (iframe), vídeos e fontes da web não carregam.",
+                                  "Imagens só carregam quando você toca nelas.",
+                                  "JavaScript desligado. Ligado num site, ele não tem rede nem armazenamento.",
+                                  "Parâmetros de rastreio (utm_, fbclid...) saem dos endereços."})
+                h += "<li>" + esc(u::tr(t)) + "</li>";
+            h += "</ul><h3>" + esc(u::tr("O que ele não faz")) + "</h3><p>" +
+                 esc(u::tr("Sites que dependem de JavaScript moderno podem não funcionar. O Tor esconde o seu endereço, mas o que você digita num site continua indo para ele.")) +
+                 "</p><p><small>man veu</small></p>";
+            return h;
+        }
+        return home();
+    }
+
+    // the home page: a white page with the shortcuts in a centered grid of three columns, and + after them
+    std::string home() {
+        std::string h = "<title>Véu</title><style>"
+                        "body{margin:0;background:#fff;font-family:sans-serif}"
+                        ".g{width:300px;margin:16vh auto 0 auto;border-collapse:collapse}"
+                        ".g td{width:92px;padding:10px 4px;text-align:center;vertical-align:top}"
+                        ".g a{color:#202124;text-decoration:none;font-size:13px}"
+                        ".c{display:inline-block;width:56px;height:56px;line-height:56px;border-radius:50%;color:#fff;font-size:26px;font-weight:bold;text-align:center}"
+                        ".p{background:#eceff1;color:#5f6368}"
+                        ".e{text-align:center;margin-top:20px;font-size:13px}.e a{color:#5f6368}"
+                        "</style><table class=g>";
+        std::vector<std::string> cells;
+        auto cell = [&](const std::string &href, const std::string &color, const std::string &letter, const std::string &name, const std::string &cls) {
+            cells.push_back("<td><a href=\"" + esc(href) + "\"><span class=\"c" + cls + "\"" + (color.empty() ? "" : " style=\"background:" + color + "\"") + ">" +
+                            esc(letter) + "</span><br>" + esc(name) + "</a></td>");
+        };
+        for (auto &d : DEFAULT_SHORTCUTS) cell(d.url, d.color, d.letter, d.name, "");
+        auto mine = shortcuts();
+        static const char *colors[] = {"#5E35B1", "#00897B", "#E53935", "#3949AB", "#F4511E", "#43A047", "#8E24AA", "#00ACC1"};
+        for (auto &m : mine) {
+            unsigned hash = 0;
+            for (unsigned char c : m[1]) hash = hash * 31 + c;
+            std::string letter;
+            size_t i = 0;
+            if (!m[0].empty()) {
+                next_utf8(m[0], i);
+                letter = m[0].substr(0, i);
+                if (letter.size() == 1) letter[0] = (char)toupper((unsigned char)letter[0]);
+            }
+            std::string name = m[0].size() > 14 ? m[0].substr(0, 13) + "…" : m[0];
+            cell(m[1], colors[hash % 8], letter, name, "");
+        }
+        if (mine.size() < MAX_SHORTCUTS) cell("veu-atalho:novo", "", "+", u::tr("Adicionar"), " p");
+        for (size_t i = 0; i < cells.size(); i += 3) {
+            h += "<tr>";
+            for (size_t k = i; k < i + 3 && k < cells.size(); k++) h += cells[k];
+            h += "</tr>";
+        }
+        h += "</table>";
+        if (!mine.empty()) h += "<p class=e><a href=\"veu-atalho:editar\">" + esc(u::tr("Editar atalhos")) + "</a></p>";
         return h;
+    }
+
+    // the person's shortcuts: name and address, only valid ones, at most four
+    std::vector<std::vector<std::string>> shortcuts() const {
+        std::vector<std::vector<std::string>> out;
+        if (!store) return out;
+        for (auto &r : store->read("atalhos"))
+            if (r.size() >= 2 && parse_url(r[1]).valid && out.size() < MAX_SHORTCUTS) out.push_back({r[0], r[1]});
+        return out;
     }
     std::vector<std::string> blocked_of_last, console_of_last;
 
@@ -696,6 +806,10 @@ public:
         }
         if (address.compare(0, 9, "veu-save:") == 0) {
             save_download(url_decode(address.substr(9), false));
+            return;
+        }
+        if (address.compare(0, 11, "veu-atalho:") == 0) {  // the + and "Editar atalhos" of the home page
+            request = address.substr(11);
             return;
         }
         // a link to the same page with another #fragment: no new request
@@ -881,7 +995,7 @@ public:
             switch (op.kind) {
                 case Op::Rect:
                     if (!(op.color >> 24)) break;
-                    o += "R\x1f" + num(op.x) + "\x1f" + num(op.y) + "\x1f" + num(op.w) + "\x1f" + num(op.h) + "\x1f" + hex32(op.color) + "\n";
+                    o += "R\x1f" + num(op.x) + "\x1f" + num(op.y) + "\x1f" + num(op.w) + "\x1f" + num(op.h) + "\x1f" + hex32(op.color) + (op.radius > 0 ? "\x1f" + num(op.radius) : "") + "\n";
                     break;
                 case Op::Text:
                     o += "T\x1f" + num(op.x) + "\x1f" + num(op.y) + "\x1f" + num(op.size) + "\x1f" + std::to_string(op.flags) + "\x1f" + std::to_string((int)op.family) + "\x1f" +
@@ -898,28 +1012,62 @@ public:
     }
 
     std::string mode_label() const {
-        if (page.u.onion()) return "🧅 .onion";
-        return direct ? u::tr("⚠ Direto") : "🧅 Tor";
+        std::string m = page.u.onion() ? "🧅 .onion" : direct && !anon ? u::tr("⚠ Direto") : "🧅 Tor";
+        return anon ? std::string(u::tr("Anônima")) + "  ·  " + m : m;
     }
 };
 
 // ================= the window =================
 
 enum {
-    ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8,
-    ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_TAB = 26, ID_CLOSE_MENU = 27,
-    ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_OPTION = 100, ID_STOP = 50
+    ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9,
+    ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28,
+    ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
+    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_STOP = 50, ID_OPTION = 100,
+    ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000
 };
 
 struct Window {
     Browser b;
+    Store store;
     int64_t win;
     int ack = 0;
     std::string address;  // what is in the bar
-    bool menu = false, warn_direct = false;
+    // screens over the page: "menu", "fav", "hist", "add" (new shortcut), "edit" (remove shortcuts)
+    std::string screen;
+    bool warn_direct = false, fav_editing = false, close_others = false;
     Node *editing = nullptr;
-    std::string edit_value;
+    std::string edit_value, sc_name, sc_url;
     std::set<int> acked;  // images the window already has
+    std::vector<std::vector<std::string>> listed;  // the favorites or history on the screen, in order
+
+    static std::string host_of(const std::string &url) {
+        Url x = parse_url(url);
+        std::string h = x.valid && !x.host.empty() ? x.host : url;
+        if (u::starts_with(h, "www.")) h = h.substr(4);
+        return h;
+    }
+
+    bool is_site() const { return b.page.u.http() || b.page.u.scheme == "file"; }
+
+    int favorite_index() const {
+        auto favs = store.read("favoritos");
+        for (size_t i = 0; i < favs.size(); i++)
+            if (favs[i].size() >= 2 && favs[i][1] == b.page.url) return (int)i;
+        return -1;
+    }
+
+    std::string page_title() const {
+        return b.page.doc && !b.page.doc->title.empty() ? clean_text(trim(b.page.doc->title)) : host_of(b.page.url);
+    }
+
+    void visited(const Page &p) {
+        if (b.anon || !store.on || !(p.u.http() || p.u.scheme == "file")) return;
+        std::string title = p.doc && !p.doc->title.empty() ? trim(p.doc->title) : host_of(p.url);
+        store.append("historico", {std::to_string((long long)time(nullptr)), title, p.url});
+        auto all = store.read("historico");
+        if (all.size() > MAX_HISTORY + 50) store.write("historico", std::vector<std::vector<std::string>>(all.end() - MAX_HISTORY, all.end()));
+    }
 
     std::string frame(const std::string &loading = "") {
         std::string o;
@@ -928,17 +1076,47 @@ struct Window {
             o += '\0';
         };
         auto el = [&](const char *type, int id, const std::string &text, const std::string &extra) { add(type), add(std::to_string(id)), add(text), add(extra); };
+        bool over = editing || !screen.empty() || warn_direct;
         add(std::to_string(ack));
-        std::string title = b.page.doc && !b.page.doc->title.empty() ? clean_text(trim(b.page.doc->title)) : "Véu";
-        add(title.substr(0, 120));
-        add(editing || menu || warn_direct || !loading.empty() || !b.back_list.empty() ? "" : "1");  // back goes back in the page
+        add((over ? std::string("Véu") : page_title().empty() ? std::string("Véu") : page_title()).substr(0, 120));
+        add(over || !loading.empty() || !b.back_list.empty() ? "" : "1");  // back goes back in the page or closes a screen
         add(b.notice);
         b.notice.clear();
+        if (b.anon) el("mode", -1, "dark", "");
+        if (close_others) {
+            el("action", -1, "close-other-tabs", "");
+            close_others = false;
+        }
+
+        // the bar at the top: search or address, and the state of the connection
+        el("head", -1, "", "");
+        el("row", -1, "", "");
+        el("input", ID_ADDRESS, u::tr("Pesquisar ou digitar endereço"), address);
+        el("icon", ID_GO, u::tr("Pesquisar"), "search");
+        el("end", -1, "", "");
         if (!loading.empty()) {
+            el("row", -1, "", "");
             el("text", ID_STATUS, loading, "");
             el("button", ID_STOP, u::tr("Parar"), "");
-            return o;
+            el("end", -1, "", "");
+        } else {
+            std::string status = b.mode_label();
+            if (!b.page.u.host.empty()) status += "  ·  " + b.page.u.host + (b.page.u.scheme == "https" || b.page.u.onion() ? "" : u::tr("  ·  sem criptografia"));
+            if (!b.page.blocked.empty()) status += u::fmt(u::tr("  ·  %zu bloqueados"), b.page.blocked.size());
+            if (b.page.scripts) status += "  ·  JS";
+            el("text", ID_STATUS, status, "");
         }
+        el("end", -1, "", "");
+
+        // the bar at the bottom: back, forward, menu and the tabs
+        el("foot", -1, "", "");
+        el("icon", ID_BACK, u::tr("Voltar"), b.back_list.empty() ? "back:off" : "back");
+        el("icon", ID_FORWARD, u::tr("Avançar"), b.forward_list.empty() ? "next:off" : "next");
+        el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? "close" : "menu");
+        el("tabs", ID_TABS, u::tr("Abas"), b.anon ? "anon" : "");
+        el("end", -1, "", "");
+
+        if (!loading.empty()) return o;
         if (warn_direct) {
             el("title", -1, u::tr("Conexão direta"), "");
             el("text", -1, u::tr("Sem o Tor, os sites e a sua rede veem o seu endereço IP e quais sites você visita. Use só quando o Tor não funcionar."), "");
@@ -958,7 +1136,7 @@ struct Window {
                 int k = 0;
                 walk(editing, [&](Node *x) {
                     if (x->is("option")) {
-                        el("item", ID_OPTION + k, clean_text(trim(x->text_content())), "");
+                        if (k < ID_SC_DEL - ID_OPTION) el("item", ID_OPTION + k, clean_text(trim(x->text_content())), "");
                         k++;
                         return false;
                     }
@@ -975,30 +1153,65 @@ struct Window {
             el("end", -1, "", "");
             return o;
         }
-        el("row", -1, "", "");
-        el("input", ID_ADDRESS, u::tr("Endereço ou pesquisa"), address);
-        el("button", ID_GO, u::tr("Ir"), "");
-        el("end", -1, "", "");
-        el("row", -1, "", "");
-        el("button", ID_BACK, "◀", "");
-        el("button", ID_FORWARD, "▶", "");
-        el("button", ID_RELOAD, "⟳", "");
-        el("button", ID_MENU, menu ? "✕" : "☰", "");
-        el("end", -1, "", "");
-        if (menu) {
+        if (screen == "menu") {
+            if (is_site()) el("item", ID_FAV_TOGGLE, favorite_index() >= 0 ? u::tr("★ Remover dos favoritos") : u::tr("☆ Adicionar aos favoritos"), "");
+            el("item", ID_FAVS, u::tr("Favoritos"), "");
+            el("item", ID_HISTORY, u::tr("Histórico"), "");
+            el("item", ID_RELOAD, u::tr("Recarregar"), "");
             el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), "");
             el("switch", ID_JS, u::tr("JavaScript neste site"), b.js_sites.count(b.page.first_party) || b.all_js ? "1" : "");
-            el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), b.direct ? "1" : "");
-            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga tudo)"), "");
+            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), b.direct ? "1" : "");
+            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), "");
             el("item", ID_BLOCKED, u::fmt(u::tr("Bloqueados nesta página: %zu"), b.page.blocked.size()), "");
-            el("item", ID_TAB, u::tr("Nova aba"), "");
             el("item", ID_ABOUT, u::tr("Sobre o Véu"), "");
+            return o;
         }
-        std::string status = b.mode_label();
-        if (!b.page.u.host.empty()) status += "  ·  " + b.page.u.host + (b.page.u.scheme == "https" || b.page.u.onion() ? "" : u::tr("  ·  sem criptografia"));
-        if (!b.page.blocked.empty()) status += u::fmt(u::tr("  ·  %zu bloqueados"), b.page.blocked.size());
-        if (b.page.scripts) status += "  ·  JS";
-        el("text", ID_STATUS, status, "");
+        if (screen == "fav") {
+            el("title", -1, u::tr("Favoritos"), "");
+            listed = store.read("favoritos");
+            if (listed.empty()) el("text", -1, u::tr("Nenhum favorito ainda. No menu, toque em Adicionar aos favoritos."), "");
+            for (size_t i = 0; i < listed.size() && i < MAX_FAVORITES; i++) {
+                auto &f = listed[i];
+                if (f.size() < 2) continue;
+                std::string title = clean_text(f[0]).substr(0, 200);
+                el("item", ID_FAV_ITEM + (int)i, fav_editing ? u::fmt(u::tr("Remover: %s"), title.c_str()) : title + "\n" + host_of(f[1]), "");
+            }
+            if (!listed.empty()) el("button", ID_FAV_EDIT, fav_editing ? u::tr("Pronto") : u::tr("Editar"), "");
+            return o;
+        }
+        if (screen == "hist") {
+            el("title", -1, u::tr("Histórico"), "");
+            if (b.anon) el("text", -1, u::tr("Esta aba é anônima: o que você abre nela não entra no histórico."), "");
+            listed = store.read("historico");
+            std::reverse(listed.begin(), listed.end());
+            if (listed.size() > MAX_HISTORY) listed.resize(MAX_HISTORY);
+            if (listed.empty()) el("text", -1, u::tr("O histórico está vazio."), "");
+            for (size_t i = 0; i < listed.size(); i++) {
+                auto &h = listed[i];
+                if (h.size() < 3) continue;
+                el("item", ID_HIST_ITEM + (int)i, clean_text(h[1]).substr(0, 200) + "\n" + host_of(h[2]) + "  ·  " + u::time_string(atoll(h[0].c_str()), "%d/%m %H:%M"), "");
+            }
+            if (!listed.empty()) el("button", ID_HIST_CLEAR, u::tr("Apagar histórico"), "");
+            return o;
+        }
+        if (screen == "add") {
+            el("title", -1, u::tr("Novo atalho"), "");
+            el("input", ID_SC_NAME, u::tr("Nome (opcional)"), sc_name);
+            el("input", ID_SC_URL, u::tr("Endereço do site"), sc_url);
+            el("row", -1, "", "");
+            el("button", ID_SC_SAVE, u::tr("Salvar"), "");
+            el("button", ID_SC_CANCEL, u::tr("Cancelar"), "");
+            el("end", -1, "", "");
+            return o;
+        }
+        if (screen == "edit") {
+            el("title", -1, u::tr("Editar atalhos"), "");
+            listed = b.shortcuts();
+            if (listed.empty()) el("text", -1, u::tr("Nenhum atalho seu."), "");
+            for (size_t i = 0; i < listed.size(); i++) el("item", ID_SC_DEL + (int)i, u::fmt(u::tr("Remover: %s"), clean_text(listed[i][0]).c_str()), "");
+            el("button", ID_SC_DONE, u::tr("Pronto"), "");
+            return o;
+        }
         // the page: size, navigation token and where to scroll; then what to draw
         el("page", ID_PAGE, num(b.width) + " " + num(std::max(b.page.lay.height, 10.f)) + " " + std::to_string(b.page.token) + " " + num(b.page.scroll_to), b.ops());
         // pictures the window does not have yet (RGBA in base64), sent until it says it got them
@@ -1048,22 +1261,61 @@ struct Window {
         work();  // the loading screen shows up with the first network step
         b.progress = nullptr;
         b.cancelled = nullptr;
-        address = b.page.url;
+        address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
         acked.clear();  // a new page: the window may have dropped old pictures
+        if (!b.request.empty()) {  // a link of the home page asked for a screen
+            screen = b.request == "novo" ? "add" : b.request == "editar" ? "edit" : "";
+            if (screen == "add" && b.shortcuts().size() >= MAX_SHORTCUTS) {
+                screen.clear();
+                b.notice = u::tr("Já há quatro atalhos seus. Remova um para adicionar outro.");
+            }
+            sc_name.clear();
+            sc_url.clear();
+            b.request.clear();
+        }
     }
 
     void navigate(const std::string &typed) {
+        if (trim(typed).empty()) return;
         std::string to = address_from_input(typed, SEARCH);
+        screen.clear();
         busy([&] { b.go(to); });
+    }
+
+    void open_listed(size_t i, size_t field) {
+        if (i >= listed.size() || listed[i].size() <= field) return;
+        std::string to = listed[i][field];
+        screen.clear();
+        busy([&] { b.go(to); });
+    }
+
+    void save_shortcut() {
+        std::string url = address_from_input(trim(sc_url), "");
+        Url x = parse_url(url);
+        if (trim(sc_url).empty() || !x.valid || !x.http() || x.host.find('.') == std::string::npos) {
+            b.notice = u::tr("Endereço inválido.");
+            return;
+        }
+        auto all = store.read("atalhos");
+        if (b.shortcuts().size() >= MAX_SHORTCUTS) {
+            b.notice = u::tr("Já há quatro atalhos seus. Remova um para adicionar outro.");
+            screen.clear();
+            return;
+        }
+        std::string name = trim(sc_name).empty() ? host_of(x.str()) : trim(sc_name);
+        all.push_back({name, x.str()});
+        int r = store.write("atalhos", all);
+        if (r < 0) b.notice = u::fmt(u::tr("Não foi possível salvar: %s"), u::strerr(r).c_str());
+        screen.clear();
+        if (b.page.url == HOME) b.load(HOME, "GET", "", false);
     }
 
     int run(const std::string &start) {
         // the window measures its fonts and its width first; the home page does not need the network
-        address = start;
-        if (start == HOME) {
-            b.load(HOME);
-            address = "";
-        } else navigate(start);
+        if (!b.anon) b.on_visit = [this](const Page &p) { visited(p); };
+        address = start == HOME ? "" : start;
+        b.load(HOME);
+        if (start != HOME) navigate(start);
         post();
         for (;;) {
             std::string e;
@@ -1073,7 +1325,7 @@ struct Window {
                 long next = b.page.js->run_timers(b.page.js->now());
                 busy([&] { b.after_scripts(); });
                 if (next >= 0) wait = std::max(10L, std::min(wait, next));
-                if (b.changed) post();
+                if (b.changed && screen.empty()) post();
             }
             int r = appwin::next(win, (int)wait, e);
             if (r < 0) break;
@@ -1100,29 +1352,34 @@ struct Window {
             } else if (kind == "need") {
                 for (auto &s : u::split(val, ',')) acked.erase(atoi(s.c_str()));
             } else if (kind == "back") {
-                if (editing || menu || warn_direct) editing = nullptr, menu = false, warn_direct = false;
+                if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
                 else busy([&] { b.history(-1); });
+            } else if (kind == "submit") {
+                if (id == ID_ADDRESS) navigate(address);
+                else if (id == ID_SC_URL || id == ID_SC_NAME) save_shortcut();
+                else redraw = false;
             } else if (kind == "value") {
-                if (id == ID_ADDRESS) {
-                    address = val;
-                    redraw = false;  // the window already shows what was typed
-                } else if (id == ID_FIELD) {
-                    edit_value = val;
-                    redraw = false;
-                } else if (id == ID_JS) {
+                redraw = false;  // the window already shows what was typed
+                if (id == ID_ADDRESS) address = val;
+                else if (id == ID_FIELD) edit_value = val;
+                else if (id == ID_SC_NAME) sc_name = val;
+                else if (id == ID_SC_URL) sc_url = val;
+                else if (id == ID_JS) {
                     std::string site = b.page.first_party;
                     if (val == "1") b.js_sites.insert(site);
                     else b.js_sites.erase(site);
-                    menu = false;
+                    screen.clear();
                     busy([&] { b.reload(); });
-                } else if (id == ID_DIRECT) {
+                    redraw = true;
+                } else if (id == ID_DIRECT && !b.anon) {
                     if (val == "1") warn_direct = true;
                     else {
                         b.direct = false;
                         b.http->drop_all();
                         b.notice = u::tr("De volta ao Tor.");
                     }
-                    menu = false;
+                    screen.clear();
+                    redraw = true;
                 }
             } else if (kind == "tap") {
                 if (id == ID_PAGE) {
@@ -1135,35 +1392,81 @@ struct Window {
                         edit_value = field->value;
                     }
                 } else if (id == ID_GO) navigate(address);
-                else if (id == ID_BACK) busy([&] { b.history(-1); });
-                else if (id == ID_FORWARD) busy([&] { b.history(1); });
-                else if (id == ID_RELOAD) busy([&] { b.reload(); });
-                else if (id == ID_MENU) menu = !menu;
-                else if (id == ID_IMAGES) {
-                    menu = false;
+                else if (id == ID_BACK) {
+                    screen.clear(), editing = nullptr;
+                    busy([&] { b.history(-1); });
+                } else if (id == ID_FORWARD) {
+                    screen.clear(), editing = nullptr;
+                    busy([&] { b.history(1); });
+                } else if (id == ID_MENU) {
+                    screen = screen == "menu" ? "" : "menu";
+                    editing = nullptr, warn_direct = false, fav_editing = false;
+                } else if (id == ID_RELOAD) {
+                    screen.clear();
+                    busy([&] { b.reload(); });
+                } else if (id == ID_IMAGES) {
+                    screen.clear();
                     busy([&] {
                         b.load_all_images();
                         b.relayout();
                     });
-                    address = b.page.url;
+                } else if (id == ID_FAV_TOGGLE) {
+                    auto favs = store.read("favoritos");
+                    int at = favorite_index();
+                    if (at >= 0) {
+                        favs.erase(favs.begin() + at);
+                        b.notice = u::tr("Removido dos favoritos.");
+                    } else if (favs.size() >= MAX_FAVORITES) b.notice = u::tr("Os favoritos estão cheios (200).");
+                    else {
+                        favs.push_back({page_title(), b.page.url});
+                        b.notice = u::tr("Adicionado aos favoritos.");
+                    }
+                    int r2 = store.write("favoritos", favs);
+                    if (r2 < 0) b.notice = u::fmt(u::tr("Não foi possível salvar: %s"), u::strerr(r2).c_str());
+                    screen.clear();
+                } else if (id == ID_FAVS) screen = "fav", fav_editing = false;
+                else if (id == ID_HISTORY) screen = "hist";
+                else if (id == ID_FAV_EDIT) fav_editing = !fav_editing;
+                else if (id >= ID_FAV_ITEM && id < ID_HIST_ITEM) {
+                    size_t i = (size_t)(id - ID_FAV_ITEM);
+                    if (!fav_editing) open_listed(i, 1);
+                    else if (i < listed.size()) {
+                        auto favs = store.read("favoritos");
+                        if (i < favs.size()) favs.erase(favs.begin() + (long)i);
+                        store.write("favoritos", favs);
+                    }
+                } else if (id >= ID_HIST_ITEM) open_listed((size_t)(id - ID_HIST_ITEM), 2);
+                else if (id == ID_HIST_CLEAR) {
+                    store.write("historico", {});
+                    b.notice = u::tr("Histórico apagado.");
+                } else if (id == ID_SC_SAVE) save_shortcut();
+                else if (id == ID_SC_CANCEL || id == ID_SC_DONE) {
+                    screen.clear();
+                    if (b.page.url == HOME) b.load(HOME, "GET", "", false);
+                } else if (id >= ID_SC_DEL && id < ID_FAV_ITEM) {
+                    size_t i = (size_t)(id - ID_SC_DEL);
+                    auto mine = b.shortcuts();
+                    if (i < mine.size()) {
+                        mine.erase(mine.begin() + (long)i);
+                        store.write("atalhos", mine);
+                    }
+                    if (mine.empty()) screen.clear();
+                    if (b.page.url == HOME) b.load(HOME, "GET", "", false);
                 } else if (id == ID_IDENTITY) {
-                    menu = false;
+                    screen.clear();
                     b.new_identity();
+                    store.write("historico", {});
                     b.load(HOME);
                     address = "";
                     acked.clear();
-                    b.notice = u::tr("Nova identidade: cookies, abas e histórico apagados, e novos caminhos no Tor.");
+                    close_others = true;
+                    b.notice = u::tr("Nova identidade: cookies e histórico apagados, outras abas fechadas e novos caminhos no Tor.");
                 } else if (id == ID_BLOCKED) {
-                    menu = false;
+                    screen.clear();
                     busy([&] { b.go("about:bloqueados"); });
                 } else if (id == ID_ABOUT) {
-                    menu = false;
-                    busy([&] { b.go(HOME); });
-                    address = "";
-                } else if (id == ID_TAB) {
-                    menu = false;
-                    int r2 = sys_open_window("/usr/lib/apps/sxweb.run");
-                    if (r2 < 0) b.notice = u::strerr(r2);
+                    screen.clear();
+                    busy([&] { b.go("about:sobre"); });
                 } else if (id == ID_WARN_YES) {
                     warn_direct = false;
                     b.direct = true;
@@ -1185,7 +1488,7 @@ struct Window {
                             });
                     }
                 } else if (id == ID_FIELD_CANCEL) editing = nullptr;
-                else if (id >= ID_OPTION && editing && editing->is("select")) {
+                else if (id >= ID_OPTION && id < ID_SC_DEL && editing && editing->is("select")) {
                     Node *n = editing;
                     editing = nullptr;
                     int k = 0;
@@ -1255,7 +1558,14 @@ int cmd_sxweb(int argc, char **argv) {
         if (appwin::attach(win)) {
             Window w;
             w.win = win;
-            return w.run(argc > 2 ? argv[2] : HOME);
+            std::string start = HOME;
+            for (int i = 2; i < argc; i++) {
+                if (strcmp(argv[i], "--anon") == 0) w.b.anon = true;
+                else start = argv[i];
+            }
+            w.store.open();  // anonymous tabs still use the shortcuts and favorites; they only skip the history
+            w.b.store = &w.store;
+            return w.run(start);
         }
     }
     bool direct = false;

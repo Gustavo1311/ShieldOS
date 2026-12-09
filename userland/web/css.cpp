@@ -725,6 +725,25 @@ Sheet parse_css(const std::string &css, const MediaEnv &env, std::vector<std::st
     return sh;
 }
 
+// light-dark(a, b): pages are white paper here, so the light one
+std::string light_dark(const std::string &v) {
+    size_t at = lower(v).find("light-dark(");
+    if (at == std::string::npos) return v;
+    size_t i = at + 11, depth = 0, comma = std::string::npos, end = std::string::npos;
+    for (; i < v.size(); i++) {
+        if (v[i] == '(') depth++;
+        else if (v[i] == ')') {
+            if (depth == 0) {
+                end = i;
+                break;
+            }
+            depth--;
+        } else if (v[i] == ',' && depth == 0 && comma == std::string::npos) comma = i;
+    }
+    if (end == std::string::npos || comma == std::string::npos) return v;
+    return light_dark(v.substr(0, at) + trim(v.substr(at + 11, comma - at - 11)) + v.substr(end + 1));
+}
+
 bool parse_color(const std::string &v0, uint32_t &out, uint32_t current) {
     std::string v = lower(trim(v0));
     if (v.empty()) return false;
@@ -1028,6 +1047,7 @@ struct Applier {
 
     void apply(ComputedStyle &s, const ComputedStyle &parent, const std::string &prop, const std::string &value0) {
         std::string value = value0.find("var(") != std::string::npos ? trim(subst(value0, s)) : value0;
+        value = light_dark(value);
         std::string v = lower(value);
         if (v.empty()) return;
         static const ComputedStyle initial;
@@ -1223,6 +1243,12 @@ struct Applier {
             else if (prop == "max-width" || prop == "max-inline-size") s.max_width = l;
             else if (prop == "min-height") s.min_height = l;
             else s.min_width = l;
+        } else if (prop == "border-radius") {
+            Length l;
+            std::string first = words(value).empty() ? "" : words(value)[0];
+            first = first.substr(0, first.find('/'));
+            if (init) s.radius = Length();
+            else if (length(first, ctx(s), l) && !l.autom) s.radius = l;
         } else if (prop == "float") {
             s.floated = v == "left" || v == "right" || v == "inline-start" || v == "inline-end";
         }
