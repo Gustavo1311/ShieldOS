@@ -1217,16 +1217,7 @@ public:
         redraw(pr, buf, buf.size());
         int wsz[2] = {80, 24};
         sys_ioctl(1, K_IOC_WINSZ, wsz);
-        size_t w = 0, k = 0;
-        for (auto &x : c) w = std::max(w, u::width(x) + 2);
-        size_t per = std::max<size_t>(1, (size_t)wsz[0] / w);
-        std::string s = "\n";
-        for (auto &x : c) {
-            s += x;
-            if (++k % per == 0 || k == c.size()) s += "\n";
-            else s += std::string(w - u::width(x), ' ');
-        }
-        u::write_str(1, s);
+        u::write_str(1, "\n" + u::columns(std::vector<std::string>(c.begin(), c.end()), {}, wsz[0] > 0 ? (size_t)wsz[0] : 80));
         at_ = 0;
         redraw(pr, buf, cur);
     }

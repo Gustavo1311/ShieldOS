@@ -7,7 +7,7 @@ import java.util.Properties;
 
 /**
  * What a program can do in Shield OS. The permissions (files, commands, net, location, sensors and
- * vibrator) are found by Shield Compiler and can be turned off in Programs.
+ * vibrator) are found by Shield Compiler and can be turned off in Settings > Apps.
  */
 public final class Shield {
     static String[] info = {"", "", "", "pt"};  // user, home, data folder, language

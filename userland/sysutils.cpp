@@ -412,19 +412,31 @@ int cmd_lsusb(int argc, char **argv) {
     return 0;
 }
 
-int disk_mount(const std::string &dev, const std::string &target);
+int disk_mount(const std::string &dev, const std::string &target, int uid);
 int disk_mount_all();
 std::string disk_mountpoint(const std::string &dev);
 
 int cmd_mount(int argc, char **argv) {
     u::Args a(argc, argv, "to");
+    int uid = -1;  // -o uid=N (a FAT of a pen drive)
+    for (auto &o : u::split(a.val('o', ""), ','))
+        if (u::starts_with(o, "uid=")) {
+            kpasswd_t pw;
+            std::string v = o.substr(4);
+            if (!v.empty() && isdigit((unsigned char)v[0])) uid = atoi(v.c_str());
+            else if (sys_getpwnam(v.c_str(), &pw) == 0) uid = (int)pw.uid;
+            else {
+                u::err("mount: uid=%s: %s\n", v.c_str(), u::tr("usuario nao existe"));
+                return 1;
+            }
+        }
     if (a.has('a')) {  // what /etc/fstab lists
         if (need_root("mount")) return 1;
         return disk_mount_all();
     }
     if (a.pos.size() >= 2 && (u::starts_with(a.pos[0], "/dev/vd") || u::starts_with(a.pos[0], "/dev/sd") || u::starts_with(a.pos[0], "UUID=") || u::starts_with(a.pos[0], "LABEL="))) {
         if (need_root("mount")) return 1;
-        return disk_mount(a.pos[0], a.pos[1]) ? 32 : 0;
+        return disk_mount(a.pos[0], a.pos[1], uid) ? 32 : 0;
     }
     if (a.pos.empty()) {
         mount_info_t mi[32];
@@ -449,7 +461,7 @@ int cmd_umount(int argc, char **argv) {
         return 2;
     }
     std::string target = argv[1];
-    if (u::starts_with(target, "/dev/vd")) {  // the device of a virtual disk: where it is mounted
+    if (u::starts_with(target, "/dev/vd") || u::starts_with(target, "/dev/sd")) {  // the device of a virtual disk: where it is mounted
         target = disk_mountpoint(target);
         if (target.empty()) {
             u::err("umount: %s: nao esta montado\n", argv[1]);

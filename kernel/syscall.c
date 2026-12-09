@@ -735,16 +735,63 @@ int sys_rawdisk_open(const char *name, uint64_t *sectors, uint32_t *ssize) {
     return r;
 }
 
+/* a FAT of this drive is mounted */
+static int raw_mounted(const char *name) {
+    mount_info_t mi[64];
+    int n = vfs_mounts(mi, 64), i;
+    size_t l = strlen(name);
+    for (i = 0; i < n; i++)
+        if (!strncmp(mi[i].source, "/dev/", 5) && !strncmp(mi[i].source + 5, name, l) && !strcmp(mi[i].fstype, "vfat")) {
+            const char *rel;
+            mount_t *m = vfs_lookup(mi[i].path, &rel);
+            if (m && m->ops == &fatfs_ops) return 1;
+        }
+    return 0;
+}
+
 int sys_rawdisk_io(const char *name, int write, uint64_t lba, uint32_t count, void *buf) {
     if (proc_self()->uid != 0) return -EPERM;
     if (!raw_name(name) || !buf || count == 0 || count > 2048) return -EINVAL;
+    if (write && raw_mounted(name)) return -EBUSY;  /* the kernel's own FAT driver is using it */
     return hal_raw_io(name, write, lba, count, buf);
+}
+
+int sys_mount_fat(const char *target, const char *source, const char *drive, uint64_t start, uint64_t sectors, uint32_t uid) {
+    char abs[KPATH];
+    mount_info_t mi[64];
+    kstat_t st;
+    kpasswd_t pw;
+    uint64_t total = 0;
+    uint32_t ssize = 0;
+    void *priv;
+    int r, n, i;
+    if (proc_self()->uid != 0) return -EPERM;
+    if (!raw_name(drive) || !source || strncmp(source, "/dev/", 5) != 0 || strncmp(source + 5, drive, strlen(drive)) != 0) return -EINVAL;
+    if ((r = resolve(target, abs)) < 0) return r;
+    if ((r = vfs_stat(abs, &st)) < 0) return r;
+    if (st.type != KT_DIR) return -ENOTDIR;
+    if (is_mountpoint(abs)) return -EBUSY;
+    n = vfs_mounts(mi, 64);
+    for (i = 0; i < n; i++)
+        if (strcmp(mi[i].source, source) == 0) return -EBUSY;  /* already mounted somewhere else */
+    if ((r = hal_raw_open(drive, &total, &ssize)) < 0) return r;
+    if (ssize != 512 || sectors == 0 || start + sectors > total) return -EINVAL;
+    if (user_by_uid(uid, &pw) < 0) return -EINVAL;
+    priv = fatfs_new(drive, start, sectors, uid, pw.gid, &r);
+    if (!priv) return r;
+    if (!vfs_mount(abs, "vfat", source, &fatfs_ops, priv, 0, uid)) {
+        free(priv);
+        return -EBUSY;
+    }
+    audit_log("mount", "type=vfat source=%s target=%s uid=%u", source, abs, uid);
+    return 0;
 }
 
 int sys_rawdisk_close(const char *name) {
     int r;
     if (proc_self()->uid != 0) return -EPERM;
     if (!raw_name(name)) return -EINVAL;
+    if (raw_mounted(name)) return -EBUSY;  /* umount first */
     r = hal_raw_close(name);
     if (r == 0) audit_log("disk.eject", "dev=%s", name);
     return r;
@@ -763,6 +810,7 @@ int sys_umount(const char *target) {
     if (m->flags & MNT_VIRTUAL || strcmp(abs, "/") == 0) return -EBUSY;
     if (p->uid != 0 && m->owner_uid != p->uid) return -EPERM;
     if (m->ops == &partfs_ops && partfs_busy(m)) return -EBUSY;  /* files still open */
+    if (m->ops == &fatfs_ops && fatfs_busy(m)) return -EBUSY;
     r = vfs_umount(abs, 0);
     if (r == 0) audit_log("umount", "target=%s", abs);
     return r;

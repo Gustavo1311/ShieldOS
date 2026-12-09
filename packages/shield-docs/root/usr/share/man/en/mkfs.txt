@@ -13,3 +13,4 @@ MKFS - FORMAT A PARTITION
   Pen drives and HDs (/dev/sda1...): only FAT (FAT32, or FAT16 on
   partitions smaller than 64 MiB), which Android, Windows, macOS and Linux read.
     sudo mkfs.fat -L PENDRIVE /dev/sda1
+    sudo mount /dev/sda1 /mnt/pen      opens the files (Shield OS reads and writes them)

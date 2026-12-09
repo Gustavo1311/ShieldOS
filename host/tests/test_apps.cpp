@@ -223,6 +223,24 @@ int main(int argc, char **argv) {
     call({"ps"});
     check(!has("counter.run"), "closing the window ends the program");
 
+    // Shield GL: a native program drawing in a window (canvas) with buttons, like the 3D Demos app
+    check(open("gldemo") == 0 && wait("320x240") && frame.find(std::string("canvas") + '\0') != std::string::npos, "3D Demos opens with a picture");
+    {
+        size_t at = frame.find(std::string("320x240") + '\0');
+        std::string px = at == std::string::npos ? "" : frame.substr(at + 8, frame.find('\0', at + 8) - at - 8);
+        check(px.size() == (320 * 240 * 2 + 2) / 3 * 4 && px.find_first_not_of(px[0]) != std::string::npos, "the picture has the pixels of 320x240 and is not empty");
+    }
+    tap("Cubo");
+    check(wait(" 12 tri"), "a button changes the scene (the cube has 12 triangles)");
+    appwin::send(win, std::string("2") + '\0' + "drag" + '\0' + std::to_string(seen) + ":1" + '\0' + "40 10");
+    check(wait("FPS"), "dragging the picture is accepted");
+    call({"win_close", std::to_string(win)});
+    usleep(300000);
+    call({"ps"});
+    check(!has("gldemo"), "closing the 3D Demos window ends the program");
+    call({"write", "/home/ana/nao.run", "#!native ls\n"});
+    check(call({"win_open", "/home/ana/nao.run"}) == -ENOEXEC, "other native commands do not get a window");
+
     auto app = [&](const std::string &code, const std::string &more = "") {
         call({"write", "/home/ana/t/Main.java", "import shield.*;\nimport java.util.*;\npublic class Main extends App {\n" + more + "\npublic void screen() {\n" + code + "\n}\n}\n"});
         if (sh("shield-compiler t") != 0) {

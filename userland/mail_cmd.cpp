@@ -173,7 +173,7 @@ int cmd_mail(int argc, char **argv) {
     for (size_t i = 0; i < msgs.size(); i++) {
         std::string from = msgs[i].from.size() > 24 ? msgs[i].from.substr(0, 23) + "~" : msgs[i].from;
         std::string date = msgs[i].date.size() > 26 ? msgs[i].date.substr(0, 26) : msgs[i].date;
-        u::out("%3d  %-24s %-26s %s\n", (int)(i + 1), from.c_str(), date.c_str(), msgs[i].subject.c_str());
+        u::out("%3d  %s %s %s\n", (int)(i + 1), u::pad(from, 24).c_str(), u::pad(date, 26).c_str(), msgs[i].subject.c_str());
     }
     u::out("\n'mail N' le um email, 'mail -d N' apaga.\n");
     return 0;

@@ -54,6 +54,10 @@ std::string dirname(const std::string &p);
 std::string join(const std::string &a, const std::string &b);
 std::string lower(const std::string &s);
 size_t width(const std::string &s);  // columns on the screen: colors take none
+std::string pad(const std::string &s, size_t w);  // s and spaces up to w columns (accents count as one)
+// names in columns like GNU ls: as many as fit in "screen", top to bottom, each as wide as its longest name.
+// shown: what is printed for each name (with colors), or empty to print the names
+std::string columns(const std::vector<std::string> &names, const std::vector<std::string> &shown, size_t screen);
 
 std::string getenv(const char *name, const std::string &def = "");
 std::string cwd();

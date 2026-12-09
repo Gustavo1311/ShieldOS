@@ -164,6 +164,10 @@ int partfs_holds(mount_t *m, const char *rel);
 int partfs_wipe(mount_t *root, const char *rel);
 int devfs_set_blk(const char *list);
 extern const fs_ops_t tmpfs_ops;
+/* fs_fat.c - FAT16/FAT32 of the real drives */
+extern const fs_ops_t fatfs_ops;
+void *fatfs_new(const char *dev, uint64_t base, uint64_t sectors, uint32_t uid, uint32_t gid, int *err);
+int fatfs_busy(mount_t *m);
 extern const fs_ops_t procfs_ops;
 extern const fs_ops_t devfs_ops;
 extern const fs_ops_t sysfs_ops;

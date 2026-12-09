@@ -13,11 +13,19 @@ PEN DRIVES E HDS (USB)
 
   sudo disk attach sda         o Shield OS assume o dispositivo pelo USB
   sudo disk eject sda          devolve: desconecte e conecte para o Android abrir
+  sudo disk eject -f sda       desmonta as particoes antes de ejetar
+  sudo mount /dev/sda1 /mnt/pen   abre os arquivos de uma particao FAT
+  sudo umount /mnt/pen            fecha (grava tudo no dispositivo)
 
   O Shield OS fala direto com o dispositivo (USB mass storage, comandos
   SCSI), sem o armazenamento do Android: fdisk e parted gravam a tabela
   MBR ou GPT e mkfs.fat formata em FAT32 de verdade. A primeira vez o
   Android pergunta se o Shield OS pode usar o dispositivo. Enquanto ele
   estiver com o Shield OS, o Android nao mostra os arquivos dele.
+
+  Os arquivos sao lidos e gravados pelo proprio Shield OS (driver FAT16
+  e FAT32 do nucleo, com nomes longos e acentos). O FAT nao tem dono:
+  tudo fica com quem montou (sudo) ou com -o uid=nome. Arquivos de ate
+  4 GB. Com a particao montada, a tabela e a formatacao nao mudam.
 
   Veja tambem: lsblk, fdisk, parted, mkfs, mount, fsck.

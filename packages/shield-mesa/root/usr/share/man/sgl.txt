@@ -1,0 +1,45 @@
+SGL - SHIELD GL, A BIBLIOTECA 3D DO SHIELD OS
+
+  O Shield GL desenha em 3D no processador, sem GPU, como o "softpipe" do
+  Mesa 3D. Foi feito do zero para o Shield OS e segue o OpenGL 1.x: modo
+  imediato, pilhas de matrizes, iluminacao fixa e listas de desenho.
+
+PIPELINE
+  1. Cada vertice passa pela matriz MODELVIEW (olho) e e iluminado (Gouraud).
+  2. A matriz PROJECTION leva ao espaco de recorte; triangulos sao
+     cortados no plano proximo (near).
+  3. Divisao perspectiva e viewport: a posicao na tela.
+  4. Rasterizacao por funcoes de aresta (regra topo-esquerda), com cor e
+     textura corrigidas pela perspectiva.
+  5. Teste de profundidade (32 bits), textura (vizinho ou bilinear),
+     neblina linear e mistura por alfa.
+
+API (C++, cabecalho sgl.h, namespace sgl)
+  Contexto   CreateContext(l, a)  MakeCurrent  Pixels  DestroyContext
+  Estado     Viewport  ClearColor  Clear(COLOR_BUFFER_BIT|DEPTH_BUFFER_BIT)
+             Enable/Disable(DEPTH_TEST, CULL_FACE, LIGHTING, LIGHT0, LIGHT1,
+             TEXTURE_2D, BLEND, COLOR_MATERIAL, FOG)  ShadeModel(FLAT|SMOOTH)
+  Matrizes   MatrixMode  LoadIdentity  Push/PopMatrix  Translatef  Rotatef
+             Scalef  Frustum  Ortho  Perspective  LookAt  MultMatrixf
+  Vertices   Begin(POINTS, LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP,
+             TRIANGLE_FAN, QUADS, QUAD_STRIP, POLYGON) ... End
+             Vertex3f  Color3f/4f  Normal3f  TexCoord2f
+  Luz        Lightfv(LIGHT0, POSITION, {x,y,z,0})  Materialfv  LightModelAmbient
+  Texturas   GenTexture  BindTexture  TexImage2D(l, a, rgba)  TexLinear
+  Listas     GenList  NewList  EndList  CallList
+  Extras     DrawText (letras 5x7)  EncodePNG  ToRGB565  TrianglesDrawn
+
+EXEMPLO
+  sgl::Context *c = sgl::CreateContext(320, 240);
+  sgl::MakeCurrent(c);
+  sgl::Clear(sgl::COLOR_BUFFER_BIT | sgl::DEPTH_BUFFER_BIT);
+  sgl::MatrixMode(sgl::PROJECTION); sgl::Perspective(45, 4.0/3, 1, 50);
+  sgl::MatrixMode(sgl::MODELVIEW);  sgl::Translatef(0, 0, -5);
+  sgl::Begin(sgl::TRIANGLES);
+  sgl::Color3f(1,0,0); sgl::Vertex3f(-1,-1,0);
+  sgl::Color3f(0,1,0); sgl::Vertex3f( 1,-1,0);
+  sgl::Color3f(0,0,1); sgl::Vertex3f( 0, 1,0);
+  sgl::End();
+
+  Programas: glxinfo, glxgears, gldemo e os apps Demos 3D e Engrenagens.
+  Veja tambem: glxinfo, glxgears.

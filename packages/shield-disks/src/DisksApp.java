@@ -275,8 +275,14 @@ public final class DisksApp extends ShellApp {
     }
 
     private void eject(Disk d) {
-        root(T.t("Para ejetar o pen drive."), () -> shell.dialog(T.t("%s ejetado", d.model), T.t("Pode remover o dispositivo. Para o Android abrir os arquivos, desconecte e conecte de novo."), null)
-                .button(T.t("Fechar"), Ui.FLAT, null), "disk", "eject", d.dev);
+        Runnable go = () -> root(T.t("Para ejetar o pen drive."), () -> shell.dialog(T.t("%s ejetado", d.model), T.t("Pode remover o dispositivo. Para o Android abrir os arquivos, desconecte e conecte de novo."), null)
+                .button(T.t("Fechar"), Ui.FLAT, null), "disk", "eject", "-f", d.dev);
+        boolean mounted = false;
+        for (Part q : d.parts) mounted |= q.mount != null && !q.mount.isEmpty();
+        if (!mounted) go.run();
+        else shell.dialog(T.t("Desmontar e ejetar?"), T.t("Feche os arquivos abertos do pen drive antes. As partições montadas serão desmontadas."), null)
+                .button(T.t("Ejetar"), Ui.SUGGESTED, go)
+                .button(T.t("Cancelar"), Ui.FLAT, null);
     }
 
     private void newTable(Disk d, String kind) {
@@ -353,7 +359,7 @@ public final class DisksApp extends ShellApp {
         box.addView(legend, Ui.wide(10));
         top.add(box);
         if (d.real) {
-            Ui.Group done = new Ui.Group(c, null, T.t("Ao terminar, ejete e conecte de novo para o Android abrir os arquivos.")).add(Ui.row(c, R.drawable.ic_close, T.t("Ejetar"), null, null, v -> eject(d)));
+            Ui.Group done = new Ui.Group(c, null, T.t("Monte uma partição FAT para abrir os arquivos no Shield OS. Ao terminar, ejete antes de remover.")).add(Ui.row(c, R.drawable.ic_close, T.t("Ejetar"), null, null, v -> eject(d)));
             p.body(Ui.page(c, top, list, done));
         } else p.body(Ui.page(c, top, list));
     }
@@ -418,12 +424,12 @@ public final class DisksApp extends ShellApp {
             labels.add(T.t("Desmontar"));
             icons.add(R.drawable.ic_close);
             acts.add(() -> root(T.t("Para desmontar a partição."), () -> shell.toast(T.t("%s desmontada", dev)), "umount", dev));
-        } else if (q.fs != null && !q.fs.isEmpty() && !d.real) {
+        } else if (q.fs != null && !q.fs.isEmpty() && (!d.real || "vfat".equals(q.fs))) {  // pen drives: FAT, read by Shield OS itself
             labels.add(T.t("Montar"));
             icons.add(R.drawable.ic_folder);
-            acts.add(() -> mount(q));
+            acts.add(() -> mount(q, d.real));
         }
-        if (d.real) {
+        if (d.real && !mounted) {
             labels.add(T.t("Formatar em FAT32"));
             icons.add(R.drawable.ic_disk);
             acts.add(() -> askLabel(q, "vfat", null));
@@ -435,7 +441,7 @@ public final class DisksApp extends ShellApp {
             icons.add(R.drawable.ic_edit);
             acts.add(() -> resize(d, q));
         }
-        if ("gpt".equals(d.table)) {
+        if ("gpt".equals(d.table) && !(d.real && mounted)) {
             labels.add(T.t("Renomear"));
             icons.add(R.drawable.ic_edit);
             acts.add(() -> shell.ask(T.t("Nome da partição"), null, T.t("Nome"), q.name, false, T.t("Renomear"),
@@ -457,7 +463,7 @@ public final class DisksApp extends ShellApp {
         shell.menu(dev, labels.toArray(new String[0]), ic, acts.toArray(new Runnable[0]));
     }
 
-    private void mount(Part q) {
+    private void mount(Part q, boolean real) {
         String base = q.label != null && !q.label.isEmpty() ? q.label.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "") : q.dev;
         shell.ask(T.t("Montar /dev/%s", q.dev), T.t("A pasta onde os arquivos da partição vão aparecer."), T.t("Pasta"), "/mnt/" + (base.isEmpty() ? q.dev : base), false, T.t("Montar"), mp ->
                 root(T.t("Para montar a partição."), () -> {
@@ -467,7 +473,7 @@ public final class DisksApp extends ShellApp {
                         if (f.length > 2 && f[1].equals("root")) shell.admin(T.t("Para você poder gravar na partição."), r -> fill(), "chown", shell.user(), mp);
                     }, "run", "", "ls", "-ld", mp);
                     shell.toast(T.t("/dev/%s montada em %s", q.dev, mp));
-                }, "mount", "/dev/" + q.dev, mp));
+                }, real ? new String[] {"mount", "-o", "uid=" + shell.user(), "/dev/" + q.dev, mp} : new String[] {"mount", "/dev/" + q.dev, mp}));
     }
 
     /** Formats: then, when asked, mounts. */

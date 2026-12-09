@@ -138,6 +138,9 @@ int sys_mount_part(const char *target, const char *dev, const char *backing, uin
 int sys_part_format(const char *backing);
 int sys_blkdevs(const char *list);
 /* real drives (pen drives, HDs): list for anyone; open, read/write sectors and eject only for root */
+/* mounts the FAT16/FAT32 at sectors [start, start+sectors) of a real drive ("sda"), read and written by the
+ * kernel itself; files belong to uid. Root only. */
+int sys_mount_fat(const char *target, const char *source, const char *drive, uint64_t start, uint64_t sectors, uint32_t uid);
 int sys_rawdisk_list(char *buf, size_t n);
 int sys_rawdisk_open(const char *name, uint64_t *sectors, uint32_t *ssize);
 int sys_rawdisk_io(const char *name, int write, uint64_t lba, uint32_t count, void *buf);

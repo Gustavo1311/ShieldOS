@@ -13,11 +13,20 @@ PEN DRIVES AND HDS (USB)
 
   sudo disk attach sda         Shield OS takes the device over USB
   sudo disk eject sda          gives it back: unplug and plug in for Android
+  sudo disk eject -f sda       unmounts the partitions before ejecting
+  sudo mount /dev/sda1 /mnt/pen   opens the files of a FAT partition
+  sudo umount /mnt/pen            closes it (writes everything to the device)
 
   Shield OS talks to the device directly (USB mass storage, SCSI
   commands), without Android's storage: fdisk and parted write the MBR or
   GPT table and mkfs.fat really formats as FAT32. The first time, Android
   asks whether Shield OS may use the device. While Shield OS has it,
   Android does not show its files.
+
+  Files are read and written by Shield OS itself (the kernel's FAT16 and
+  FAT32 driver, with long names and accents). FAT has no owner:
+  everything belongs to who mounted it (sudo) or to -o uid=name. Files of
+  up to 4 GB. While a partition is mounted, the table and the format do
+  not change.
 
   See also: lsblk, fdisk, parted, mkfs, mount, fsck.

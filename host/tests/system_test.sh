@@ -102,11 +102,41 @@ sudo mkfs.fat -L PENDRIVE /dev/sda1 | grep -q FAT32 && echo "R:usbfat32=ok"
 sudo mkfs -t vfat /dev/sda2 | grep -q FAT16 && echo "R:usbfat16=ok"
 blkid /dev/sda1 | grep -q 'LABEL="PENDRIVE"' && echo "R:usbblkid=ok"
 sudo mkfs.ext4 /dev/sda2 > /dev/null 2>&1; echo "R:usbext4=$?"
-sudo mount /dev/sda1 /mnt > /dev/null 2>&1; echo "R:usbmount=$?"
+sudo mkdir /mnt/p16
+sudo mount /dev/sda2 /mnt/p16 > /dev/null; echo "R:usbmount=$?"
+echo dezesseis > "/mnt/p16/Música antiga.txt"; ls /mnt/p16 | grep -q "Música antiga.txt" && echo "R:fat16write=ok"
+sudo parted -s /dev/sda mklabel gpt > /dev/null 2>&1; echo "R:fatbusytable=$?"
+sudo umount /dev/sda2; echo "R:fat16umount=$?"
 sudo parted -s /dev/sda mklabel gpt mkpart dados fat32 1MiB 60% mkpart linux ext4 60% 100% > /dev/null
 sudo mkfs.vfat -F -L GPTDRIVE /dev/sda1 > /dev/null
 echo "R:usbgpt=$(sudo fdisk -l /dev/sda | grep -c "^/dev/sda")"
+sudo mkdir /mnt/pen
+sudo mount /dev/sda1 /mnt/pen > /dev/null; echo "R:fatmount=$?"
+mount | grep -q "/dev/sda1 em /mnt/pen tipo vfat" && echo "R:fatlisted=ok"
+mkdir /mnt/pen/Fotos; echo "R:fatmkdir=$?"
+echo vendas > "/mnt/pen/Relatório de vendas 2026.txt"
+seq 1 400000 > /mnt/pen/numeros.txt; echo "R:fatbig=$?"
+ls -l /mnt/pen | grep numeros.txt | grep teste | grep -q 2688895 && echo "R:fatowner=ok"
+mv "/mnt/pen/Relatório de vendas 2026.txt" /mnt/pen/Fotos/; echo "R:fatmv=$?"
+echo x > '/mnt/pen/a?b'; echo "R:fatbadname=$?"
+sudo disk eject sda > /dev/null 2>&1; echo "R:fatejectbusy=$?"
+df /mnt/pen | grep /mnt/pen | grep sda1 | grep -q vfat && echo "R:fatdf=ok"
+sudo umount /mnt/pen; echo "R:fatumount=$?"
+sudo mount /dev/sda1 /mnt/pen > /dev/null
+cat "/mnt/pen/Fotos/Relatório de vendas 2026.txt" | grep -q vendas && echo "R:fatpersist=ok"
+[ "$(seq 1 400000 | sha256sum | cut -c1-64)" = "$(sha256sum /mnt/pen/numeros.txt | cut -c1-64)" ] && echo "R:fatsame=ok"
+full=0; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do cp /mnt/pen/numeros.txt /mnt/pen/cheio$i 2>/dev/null || full=1; done; echo "R:fatfull=$full"
+rm -f /mnt/pen/cheio*; echo "R:fatrm=$?"
+rmdir /mnt/pen/Fotos > /dev/null 2>&1; echo "R:fatrmdirfull=$?"
+sudo disk eject -f sda > /dev/null; echo "R:fatejectf=$?"
+sudo disk attach sda > /dev/null
 sudo disk eject sda > /dev/null; lsblk | grep -q "disk attach sda" && echo "R:usbeject=ok"
+glxinfo | grep -q "sgl softpipe" && echo "R:glxinfo=ok"
+glxgears -o /home/teste/g.png -f 2 > /dev/null; echo "R:glpng=$?"
+gldemo toro -s 64x48 -o /home/teste/toro.png > /dev/null; echo "R:gltoro=$?"
+glxgears -t -f 1 -s 40x20 > /home/teste/t.txt; grep -q "38;5;" /home/teste/t.txt && echo "R:glansi=ok"
+gldemo nada > /dev/null 2>&1; echo "R:glbad=$?"
+mkdir -p /tmp/l/Download /tmp/l/Mídia /tmp/l/Área /tmp/l/um-nome-de-pasta-bem-comprido-mesmo; ls /tmp/l
 sudo useradd bia > /dev/null
 senha-bia1
 senha-bia1
@@ -171,7 +201,7 @@ expect out2.txt "^1$" "sudo reads /etc/shadow with PBKDF2 hash"
 expect out2.txt "R:jail=/" "path jail"
 expect out2.txt "R:meta=1" "meta.db is inaccessible"
 expect out2.txt "R:audit_write=1" "audit log is immutable even for root"
-expect out2.txt "R:pkgs= *10 *$" "spi list"
+expect out2.txt "R:pkgs= *12 *$" "spi list"
 expect out2.txt "R:hello=ok" "program from a .spi package"
 expect out2.txt "R:cap_denied=ok" "package without permission cannot read sensors"
 expect out2.txt "R:location=1" "location off for privacy"
@@ -223,7 +253,32 @@ expect out2.txt "R:usbfat32=ok" "mkfs formats a pen drive partition in FAT32"
 expect out2.txt "R:usbfat16=ok" "a small partition gets FAT16"
 expect out2.txt "R:usbblkid=ok" "blkid reads the label from the pen drive"
 expect out2.txt "R:usbext4=1" "pen drives are formatted only in FAT"
-expect out2.txt "R:usbmount=32" "pen drive partitions are not mounted by Shield OS"
+expect out2.txt "R:usbmount=0" "a FAT16 partition of the pen drive is mounted by Shield OS"
+expect out2.txt "R:fat16write=ok" "a long name is written in FAT16"
+expect out2.txt "R:fatbusytable=1" "the table of a mounted pen drive does not change"
+expect out2.txt "R:fat16umount=0" "umount /dev/sda2 unmounts the pen drive"
+expect out2.txt "^Download  Mídia  um-nome-de-pasta-bem-comprido-mesmo  Área$" "ls columns are as wide as their own names (accents count as one)"
+expect out2.txt "R:glxinfo=ok" "glxinfo shows the Shield GL renderer"
+expect out2.txt "R:glpng=0" "glxgears writes a PNG frame"
+expect out2.txt "R:gltoro=0" "gldemo draws another scene in another size"
+expect out2.txt "R:glansi=ok" "glxgears draws in the Terminal with colors"
+expect out2.txt "R:glbad=2" "an unknown scene is refused"
+expect out2.txt "R:fatmount=0" "mount /dev/sda1 opens the FAT32 with Shield OS's own driver"
+expect out2.txt "R:fatlisted=ok" "mount lists the FAT32 of the pen drive"
+expect out2.txt "R:fatmkdir=0" "a folder is made in the FAT32"
+expect out2.txt "R:fatbig=0" "a 2.6 MB file is written in the FAT32"
+expect out2.txt "R:fatowner=ok" "the files of the FAT belong to who asked for the mount"
+expect out2.txt "R:fatmv=0" "mv moves a long name between FAT folders"
+expect out2.txt "R:fatbadname=1" "names FAT does not allow are refused"
+expect out2.txt "R:fatejectbusy=1" "a mounted pen drive is not ejected"
+expect out2.txt "R:fatdf=ok" "df shows the use of the FAT32"
+expect out2.txt "R:fatumount=0" "the FAT32 is unmounted"
+expect out2.txt "R:fatpersist=ok" "the files stay after mounting again"
+expect out2.txt "R:fatsame=ok" "the content read back is the same (sha256)"
+expect out2.txt "R:fatfull=1" "a full pen drive gives an error"
+expect out2.txt "R:fatrm=0" "rm frees the space"
+expect out2.txt "R:fatrmdirfull=1" "rmdir refuses a folder with files"
+expect out2.txt "R:fatejectf=0" "disk eject -f unmounts and ejects"
 expect out2.txt "R:usbgpt=2" "parted writes a GPT table on the pen drive"
 expect out2.txt "R:usbeject=ok" "disk eject gives the pen drive back"
 expect out2.txt "R:mailsend=0" "local mail is delivered to another account"
@@ -262,7 +317,61 @@ b = f[first * 512:first * 512 + 512]
 assert b[82:87] == b"FAT32" and b[71:79] == b"GPTDRIVE" and b[510:512] == b"\x55\xaa", "FAT32 boot sector"
 assert struct.unpack("<I", b[28:32])[0] == first, "hidden sectors"
 fat = f[(first + 32) * 512:(first + 32) * 512 + 12]
-assert struct.unpack("<III", fat) == (0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF), "FAT"
+assert struct.unpack("<II", fat[:8]) == (0x0FFFFFF8, 0x0FFFFFFF), "FAT"  # the root (cluster 2) may have grown
+# what the kernel wrote: both FATs equal, the long name in UTF-16, the content of numeros.txt
+spc, rsvd, nf = b[13], struct.unpack("<H", b[14:16])[0], b[16]
+fsz = struct.unpack("<I", b[36:40])[0]
+f1 = f[(first + rsvd) * 512:(first + rsvd + fsz) * 512]
+f2 = f[(first + rsvd + fsz) * 512:(first + rsvd + 2 * fsz) * 512]
+assert nf == 2 and f1 == f2, "both FATs are equal"
+part = f[first * 512:(last + 1) * 512]
+assert "Relat".encode("utf-16-le") in part and "ório d".encode("utf-16-le") in part, "long name in UTF-16"
+data = (first + rsvd + nf * fsz) * 512
+def chain(c):
+    while c < 0x0FFFFFF8:
+        yield c
+        c = struct.unpack("<I", f1[c * 4:c * 4 + 4])[0] & 0x0FFFFFFF
+def read_dir(c):
+    out = {}
+    raw = b"".join(f[data + (k - 2) * spc * 512:data + (k - 1) * spc * 512] for k in chain(c))
+    for i in range(0, len(raw), 32):
+        e = raw[i:i + 32]
+        if e[0] == 0: break
+        if e[0] == 0xE5 or e[11] == 0x0F: continue
+        out[e[:11]] = (struct.unpack("<H", e[20:22])[0] << 16 | struct.unpack("<H", e[26:28])[0], struct.unpack("<I", e[28:32])[0])
+    return out
+root = read_dir(struct.unpack("<I", b[44:48])[0])
+c, size = root[b"NUMEROS TXT"]
+body = b"".join(f[data + (k - 2) * spc * 512:data + (k - 1) * spc * 512] for k in chain(c))[:size]
+assert body == "".join(f"{i}\n" for i in range(1, 400001)).encode(), "content"
+assert not any(k.startswith(b"CHEIO") for k in root), "removed files"
+PY
+# the frame of glxgears: a real PNG, 320x240, with the three gears (red, green and blue) on a dark background
+python3 - "$WORK/data/rootfs/home/teste/g.png" <<'PY' && echo "ok     glxgears draws the three gears (PNG checked)" || { echo "FAILED glxgears draws the three gears (PNG checked)"; fail=1; }
+import struct, sys, zlib
+f = open(sys.argv[1], "rb").read()
+assert f[:8] == b"\x89PNG\r\n\x1a\n", "signature"
+w, h, depth, kind = struct.unpack(">IIBB", f[16:26])
+assert (w, h, depth, kind) == (320, 240, 8, 2), "header"
+at, data = 8, b""
+while at < len(f):
+    n, t = struct.unpack(">I4s", f[at:at + 8])
+    body = f[at + 8:at + 8 + n]
+    assert zlib.crc32(t + body) == struct.unpack(">I", f[at + 8 + n:at + 12 + n])[0], "crc"
+    if t == b"IDAT": data += body
+    at += 12 + n
+raw = zlib.decompress(data)
+assert len(raw) == h * (w * 3 + 1), "size"
+red = green = blue = dark = 0
+for y in range(h):
+    row = raw[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)]
+    for x in range(0, w * 3, 3):
+        r, g, b = row[x], row[x + 1], row[x + 2]
+        if r > 120 and g < 80 and b < 80: red += 1
+        elif g > 120 and r < 80 and b < 120: green += 1
+        elif b > 150 and r < 120 and g < 120: blue += 1
+        elif r < 40 and g < 40 and b < 50: dark += 1
+assert red > 3000 and green > 1000 and blue > 1000 and dark > 10000, (red, green, blue, dark)
 PY
 if [ $fail -ne 0 ]; then echo "--- output ---"; tail -80 "$WORK/out2.txt"; fi
 exit $fail

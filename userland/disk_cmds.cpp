@@ -725,6 +725,19 @@ Part *part_of(Disk &d, int n) {
 
 std::string pdev(const Disk &d, int n) { return "/dev/" + d.dev + std::to_string(n); }
 
+// mounts of a real drive and its partitions: (device, folder)
+std::vector<std::pair<std::string, std::string>> mounts_of(const std::string &drive) {
+    std::vector<std::pair<std::string, std::string>> out;
+    mount_info_t mi[64];
+    int k = sys_getmounts(mi, 64);
+    std::string pre = "/dev/" + drive;
+    for (int i = 0; i < k; i++) {
+        std::string src = mi[i].source;
+        if (src.compare(0, pre.size(), pre) == 0 && (src.size() == pre.size() || isdigit((unsigned char)src[pre.size()]))) out.push_back({src, mi[i].path});
+    }
+    return out;
+}
+
 // where a device is mounted ("" when it is not)
 std::string mounted_at(const std::string &dev) {
     mount_info_t mi[64];
@@ -908,11 +921,39 @@ std::string free_dev(const std::vector<Disk> &ds) {
     return "";
 }
 
+int mount_uid = -1;  // mount -o uid=N: who owns the files of a FAT of a pen drive
+
+// a FAT of a pen drive or HD: the kernel reads and writes it itself (fs_fat.c)
+int mount_real(const char *prog, const std::string &dev, const std::string &target, bool quiet) {
+    Disk d;
+    int n;
+    if (!find_dev(dev, d, n)) return fail(prog, not_found(dev, false));
+    uint64_t start = 0, size = d.size;
+    std::string fs = d.fs, src = "/dev/" + d.dev;
+    if (n > 0) {
+        Part *p = part_of(d, n);
+        start = p->start, size = p->size, fs = p->fs, src = pdev(d, n);
+    } else if (!d.table.empty()) return fail(prog, u::fmt(u::tr("%s tem particoes: monte uma delas (exemplo: %s1)"), src.c_str(), src.c_str()));
+    if (fs.empty()) return fail(prog, u::fmt(u::tr("%s: a particao nao esta formatada (use mkfs)"), src.c_str()));
+    if (fs != "vfat") return fail(prog, u::fmt(u::tr("%s: o Shield OS abre so FAT16 e FAT32, e esta e %s"), src.c_str(), fs.c_str()));
+    if (!u::is_dir(target)) {
+        int r = u::mkdir_p(target, 0755);
+        if (r < 0) return fail(prog, target + ": " + u::strerr(r));
+    }
+    uint32_t uid = mount_uid >= 0 ? (uint32_t)mount_uid : sys_caller();
+    int r = sys_mount_fat(target.c_str(), src.c_str(), d.dev.c_str(), start / SECTOR, size / SECTOR, uid);
+    if (r == -EOPNOTSUPP) return fail(prog, u::fmt(u::tr("%s: FAT12 (disquetes) nao e aberto"), src.c_str()));
+    if (r == -EINVAL) return fail(prog, u::fmt(u::tr("%s: nao e um FAT valido (formate com mkfs.fat)"), src.c_str()));
+    if (r < 0) return fail(prog, target + ": " + u::strerr(r));
+    if (!quiet) u::out(u::tr("%s montado em %s\n"), src.c_str(), target.c_str());
+    return 0;
+}
+
 // mounts a partition: kernel mounts its data folder with the size of the partition
 int mount_part(const char *prog, const std::string &dev, const std::string &target, bool quiet = false) {
     Disk d;
     int n;
-    if (real_dev(dev)) return fail(prog, u::tr("os arquivos de pen drives e HDs sao abertos pelo Android: ejete (sudo disk eject) e conecte de novo, depois use Arquivos"));
+    if (real_dev(dev)) return mount_real(prog, dev, target, quiet);
     if (!find_dev(dev, d, n) || n == 0) return fail(prog, u::fmt(u::tr("%s: dispositivo nao encontrado"), dev.c_str()));
     Part *p = part_of(d, n);
     if (p->fs.empty()) return fail(prog, u::fmt(u::tr("%s: a particao nao esta formatada (use mkfs)"), pdev(d, n).c_str()));
@@ -940,7 +981,7 @@ int mount_all(bool quiet) {
         if (f.size() > 3 && f[3].find("noauto") != std::string::npos) continue;
         Disk d;
         int n;
-        if (real_dev(f[0])) continue;  // pen drives are not mounted by Shield OS
+        if (real_dev(f[0])) continue;  // pen drives come and go: mounted by hand or in Disks
         if (!find_dev(f[0], d, n) || n == 0) {
             if (!quiet) u::err(u::tr("mount: %s: dispositivo nao encontrado\n"), f[0].c_str());
             bad++;
@@ -988,6 +1029,12 @@ int cmd_disk(int argc, char **argv) {
         if (u::starts_with(n, "/dev/")) n = n.substr(5);
         if (!is_real_name(n)) return fail("disk", u::fmt(u::tr("%s nao e um pen drive ou HD (exemplo: sda)"), n.c_str()));
         if (sub == "eject") {
+            for (auto &m : mounts_of(n)) {  // a FAT of it is open: -f unmounts first
+                if (!a.has('f')) return fail("disk", u::fmt(u::tr("%s esta montado em %s: desmonte antes (umount %s) ou use disk eject -f"), m.first.c_str(), m.second.c_str(), m.second.c_str()));
+                sys_sync();
+                int r = sys_umount(m.second.c_str());
+                if (r < 0) return fail("disk", m.second + ": " + (r == -EBUSY ? u::tr("em uso (feche os arquivos e programas que usam essa pasta)") : u::strerr(r)));
+            }
             int r = sys_rawdisk_close(n.c_str());
             sys_unlink(cache_path(n).c_str());
             sync_devs();
@@ -1169,6 +1216,8 @@ int add_part(Disk &d, uint64_t start, uint64_t end, const std::string &type, con
 // writes the new table: removes the data of the partitions that left, keeps the others
 int commit(const Disk &before, Disk &after, const char *prog) {
     if (before.real) {
+        auto ms = mounts_of(before.dev);  // the kernel's FAT driver is using it: the table does not change under it
+        if (!ms.empty()) return fail(prog, u::fmt(u::tr("%s esta montado em %s: desmonte antes (umount %s)"), ms[0].first.c_str(), ms[0].second.c_str(), ms[0].second.c_str()));
         // a new partition starts empty: erases what an old one left at its start (like a new disk would be)
         for (auto &p : after.parts) {
             bool same = false;
@@ -1648,13 +1697,17 @@ int cmd_fsck(int argc, char **argv) {
 
 // ---------- mount and umount of the virtual disks (called by cmd_mount / cmd_umount) ----------
 
-int disk_mount(const std::string &dev, const std::string &target) { return mount_part("mount", dev, target); }
+int disk_mount(const std::string &dev, const std::string &target, int uid) {
+    mount_uid = uid;
+    return mount_part("mount", dev, target);
+}
 int disk_mount_all() { return mount_all(false); }
 
 // the mount point of a device, so that "umount /dev/vda1" works
 std::string disk_mountpoint(const std::string &dev) {
     Disk d;
     int n;
-    if (real_dev(dev) || !find_dev(dev, d, n) || n == 0) return "";
+    if (real_dev(dev)) return mounted_at(u::starts_with(dev, "/dev/") ? dev : "/dev/" + dev);
+    if (!find_dev(dev, d, n) || n == 0) return "";
     return mounted_at(pdev(d, n));
 }

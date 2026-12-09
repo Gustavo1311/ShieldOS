@@ -144,18 +144,9 @@ int cmd_ls(int argc, char **argv) {
         } else if (one || !color) {
             for (auto &it : items) u::out("%s\n", colored_name(it.first, it.second, color).c_str());
         } else {
-            size_t w = 1;
-            for (auto &it : items) w = std::max(w, it.first.size() + 2);
-            size_t per = std::max<size_t>(1, (size_t)wsz[0] / w), k = 0;
-            std::string line;
-            for (auto &it : items) {
-                line += colored_name(it.first, it.second, color) + std::string(w - it.first.size(), ' ');
-                if (++k % per == 0) {
-                    u::out("%s\n", line.c_str());
-                    line.clear();
-                }
-            }
-            if (!line.empty()) u::out("%s\n", line.c_str());
+            std::vector<std::string> names, shown;
+            for (auto &it : items) names.push_back(it.first), shown.push_back(colored_name(it.first, it.second, color));
+            u::write_str(1, u::columns(names, shown, wsz[0] > 0 ? (size_t)wsz[0] : 80));
         }
     }
     return status;

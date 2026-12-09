@@ -105,13 +105,15 @@ public final class FilesApp extends ShellApp {
                     .add(Ui.nextRow(c, R.drawable.ic_shield, T.t("Sistema"), "/", v -> place("/")));
             for (String[] u : shell.platform.usbVolumes())
                 places.add(Ui.nextRow(c, R.drawable.ic_usb, u[1], Long.parseLong(u[2]) > 0 ? T.t("Pen drive  ·  %s livres", Ui.size(Long.parseLong(u[3]))) : T.t("Pen drive"), v -> usb(u[0])));
-            // partitions of the virtual disks that are mounted (Disks app, mount)
+            // partitions that are mounted: virtual disks and pen drives (Disks app, mount)
             Session.call(m -> {
                 if (m.ok()) for (String l : m.text().split("\n")) {
                     java.util.regex.Matcher dev = java.util.regex.Pattern.compile("NAME=\"([^\"]*)\".*MOUNTPOINT=\"(/[^\"]*)\"").matcher(l);
                     if (!dev.find()) continue;
                     String name = dev.group(1), mp = dev.group(2);
-                    places.add(Ui.nextRow(c, R.drawable.ic_disk, mp.substring(mp.lastIndexOf('/') + 1), T.t("Partição %s  ·  %s", name, mp), v -> place(mp)));
+                    boolean pen = name.startsWith("sd");  // a pen drive or HD, read by Shield OS itself (FAT)
+                    places.add(Ui.nextRow(c, pen ? R.drawable.ic_usb : R.drawable.ic_disk, mp.substring(mp.lastIndexOf('/') + 1),
+                            pen ? T.t("Pen drive %s  ·  %s", name, mp) : T.t("Partição %s  ·  %s", name, mp), v -> place(mp)));
                 }
                 root.body(Ui.page(c, tiles, mine, places));
             }, "run", "", "lsblk", "-P");

@@ -257,6 +257,41 @@ size_t width(const std::string &s) {
     return n;
 }
 
+std::string pad(const std::string &s, size_t w) {
+    size_t n = width(s);
+    return n >= w ? s : s + std::string(w - n, ' ');
+}
+
+std::string columns(const std::vector<std::string> &names, const std::vector<std::string> &shown, size_t screen) {
+    size_t n = names.size(), rows = n, cols = 1;
+    if (n == 0) return "";
+    std::vector<size_t> w(n), colw(1, 0);
+    for (size_t i = 0; i < n; i++) w[i] = width(names[i]);
+    for (size_t c = n; c >= 1; c--) {
+        size_t r = (n + c - 1) / c;
+        if ((n + r - 1) / r != c) continue;  // the same rows with fewer columns: that one is tried next
+        std::vector<size_t> cw(c, 0);
+        for (size_t i = 0; i < n; i++) cw[i / r] = std::max(cw[i / r], w[i]);
+        size_t total = 0;
+        for (size_t k = 0; k < c; k++) total += cw[k] + (k + 1 < c ? 2 : 0);
+        if (total <= screen || c == 1) {
+            rows = r, cols = c, colw = cw;
+            break;
+        }
+    }
+    std::string out;
+    for (size_t r = 0; r < rows; r++) {
+        for (size_t c = 0; c < cols; c++) {
+            size_t i = c * rows + r;
+            if (i >= n) break;
+            out += shown.size() == n ? shown[i] : names[i];
+            if (c + 1 < cols && i + rows < n) out += std::string(colw[c] - w[i] + 2, ' ');
+        }
+        out += '\n';
+    }
+    return out;
+}
+
 std::string getenv(const char *name, const std::string &def) {
     const char *v = sys_getenv(name);
     return v ? std::string(v) : def;

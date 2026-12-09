@@ -1,0 +1,33 @@
+SGL - SHIELD GL, THE 3D LIBRARY OF SHIELD OS
+
+  Shield GL draws in 3D on the processor, without a GPU, like Mesa 3D's
+  "softpipe". It was made from scratch for Shield OS and follows OpenGL
+  1.x: immediate mode, matrix stacks, fixed lighting and display lists.
+
+PIPELINE
+  1. Each vertex goes through the MODELVIEW matrix (eye) and is lit (Gouraud).
+  2. The PROJECTION matrix takes it to clip space; triangles are cut at
+     the near plane.
+  3. Perspective divide and viewport: the position on the screen.
+  4. Rasterization by edge functions (top-left rule), with perspective
+     correct color and texture.
+  5. Depth test (32 bits), texture (nearest or bilinear), linear fog and
+     alpha blending.
+
+API (C++, header sgl.h, namespace sgl)
+  Context    CreateContext(w, h)  MakeCurrent  Pixels  DestroyContext
+  State      Viewport  ClearColor  Clear(COLOR_BUFFER_BIT|DEPTH_BUFFER_BIT)
+             Enable/Disable(DEPTH_TEST, CULL_FACE, LIGHTING, LIGHT0, LIGHT1,
+             TEXTURE_2D, BLEND, COLOR_MATERIAL, FOG)  ShadeModel(FLAT|SMOOTH)
+  Matrices   MatrixMode  LoadIdentity  Push/PopMatrix  Translatef  Rotatef
+             Scalef  Frustum  Ortho  Perspective  LookAt  MultMatrixf
+  Vertices   Begin(POINTS, LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP,
+             TRIANGLE_FAN, QUADS, QUAD_STRIP, POLYGON) ... End
+             Vertex3f  Color3f/4f  Normal3f  TexCoord2f
+  Light      Lightfv(LIGHT0, POSITION, {x,y,z,0})  Materialfv  LightModelAmbient
+  Textures   GenTexture  BindTexture  TexImage2D(w, h, rgba)  TexLinear
+  Lists      GenList  NewList  EndList  CallList
+  Extras     DrawText (5x7 letters)  EncodePNG  ToRGB565  TrianglesDrawn
+
+  Programs: glxinfo, glxgears, gldemo and the 3D Demos and Gears apps.
+  See also: glxinfo, glxgears.
