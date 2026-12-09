@@ -347,7 +347,7 @@ int window_loop(int64_t win, const std::string &prog, std::string which, bool ch
     sgl::MakeCurrent(ctx);
     Scene s;
     build(s);
-    bool paused = false, spinning = true;
+    bool paused = false, spinning = true, dirty = true;  // stopped and unchanged: no new frames (the screen can rest)
     int ack = 0, frames = 0;
     double last = now_s(), fps_at = last;
     std::string fps = "";
@@ -355,7 +355,8 @@ int window_loop(int64_t win, const std::string &prog, std::string which, bool ch
     for (;;) {
         std::string e;
         int r;
-        while ((r = appwin::next(win, paused ? 500 : 1, e)) > 0) {
+        while ((r = appwin::next(win, paused || (!spinning && !dirty) ? 500 : 1, e)) > 0) {
+            dirty = true;
             auto f = u::split(e, '\0', false);
             f.resize(4);
             ack = atoi(f[0].c_str());
@@ -376,7 +377,11 @@ int window_loop(int64_t win, const std::string &prog, std::string which, bool ch
             if (r < 0) break;
         }
         if (r < 0) break;
-        if (paused) continue;
+        if (paused || (!spinning && !dirty)) {
+            last = now_s();
+            continue;
+        }
+        dirty = false;
         double t = now_s();
         if (spinning) s.angle += (float)(t - last) * 70;  // degrees per second
         last = t;
