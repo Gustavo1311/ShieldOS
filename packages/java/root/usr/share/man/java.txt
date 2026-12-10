@@ -1,0 +1,26 @@
+JAVA, JAVAC E JAR - JAVA COMO O DO JDK
+
+  javac Ola.java                    compila; Ola.class fica ao lado do .java
+  javac -d classes src/app/*.java   grava em classes/app/... (pelo pacote)
+  javac -cp lib.jar:classes A.java  usa classes e .jar que ja existem
+  java Ola nome 42                  roda a classe Ola com dois argumentos
+  java -cp classes app.Principal    roda uma classe de um pacote
+  java -jar app.jar                 roda a Main-Class do app.jar
+  jar cfe app.jar app.Principal -C classes .   cria um .jar executavel
+  jar tf app.jar                    lista o que tem dentro
+  jar xf app.jar                    extrai na pasta atual
+  javac -version, java -version     a versao (Java 15)
+
+  O codigo e compilado pelo ECJ e, para rodar, convertido para o Android
+  Runtime (ART) pelo D8. O programa roda no processo isolado de todo
+  programa Java do Shield OS: entrada e saida do Terminal, argumentos,
+  threads, colecoes, texto, numeros, datas e o resto da biblioteca padrao
+  do Android funcionam.
+
+  O que nao funciona: java.io.File, sockets e a rede da biblioteca padrao
+  nao enxergam os arquivos nem a internet do Shield OS (para isso, use a
+  API shield.Shield: man shield-tools). Swing, AWT e JNI nao existem.
+  Os arquivos lidos tem ate 8 MB cada e 32 MB no total; sem -cp, o java
+  procura as classes na pasta atual.
+
+  Veja tambem: shield-tools, shield-compiler.

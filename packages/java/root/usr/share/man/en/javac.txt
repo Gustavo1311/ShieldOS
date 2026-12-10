@@ -1,0 +1,26 @@
+JAVA, JAVAC AND JAR - JAVA LIKE THE ONE OF THE JDK
+
+  javac Hello.java                  compiles; Hello.class goes next to the .java
+  javac -d classes src/app/*.java   writes into classes/app/... (by package)
+  javac -cp lib.jar:classes A.java  uses classes and .jar files that exist
+  java Hello name 42                runs the class Hello with two arguments
+  java -cp classes app.Main         runs a class of a package
+  java -jar app.jar                 runs the Main-Class of app.jar
+  jar cfe app.jar app.Main -C classes .   creates a runnable .jar
+  jar tf app.jar                    lists what is inside
+  jar xf app.jar                    extracts into the current folder
+  javac -version, java -version     the version (Java 15)
+
+  The code is compiled by ECJ and, to run, converted for the Android
+  Runtime (ART) by D8. The program runs in the isolated process of every
+  Java program of Shield OS: Terminal input and output, arguments,
+  threads, collections, text, numbers, dates and the rest of the standard
+  library of Android work.
+
+  What does not work: java.io.File, sockets and the network of the
+  standard library do not reach the files or the internet of Shield OS
+  (for that, use the shield.Shield API: man shield-tools). There is no
+  Swing, AWT or JNI. Files read are up to 8 MB each and 32 MB in all;
+  without -cp, java looks for the classes in the current folder.
+
+  See also: shield-tools, shield-compiler.

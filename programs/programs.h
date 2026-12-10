@@ -1,5 +1,5 @@
 // Shield OS - programs delivered in packages as libraries (see shield/abi.h).
-// Each library lists its programs with SHIELD_PROGRAMS (sxweb.cpp, sxgl.cpp).
+// Each library lists its programs with SHIELD_PROGRAMS (sxweb.cpp, sxgl.cpp, sxjava.cpp).
 #pragma once
 #include <shield/abi.h>
 

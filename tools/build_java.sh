@@ -50,7 +50,7 @@ RULES
   unzip -p "$R8" LICENSE > "$TMP/lib/LICENSE-r8"
 else
   echo 'final class Dex { static byte[] of(java.util.Collection<byte[]> c) { throw new UnsupportedOperationException(); } }' > "$TMP/Dex.java"
-  "${JAVA}javac" -encoding UTF-8 --release 11 -nowarn -cp "$ECJ" -d "$TMP/lib" "$SRC"/compiler/{Build,Stubs}.java "$TMP/Dex.java"
+  "${JAVA}javac" -encoding UTF-8 --release 11 -nowarn -cp "$ECJ" -d "$TMP/lib" "$SRC"/compiler/{Build,Stubs,Jdk}.java "$TMP/Dex.java"
   (cd "$TMP/lib" && unzip -qn "$ECJ" 'org/*.class')
 fi
 rm -f "$OUT"

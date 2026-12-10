@@ -866,3 +866,6 @@
 {"Nenhuma aba.", "No tabs."},
 {"Já há 8 abas abertas. Feche uma para abrir outra.", "There are already 8 tabs open. Close one to open another."},
 {"spi: %s: este pacote precisa de um Shield App mais novo. Atualize o aplicativo.\n", "spi: %s: this package needs a newer Shield App. Update the app.\n"},
+{"%s: os arquivos passam do limite (8 MB cada, 32 MB no total).\n", "%s: the files are over the limit (8 MB each, 32 MB in all).\n"},
+{"java: opção desconhecida: %s\n", "java: unknown option: %s\n"},
+{"java: %s\n", "java: %s\n"},

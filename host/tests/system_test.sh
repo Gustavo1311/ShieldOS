@@ -9,7 +9,7 @@ mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"; echo modulo 
 # Véu and Shield GL: libraries of their packages, built for this computer (programs/CMakeLists.txt)
 case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; arm*) ARCH=arm ;; *) ARCH=x64 ;; esac
 mkdir -p "$WORK/dex/native/$ARCH"
-for l in sxweb sxgl; do gzip -1nc "$(dirname "$HOST")/programs/$l.so" > "$WORK/dex/native/$ARCH/$l.so.gz"; done
+for l in sxweb sxgl sxjava; do gzip -1nc "$(dirname "$HOST")/programs/$l.so" > "$WORK/dex/native/$ARCH/$l.so.gz"; done
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 mkdir -p "$WORK/data/private"; cut -c1-64 "$WORK/keys/shield-official.pub" > "$WORK/data/private/appkey"  # the key of the "APK"
 

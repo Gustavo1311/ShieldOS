@@ -23,10 +23,11 @@ def wanted(t):
 
 def collect():
     out = {}
-    for f in sorted(os.listdir(ROOT)):
-        if not f.endswith(".cpp") or f in ("i18n.cpp", "spi_format.cpp"):
+    programs = os.path.join(ROOT, "..", "programs")  # the libraries of packages use the same translations
+    for f in sorted([f"{ROOT}/{x}" for x in os.listdir(ROOT)] + [f"{programs}/{x}" for x in os.listdir(programs)]):
+        if not f.endswith(".cpp") or os.path.basename(f) in ("i18n.cpp", "spi_format.cpp"):
             continue
-        src = re.sub(r'(?m)^\s*(//.*|#include.*)$', "", open(f"{ROOT}/{f}").read())
+        src = re.sub(r'(?m)^\s*(//.*|#include.*)$', "", open(f).read())
         for m in CALLS.finditer(src):  # arguments of the call, up to the closing parenthesis
             i, depth, q = m.end(), 1, False
             while depth and i < len(src):

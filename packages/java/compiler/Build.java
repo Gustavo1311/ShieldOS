@@ -56,22 +56,28 @@ public final class Build {
         for (int i = 0; i < c.length; i += 2) COLORS.put(c[i], c[i + 1]);
     }
 
-    private final boolean en;
-    private final Map<String, byte[]> library;
-    private final Map<String, String> sources = new LinkedHashMap<>();
-    private final Map<String, byte[]> classes = new LinkedHashMap<>();
-    private final List<CategorizedProblem> problems = new ArrayList<>();
+    final boolean en;
+    final Map<String, byte[]> library;
+    final Map<String, String> sources = new LinkedHashMap<>();
+    final Map<String, byte[]> classes = new LinkedHashMap<>();
+    /** The source file of each class compiled (javac writes the .class next to it). */
+    final Map<String, String> origin = new HashMap<>();
+    final List<CategorizedProblem> problems = new ArrayList<>();
     private final Properties templates = new Properties();
+    /** javac of the JDK (Jdk.java): every java.* and javax.* package, and the classes of the classpath. */
+    boolean jdk;
+    final Map<String, byte[]> classpath = new HashMap<>();  // by internal name, as in java/util/List
+    final java.util.Set<String> packages = new java.util.HashSet<>();
 
-    private Build(boolean en, Map<String, byte[]> library) throws IOException {
+    Build(boolean en, Map<String, byte[]> library) throws IOException {
         this.en = en;
         this.library = library;
         templates.load(new ByteArrayInputStream(library.get("org/eclipse/jdt/internal/compiler/problem/messages.properties")));
     }
 
-    private String m(String pt, String english) { return en ? english : pt; }
+    String m(String pt, String english) { return en ? english : pt; }
 
-    private static byte[] utf(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+    static byte[] utf(String s) { return s.getBytes(StandardCharsets.UTF_8); }
 
     // ---------- known classes ----------
 
@@ -88,7 +94,8 @@ public final class Build {
             if (seen.containsKey(name)) return seen.get(name);
             NameEnvironmentAnswer a = null;
             try {
-                byte[] b = library.get("api/" + name.replace('.', '/') + ".class");
+                byte[] b = classpath.get(name.replace('.', '/'));
+                if (b == null) b = library.get("api/" + name.replace('.', '/') + ".class");
                 if (b == null && (name.startsWith("java.") || name.startsWith("javax."))) b = Stubs.of(Class.forName(name, false, Object.class.getClassLoader()));
                 if (b != null) a = new NameEnvironmentAnswer(new ClassFileReader(b, name.toCharArray()), null);
             } catch (ClassNotFoundException | LinkageError e) {
@@ -108,7 +115,14 @@ public final class Build {
         @Override
         public boolean isPackage(char[][] parent, char[] name) {
             String p = join(parent), s = (p.isEmpty() ? "" : p + ".") + new String(name);
-            return PACKAGES.contains(s);
+            if (PACKAGES.contains(s) || packages.contains(s)) return true;
+            if (!jdk || !(s.equals("java") || s.equals("javax") || s.startsWith("java.") || s.startsWith("javax."))) return false;
+            try {  // a class is not a package (java.util.Map.Entry)
+                Class.forName(s, false, Object.class.getClassLoader());
+                return false;
+            } catch (ClassNotFoundException | LinkageError e) {
+                return true;
+            }
         }
 
         @Override public void cleanup() {}
@@ -136,7 +150,7 @@ public final class Build {
         }
     };
 
-    private void compile() {
+    void compile() {
         Map<String, String> o = new HashMap<>();
         for (String k : new String[] {CompilerOptions.OPTION_Source, CompilerOptions.OPTION_Compliance, CompilerOptions.OPTION_TargetPlatform}) o.put(k, "15");
         o.put(CompilerOptions.OPTION_LineNumberAttribute, CompilerOptions.GENERATE);
@@ -146,7 +160,10 @@ public final class Build {
         for (Map.Entry<String, String> s : sources.entrySet()) units[n++] = new CompilationUnit(s.getValue().toCharArray(), s.getKey(), "UTF-8");
         new Compiler(new Known(), DefaultErrorHandlingPolicies.proceedWithAllProblems(), new CompilerOptions(o), r -> {
             if (r.getProblems() != null) for (CategorizedProblem p : r.getProblems()) if (p.isError()) problems.add(p);
-            for (ClassFile f : r.getClassFiles()) classes.put(new String(f.fileName()), f.getBytes());
+            for (ClassFile f : r.getClassFiles()) {
+                classes.put(new String(f.fileName()), f.getBytes());
+                origin.put(new String(f.fileName()), new String(r.getFileName()));
+            }
         }, factory).compile(units);
     }
 
@@ -209,7 +226,7 @@ public final class Build {
         return new String(c);
     }
 
-    private String report() {
+    String report() {
         // one per line: the others usually come from it
         Map<String, CategorizedProblem> first = new TreeMap<>();
         for (CategorizedProblem p : problems) first.putIfAbsent(new String(p.getOriginatingFileName()) + String.format(Locale.ROOT, ":%07d", p.getSourceLineNumber()), p);
@@ -236,11 +253,11 @@ public final class Build {
     // ---------- program ----------
 
     /** Names and references inside a .class file. */
-    private static final class Pool {
+    static final class Pool {
         final String[] text;
         final int[] a, b;
         final byte[] tag;
-        String parent = "";
+        String parent = "", self = "";
 
         Pool(byte[] c) throws IOException {
             java.io.DataInputStream in = new java.io.DataInputStream(new ByteArrayInputStream(c));
@@ -261,7 +278,8 @@ public final class Build {
                     default: a[i] = in.readUnsignedShort(); b[i] = in.readUnsignedShort();
                 }
             }
-            in.readInt();
+            in.readUnsignedShort();
+            self = text[a[in.readUnsignedShort()]];
             int p = in.readUnsignedShort();
             if (p > 0) parent = text[a[p]];
         }
@@ -294,7 +312,10 @@ public final class Build {
         return out;
     }
 
-    private byte[] code() throws Exception {
+    private byte[] code() throws Exception { return code(classes, library); }
+
+    /** The program as the system runs it: .dex on the phone, .jar on a computer (tests), with the shield API. */
+    static byte[] code(Map<String, byte[]> classes, Map<String, byte[]> library) throws Exception {
         List<byte[]> all = new ArrayList<>(classes.values());
         Map<String, byte[]> named = new LinkedHashMap<>(classes);
         for (Map.Entry<String, byte[]> e : library.entrySet())
@@ -317,14 +338,14 @@ public final class Build {
         return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
     }
 
-    private static void put(ByteArrayOutputStream o, byte[]... all) {
+    static void put(ByteArrayOutputStream o, byte[]... all) {
         for (byte[] b : all) {
             for (int i = 0; i < 4; i++) o.write(b.length >> (8 * i));
             o.write(b, 0, b.length);
         }
     }
 
-    private static byte[] answer(int status, String text) {
+    static byte[] answer(int status, String text) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         put(o, utf(String.valueOf(status)), utf(text));
         return o.toByteArray();
@@ -334,6 +355,7 @@ public final class Build {
     private static String line(String s) { return s.replaceAll("[\\r\\n]+", " ").trim(); }
 
     public static byte[] run(boolean en, String user, String[] args, Map<String, byte[]> files, Map<String, byte[]> library) throws Exception {
+        if (args.length > 0 && Jdk.MODES.contains(args[0])) return Jdk.run(en, args, files, library);
         Build b = new Build(en, library);
         if (args.length == 0) return answer(2, b.m("uso: shield-compiler <pasta do projeto>\n", "usage: shield-compiler <project folder>\n"));
         String dir = args[0].replaceAll("(?<=.)/+$", "");

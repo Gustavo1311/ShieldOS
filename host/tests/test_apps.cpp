@@ -197,6 +197,27 @@ int main(int argc, char **argv) {
     sh("shield-compiler nada; echo R=$?");
     check(has("R=1") && has("Main.java"), "missing project");
 
+    // javac, java and jar, like the ones of the JDK (package java, program sxjava)
+    sh("mkdir -p jdk/src/demo; echo 'package demo; public class Hello { public static void main(String[] a) { System.out.println(\"Ola \" + String.join(\",\", a) + \" \" + Util.twice(21)); } }' > jdk/src/demo/Hello.java; "
+       "echo 'package demo; class Util { static int twice(int x) { return x * 2; } }' > jdk/src/demo/Util.java");
+    check(sh("cd jdk && javac -d classes src/demo/Hello.java src/demo/Util.java 2>&1") == 0 && call({"exists", "/home/ana/jdk/classes/demo/Hello.class"}) == 0 &&
+              call({"exists", "/home/ana/jdk/classes/demo/Util.class"}) == 0, "javac writes the .class files by package");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+    check(sh("cd jdk && java -cp classes demo.Hello a b") == 0 && has("Ola a,b 42"), "java runs a class of a package with its arguments");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+    check(sh("cd jdk && jar cfe app.jar demo.Hello -C classes . && jar tf app.jar") == 0 && has("demo/Hello.class") && has("META-INF/MANIFEST.MF"), "jar creates and lists a .jar");
+    check(sh("cd jdk && java -jar app.jar x") == 0 && has("Ola x 42"), "java -jar runs the Main-Class of the .jar");
+    check(sh("cd jdk && echo 'import demo.Hello; public class Use { public static void main(String[] a) { Hello.main(new String[] {\"uso\"}); } }' > Use.java && javac -cp app.jar Use.java 2>&1 && java -cp .:app.jar Use") == 0 &&
+              has("Ola uso 42"), "javac and java with a .jar in the classpath");
+    check(sh("cd jdk && echo 'import java.util.*; public class Eco { public static void main(String[] a) { Scanner s = new Scanner(System.in); System.out.println(\"eco:\" + s.nextLine().toUpperCase()); } }' > Eco.java && javac Eco.java 2>&1 && echo oi | java Eco") == 0 &&
+              has("eco:OI"), "java reads the standard input");
+    sh("cd jdk && echo 'public class Bad { void f() { int x = y; } }' > Bad.java; javac Bad.java 2>&1; echo R=$?");
+    check(has("R=1") && has("Bad.java, linha 1, coluna 39") && call({"exists", "/home/ana/jdk/Bad.class"}) != 0, "javac shows the error and its place, and writes nothing");
+    sh("cd jdk && java demo.Nada 2>&1; echo R=$?");
+    check(has("R=1") && has("demo.Nada"), "java says when the main class does not exist");
+    check(sh("cd jdk && mkdir -p x && cd x && jar xf ../app.jar && ls demo") == 0 && has("Hello.class"), "jar extracts");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+
     // installs and uses the app as a person would
     check(root_("spi trust /home/ana/.spi/signing.pub && spi install /home/ana/counter/build/app-counter.spi") == 0, "installs the app");
     call({"apps"});

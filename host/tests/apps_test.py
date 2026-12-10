@@ -95,7 +95,7 @@ open(f"{work}/dex/shield-security.dex", "w").write("modulo")  # a part of the sy
 import gzip, platform
 arch = {"aarch64": "arm64", "arm64": "arm64"}.get(platform.machine(), "arm" if platform.machine().startswith("arm") else "x64")
 os.makedirs(f"{work}/dex/native/{arch}")
-for l in ("sxweb", "sxgl"):
+for l in ("sxweb", "sxgl", "sxjava"):
     open(f"{work}/dex/native/{arch}/{l}.so.gz", "wb").write(gzip.compress(open(f"{build}/programs/{l}.so", "rb").read(), 1, mtime=0))
 with zipfile.ZipFile(jar, "w") as z:
     for f in os.listdir(f"{work}/cls"): z.write(f"{work}/cls/{f}", f)

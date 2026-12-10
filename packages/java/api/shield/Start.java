@@ -87,7 +87,7 @@ public final class Start {
             System.setOut(new PrintStream(new Out(1), false, "UTF-8"));
             System.setErr(new PrintStream(new Out(2), false, "UTF-8"));
             System.setIn(new In());
-            Class<?> c = Class.forName("Main", true, Start.class.getClassLoader());
+            Class<?> c = Class.forName(main(), true, Start.class.getClassLoader());
             if (App.class.isAssignableFrom(c)) {
                 java.lang.reflect.Constructor<?> k = c.getDeclaredConstructor();
                 k.setAccessible(true);
@@ -106,6 +106,17 @@ public final class Start {
             status = 1;
         }
         Shield.exit(status);
+    }
+
+    /** The class to run: Main, or the one the java command chose (shield.Launch, made by it). */
+    private static String main() {
+        try {
+            java.lang.reflect.Field f = Class.forName("shield.Launch", true, Start.class.getClassLoader()).getDeclaredField("MAIN");
+            f.setAccessible(true);
+            return (String) f.get(null);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return "Main";
+        }
     }
 
     private static String explain(Throwable e) {
