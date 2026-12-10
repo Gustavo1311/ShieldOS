@@ -1,0 +1,38 @@
+name: Test Shield OS
+
+# Builds Shield OS for a Linux computer and runs the kernel, userland and package tests.
+# The APK and the published system are built by the Shield App repository, which uses this one as a submodule.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Libraries downloaded by previous builds
+        uses: actions/cache@v4
+        with:
+          path: build/*.jar
+          key: libraries-${{ hashFiles('tools/build_java.sh') }}
+
+      - name: Build and test (host)
+        run: |
+          sudo apt-get install -y zlib1g-dev > /dev/null
+          pip install -q --break-system-packages imageio-ffmpeg
+          cmake -S host -B build/host -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build/host -j"$(nproc)"
+          ctest --test-dir build/host --output-on-failure

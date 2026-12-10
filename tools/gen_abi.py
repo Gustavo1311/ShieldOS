@@ -7,7 +7,7 @@ package would call the wrong one. Usage: gen_abi.py [--check]
 """
 import os, re, sys
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "src", "main", "cpp", "kernel", "include", "shield")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kernel", "include", "shield")
 HEADERS = ["syscall.h", "window.h"]
 OUT = os.path.join(ROOT, "abi_fns.inc")
 

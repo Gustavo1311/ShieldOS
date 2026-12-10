@@ -17,7 +17,7 @@ JAVAP="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
 {
   (cd "${PARTS[0]}" && find . -name '*.class' ! -name 'BuildConfig.class' | sort | xargs "$JAVAP" -protected -constants)
   "$JAVAP" -protected -constants -cp "$CP" 'com.shield.app.R$drawable'
-  cat "$ROOT/app/src/main/cpp/userland/session.cpp" "$ROOT/app/src/main/cpp/userland/javavm.cpp"
+  cat "$ROOT/userland/session.cpp" "$ROOT/userland/javavm.cpp"
 } | sha256sum | cut -c1-64 > "$OUT/api"
 for dir in "$ROOT"/packages/*/src; do
   name="$(basename "$(dirname "$dir")")"

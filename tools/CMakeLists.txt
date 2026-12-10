@@ -5,7 +5,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(SHIELD_CPP ${CMAKE_CURRENT_LIST_DIR}/../app/src/main/cpp)
+set(SHIELD_CPP ${CMAKE_CURRENT_LIST_DIR}/..)
 set(SHIELD_CRYPTO
     ${SHIELD_CPP}/kernel/crypto/sha.c
     ${SHIELD_CPP}/kernel/crypto/chacha20poly1305.c

@@ -8,7 +8,7 @@
 #include "shield/abi.h"
 #include "hostfs.h"
 #include "zipfile.h"
-#include "../app/src/main/cpp/userland/spi_format.h"
+#include "../userland/spi_format.h"
 #include <map>
 #include <set>
 
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
 #define CMD(n, f, d, h)                                                                          \
     add_file(std::string(d) + "/" + n, std::string("#!native ") + n + "\n# Shield OS: programa nativo embutido no nucleo\n", 0755); \
     ncmd++;
-#include "../app/src/main/cpp/userland/commands.def"
+#include "../userland/commands.def"
 #undef CMD
 
     // 4. official key

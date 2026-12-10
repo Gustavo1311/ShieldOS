@@ -2,7 +2,7 @@
 """Lists the texts of the commands (C++) that go through translation.
 Usage: i18n_native.py   prints the ones missing from userland/i18n_en.inc and fails if there are any"""
 import os, re, sys
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app/src/main/cpp/userland")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "userland")
 MACROS = dict(re.findall(r'#define (C_\w+) "([^"]*)"', open(f"{ROOT}/ulib.h").read()))
 LIT = r'(?:"(?:[^"\\]|\\.)*"|C_[A-Z]+)'
 CALLS = re.compile(r'(?:u::(?:out|err|fmt|tr|ask|read_password|confirm|fdprintf|write_str)|\bprompt|need_root|power)\(')

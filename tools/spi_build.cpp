@@ -6,7 +6,7 @@
 //
 // <dir> contains "manifest" (key=value) and "root/" (tree installed from /).
 #include "hostfs.h"
-#include "../app/src/main/cpp/userland/spi_format.h"
+#include "../userland/spi_format.h"
 
 extern "C" {
 #include "shield/crypto.h"
