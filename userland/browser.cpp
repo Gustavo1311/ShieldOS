@@ -87,12 +87,14 @@ struct Store {
 const size_t MAX_SHORTCUTS = 4, MAX_FAVORITES = 200, MAX_HISTORY = 500;
 
 struct Shortcut {
-    const char *name, *url, *color, *letter;
+    const char *name, *url, *color, *letter, *icon;
 };
-// the fixed ones: a colored circle with an initial (not the logos of the brands)
-const Shortcut DEFAULT_SHORTCUTS[] = {{"Instagram", "https://www.instagram.com/", "#D62976", "I"},
-                                      {"Facebook", "https://www.facebook.com/", "#1877F2", "f"},
-                                      {"DuckDuckGo", "https://html.duckduckgo.com/html/", "#DE5833", "D"}};
+// the fixed ones: the icon of the site, which comes with the package (the colored initial if it is missing)
+const char *ICONS = "/usr/share/veu/icones/";
+const Shortcut DEFAULT_SHORTCUTS[] = {{"Instagram", "https://www.instagram.com/", "#D62976", "I", "instagram.png"},
+                                      {"Facebook", "https://www.facebook.com/", "#1877F2", "f", "facebook.png"},
+                                      {"DuckDuckGo", "https://html.duckduckgo.com/html/", "#DE5833", "D", "duckduckgo.png"}};
+const size_t MAX_ICON = 512u << 10;
 
 // ---------------- trackers ----------------
 
@@ -343,6 +345,7 @@ public:
             next.u = u;
             std::string html = about(lower(u.opaque.empty() ? address.substr(6) : u.opaque));
             show_html(next, html);
+            if (preload_local()) relayout();
             return true;
         }
         if (!u.valid || (!u.http() && u.scheme != "file" && u.scheme != "data")) return fail(next, address, u::tr("Endereço inválido."));
@@ -699,7 +702,8 @@ public:
         return home();
     }
 
-    // the home page: a white page with the shortcuts in a centered grid of three columns, and + after them
+    // the home page: a white page with the shortcuts in a centered grid of three columns, and + after them.
+    // Each shortcut shows the icon of its site; without one, a colored circle with the initial.
     std::string home() {
         std::string h = "<title>Véu</title><style>"
                         "body{margin:0;background:#fff;font-family:sans-serif}"
@@ -707,15 +711,20 @@ public:
                         ".g td{width:92px;padding:10px 4px;text-align:center;vertical-align:top}"
                         ".g a{color:#202124;text-decoration:none;font-size:13px}"
                         ".c{display:inline-block;width:56px;height:56px;line-height:56px;border-radius:50%;color:#fff;font-size:26px;font-weight:bold;text-align:center}"
+                        ".i{width:56px;height:56px}"
                         ".p{background:#eceff1;color:#5f6368}"
                         ".e{text-align:center;margin-top:20px;font-size:13px}.e a{color:#5f6368}"
                         "</style><table class=g>";
         std::vector<std::string> cells;
-        auto cell = [&](const std::string &href, const std::string &color, const std::string &letter, const std::string &name, const std::string &cls) {
-            cells.push_back("<td><a href=\"" + esc(href) + "\"><span class=\"c" + cls + "\"" + (color.empty() ? "" : " style=\"background:" + color + "\"") + ">" +
-                            esc(letter) + "</span><br>" + esc(name) + "</a></td>");
+        auto cell = [&](const std::string &href, const std::string &color, const std::string &letter, const std::string &name, const std::string &cls, const std::string &icon) {
+            std::string mark = !icon.empty() ? "<img class=i src=\"" + esc("file://" + icon) + "\" alt=\"\">"
+                                             : "<span class=\"c" + cls + "\"" + (color.empty() ? "" : " style=\"background:" + color + "\"") + ">" + esc(letter) + "</span>";
+            cells.push_back("<td><a href=\"" + esc(href) + "\">" + mark + "<br>" + esc(name) + "</a></td>");
         };
-        for (auto &d : DEFAULT_SHORTCUTS) cell(d.url, d.color, d.letter, d.name, "");
+        for (auto &d : DEFAULT_SHORTCUTS) {
+            std::string icon = std::string(ICONS) + d.icon;
+            cell(d.url, d.color, d.letter, d.name, "", u::exists(icon) ? icon : "");
+        }
         auto mine = shortcuts();
         static const char *colors[] = {"#5E35B1", "#00897B", "#E53935", "#3949AB", "#F4511E", "#43A047", "#8E24AA", "#00ACC1"};
         for (auto &m : mine) {
@@ -728,10 +737,10 @@ public:
                 letter = m[0].substr(0, i);
                 if (letter.size() == 1) letter[0] = (char)toupper((unsigned char)letter[0]);
             }
-            std::string name = m[0].size() > 14 ? m[0].substr(0, 13) + "…" : m[0];
-            cell(m[1], colors[hash % 8], letter, name, "");
+            std::string name = m[0].size() > 14 ? m[0].substr(0, 13) + "…" : m[0], icon = icon_path(m[1]);
+            cell(m[1], colors[hash % 8], letter, name, "", !icon.empty() && u::exists(icon) ? icon : "");
         }
-        if (mine.size() < MAX_SHORTCUTS) cell("veu-atalho:novo", "", "+", u::tr("Adicionar"), " p");
+        if (mine.size() < MAX_SHORTCUTS) cell("veu-atalho:novo", "", "+", u::tr("Adicionar"), " p", "");
         for (size_t i = 0; i < cells.size(); i += 3) {
             h += "<tr>";
             for (size_t k = i; k < i + 3 && k < cells.size(); k++) h += cells[k];
@@ -740,6 +749,77 @@ public:
         h += "</table>";
         if (!mine.empty()) h += "<p class=e><a href=\"veu-atalho:editar\">" + esc(u::tr("Editar atalhos")) + "</a></p>";
         return h;
+    }
+
+    // where the icon of a shortcut of the person is kept ("" in the Terminal)
+    std::string icon_path(const std::string &url) const {
+        if (!store || !store->on) return "";
+        return store->dir + "/icones/" + u::sha256_hex(url).substr(0, 16) + ".img";
+    }
+
+    // the pictures of the internal pages (the icons of the shortcuts) load at once and without the network,
+    // but only from the system or from the person's own icons; a site can never reach these files
+    bool preload_local() {
+        if (page.first_party != "veu") return false;
+        bool any = false;
+        for (auto &kv : page.image_src) {
+            Picture &pic = page.pictures[kv.second];
+            if (pic.loaded || pic.failed) continue;
+            Url iu = parse_url(kv.second);
+            std::string path = url_decode(iu.path, false), data;
+            bool mine = store && store->on && u::starts_with(path, store->dir + "/icones/");
+            if (iu.scheme != "file" || path.find("..") != std::string::npos || !(u::starts_with(path, ICONS) || mine) || u::read_file(path, data) < 0 ||
+                data.size() > MAX_ICON || !decode_image(data, pic.img)) {
+                pic.failed = true;
+                continue;
+            }
+            pic.loaded = true;
+            pic.w = pic.img.w;
+            pic.h = pic.img.h;
+            pic.id = next_image++;
+            pic.img = downscale(pic.img, 192, 192);
+            any = true;
+        }
+        return any;
+    }
+
+    // the icon of a site, for its shortcut: a <link rel=icon> or apple-touch-icon in PNG, JPEG or GIF (the
+    // ones Véu draws), the largest first, or /apple-touch-icon.png. Through Tor, like every page. "" if none.
+    std::string fetch_icon(const Url &site) {
+        std::vector<std::pair<int, Url>> found;
+        Response r = get(site, true);
+        if (r.error.empty() && r.status == 200) {
+            auto doc = parse_html(r.body, r.header("content-type"));
+            Url base = r.url;
+            walk(doc->root, [&](Node *n) {
+                if (!n->is("link")) return true;
+                std::string rel = lower(n->get("rel")), type = lower(n->get("type"));
+                if (rel.find("icon") == std::string::npos || type.find("svg") != std::string::npos || type.find("x-icon") != std::string::npos ||
+                    type.find("webp") != std::string::npos)
+                    return true;
+                Url iu = parse_url(n->get("href"), &base);
+                std::string p = lower(iu.path);
+                if (!iu.valid || !iu.http() || u::ends_with(p, ".ico") || u::ends_with(p, ".svg") || u::ends_with(p, ".webp") || block.blocked(iu.host)) return true;
+                int size = atoi(n->get("sizes").c_str());
+                if (size <= 0) size = rel.find("apple-touch") != std::string::npos ? 180 : 16;
+                found.push_back({size > 512 ? 0 : size, iu});  // a huge picture is the last choice
+                return true;
+            });
+        }
+        std::stable_sort(found.begin(), found.end(), [](const std::pair<int, Url> &a, const std::pair<int, Url> &b) { return a.first > b.first; });
+        Url touch = r.error.empty() ? r.url : site;
+        touch.path = "/apple-touch-icon.png";
+        touch.query.clear();
+        touch.has_query = false;
+        touch.fragment.clear();
+        found.push_back({0, touch});
+        for (size_t i = 0; i < found.size() && i < 4; i++) {
+            if (cancelled && cancelled()) break;
+            Response ir = get(found[i].second, false);
+            Image img;
+            if (ir.error.empty() && ir.status == 200 && ir.body.size() <= MAX_ICON && decode_image(ir.body, img) && img.w >= 16 && img.h >= 16) return ir.body;
+        }
+        return "";
     }
 
     // the person's shortcuts: name and address, only valid ones, at most four
@@ -1011,10 +1091,6 @@ public:
         return o;
     }
 
-    std::string mode_label() const {
-        std::string m = page.u.onion() ? "🧅 .onion" : direct && !anon ? u::tr("⚠ Direto") : "🧅 Tor";
-        return anon ? std::string(u::tr("Anônima")) + "  ·  " + m : m;
-    }
 };
 
 // ================= the window =================
@@ -1037,6 +1113,20 @@ const char *const ICON_NEXT = "path:M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,
 const char *const ICON_MENU = "path:M3,18h18v-2H3v2zM3,13h18v-2H3v2zM3,6v2h18V6H3z";
 const char *const ICON_CLOSE = "path:M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z";
 const char *const ICON_PLUS = "path:M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+// the options of the menu
+const char *const ICON_STAR = "path:M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z";
+const char *const ICON_STAR_OUTLINE = "path:M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24zM12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z";
+const char *const ICON_BOOKMARKS = "path:M19,18l2,1V3c0,-1.1 -0.9,-2 -2,-2H8.99C7.89,1 7,1.9 7,3h10c1.1,0 2,0.9 2,2v13zM15,5H5c-1.1,0 -2,0.9 -2,2v16l7,-3 7,3V7c0,-1.1 -0.9,-2 -2,-2z";
+const char *const ICON_HISTORY = "path:M13,3c-4.97,0 -9,4.03 -9,9H1l3.89,3.89 0.07,0.14L9,12H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08V8H12z";
+const char *const ICON_RELOAD = "path:M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z";
+const char *const ICON_IMAGE = "path:M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z";
+const char *const ICON_CODE = "path:M9.4,16.6L4.8,12l4.6,-4.6L8,6l-6,6 6,6 1.4,-1.4zM14.6,16.6l4.6,-4.6 -4.6,-4.6L16,6l6,6 -6,6 -1.4,-1.4z";
+const char *const ICON_DIRECT = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM11,19.93c-3.95,-0.49 -7,-3.85 -7,-7.93 0,-0.62 0.08,-1.21 0.21,-1.79L9,15v1c0,1.1 0.9,2 2,2v1.93zM17.9,17.39c-0.26,-0.81 -1,-1.39 -1.9,-1.39h-1v-3c0,-0.55 -0.45,-1 -1,-1H8v-2h2c0.55,0 1,-0.45 1,-1V7h2c1.1,0 2,-0.9 2,-2v-0.41c2.93,1.19 5,4.06 5,7.41 0,2.08 -0.8,3.97 -2.1,5.39z";
+const char *const ICON_IDENTITY = "path:M12,6v3l4,-4 -4,-4v3c-4.42,0 -8,3.58 -8,8 0,1.57 0.46,3.03 1.24,4.26L6.7,14.8c-0.45,-0.83 -0.7,-1.79 -0.7,-2.8 0,-3.31 2.69,-6 6,-6zM18.76,7.74L17.3,9.2c0.44,0.84 0.7,1.79 0.7,2.8 0,3.31 -2.69,6 -6,6v-3l-4,4 4,4v-3c4.42,0 8,-3.58 8,-8 0,-1.57 -0.46,-3.03 -1.24,-4.26z";
+const char *const ICON_BLOCK = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69L5.69,16.9C4.63,15.55 4,13.85 4,12zM12,20c-1.85,0 -3.55,-0.63 -4.9,-1.69L18.31,7.1C19.37,8.45 20,10.15 20,12c0,4.42 -3.58,8 -8,8z";
+const char *const ICON_INFO = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z";
+// what the window understands (the "ui" event): 3 has lists with icons, the ⋮ button "more" and no title bar
+const int UI_COMPACT = 3;
 
 // another window of Véu (a tab), as the system lists them
 struct Tab {
@@ -1055,6 +1145,7 @@ struct Window {
     std::string screen;
     bool warn_direct = false, fav_editing = false, ask_close_all = false;
     bool tabs_anon = false;             // the kind of tabs the tab manager ("tabs" screen) shows
+    int ui = 0;                         // what the window understands, from its "ui" event
     std::vector<std::string> actions;   // requests to the system, sent once with the next frame
     std::vector<Tab> tabs_shown;        // the tabs on the screen, in order
     Node *editing = nullptr;
@@ -1111,7 +1202,7 @@ struct Window {
         // the bar at the top: search or address, and the state of the connection
         el("head", -1, "", "");
         el("row", -1, "", "");
-        el("input", ID_ADDRESS, u::tr("Pesquisar ou digitar endereço"), address);
+        el("input", ID_ADDRESS, b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço"), address);
         el("icon", ID_GO, u::tr("Pesquisar"), ICON_SEARCH);
         el("end", -1, "", "");
         if (!loading.empty()) {
@@ -1120,11 +1211,11 @@ struct Window {
             el("button", ID_STOP, u::tr("Parar"), "");
             el("end", -1, "", "");
         } else {
-            std::string status = b.mode_label();
-            if (!b.page.u.host.empty()) status += "  ·  " + b.page.u.host + (b.page.u.scheme == "https" || b.page.u.onion() ? "" : u::tr("  ·  sem criptografia"));
-            if (!b.page.blocked.empty()) status += u::fmt(u::tr("  ·  %zu bloqueados"), b.page.blocked.size());
-            if (b.page.scripts) status += "  ·  JS";
-            el("text", ID_STATUS, status, "");
+            // under the bar only a risk is shown; what was blocked and JavaScript are in the menu
+            std::string warn;
+            if (b.direct && !b.anon && !b.page.u.onion()) warn = u::tr("⚠ Conexão direta: os sites veem o seu endereço IP");
+            else if (b.page.u.scheme == "http" && !b.page.u.onion()) warn = u::tr("⚠ Sem criptografia: o que você vê e envia pode ser lido no caminho");
+            if (!warn.empty()) el("text", ID_STATUS, warn, "");
         }
         el("end", -1, "", "");
 
@@ -1176,16 +1267,25 @@ struct Window {
             return o;
         }
         if (screen == "menu") {
-            if (is_site()) el("item", ID_FAV_TOGGLE, favorite_index() >= 0 ? u::tr("★ Remover dos favoritos") : u::tr("☆ Adicionar aos favoritos"), "");
-            el("item", ID_FAVS, u::tr("Favoritos"), "");
-            el("item", ID_HISTORY, u::tr("Histórico"), "");
-            el("item", ID_RELOAD, u::tr("Recarregar"), "");
-            el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), "");
-            el("switch", ID_JS, u::tr("JavaScript neste site"), b.js_sites.count(b.page.first_party) || b.all_js ? "1" : "");
-            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), b.direct ? "1" : "");
-            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), "");
-            el("item", ID_BLOCKED, u::fmt(u::tr("Bloqueados nesta página: %zu"), b.page.blocked.size()), "");
-            el("item", ID_ABOUT, u::tr("Sobre o Véu"), "");
+            // a compact list with an icon for each option; older windows get the options alone
+            bool compact = ui >= UI_COMPACT;
+            auto icon = [&](const char *i) { return compact ? std::string(i) : std::string(); };
+            auto on = [&](bool v, const char *i) { return std::string(v ? "1" : "") + (compact ? std::string(" ") + i : std::string()); };
+            if (compact) el("list", -1, "", "");
+            if (is_site()) {
+                bool fav = favorite_index() >= 0;
+                el("item", ID_FAV_TOGGLE, fav ? u::tr("Remover dos favoritos") : u::tr("Adicionar aos favoritos"), icon(fav ? ICON_STAR : ICON_STAR_OUTLINE));
+            }
+            el("item", ID_FAVS, u::tr("Favoritos"), icon(ICON_BOOKMARKS));
+            el("item", ID_HISTORY, u::tr("Histórico"), icon(ICON_HISTORY));
+            el("item", ID_RELOAD, u::tr("Recarregar"), icon(ICON_RELOAD));
+            el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), icon(ICON_IMAGE));
+            el("switch", ID_JS, u::tr("JavaScript neste site"), on(b.js_sites.count(b.page.first_party) || b.all_js, ICON_CODE));
+            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), on(b.direct, ICON_DIRECT));
+            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), icon(ICON_IDENTITY));
+            el("item", ID_BLOCKED, u::fmt(u::tr("Bloqueados nesta página: %zu"), b.page.blocked.size()), icon(ICON_BLOCK));
+            el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
+            if (compact) el("end", -1, "", "");
             return o;
         }
         if (screen == "fav") {
@@ -1271,8 +1371,18 @@ struct Window {
                std::string(u::tr("Fechar todas")) + "\t" + u::tr("Cancelar"));
             ask_close_all = false;
         }
-        el("menu", ID_TAB_MENU, u::tr("Mais opções"), u::tr("Fechar todas as abas"));
-        el("choice", ID_TAB_KIND, u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Abas anônimas  %zu"), anon), tabs_anon ? "1 dark" : "0");
+        std::string kinds = u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Abas anônimas  %zu"), anon);
+        if (ui >= UI_COMPACT) {  // at the top: the two kinds and the ⋮ button, whose options open right below it
+            el("head", -1, "", "");
+            el("row", -1, "", "");
+            el("choice", ID_TAB_KIND, kinds, tabs_anon ? "1 dark" : "0");
+            el("more", ID_TAB_MENU, u::tr("Mais opções"), u::tr("Fechar todas as abas"));
+            el("end", -1, "", "");
+            el("end", -1, "", "");
+        } else {
+            el("menu", ID_TAB_MENU, u::tr("Mais opções"), u::tr("Fechar todas as abas"));
+            el("choice", ID_TAB_KIND, kinds, tabs_anon ? "1 dark" : "0");
+        }
         tabs_shown.clear();
         for (auto &t : all)
             if (t.anon == tabs_anon) tabs_shown.push_back(t);
@@ -1406,6 +1516,11 @@ struct Window {
         int r = store.write("atalhos", all);
         if (r < 0) b.notice = u::fmt(u::tr("Não foi possível salvar: %s"), u::strerr(r).c_str());
         screen.clear();
+        // the icon of the site, fetched once (Stop leaves the initial in its place)
+        std::string icon;
+        if (r >= 0) busy([&] { icon = b.fetch_icon(x); });
+        std::string path = b.icon_path(x.str());
+        if (!icon.empty() && !path.empty() && u::mkdir_p(u::dirname(path), 0700) >= 0) u::write_file(path, icon, false, 0600);
         if (b.page.url == HOME) b.load(HOME, "GET", "", false);
     }
 
@@ -1436,6 +1551,11 @@ struct Window {
             int id = atoi(f[2].substr(f[2].find(':') + 1).c_str());
             bool redraw = true;
             if (kind == "pause") continue;
+            if (kind == "ui") {  // what the window understands, said once when it opens
+                ui = atoi(val.c_str());
+                post();
+                continue;
+            }
             if (kind == "resume") {  // other tabs may have opened or closed meanwhile
                 post();
                 continue;
@@ -1597,8 +1717,12 @@ struct Window {
                     size_t i = (size_t)(id - ID_SC_DEL);
                     auto mine = b.shortcuts();
                     if (i < mine.size()) {
+                        std::string url = mine[i][1], icon = b.icon_path(url);
                         mine.erase(mine.begin() + (long)i);
                         store.write("atalhos", mine);
+                        bool other = false;  // the same site may have another shortcut
+                        for (auto &m : mine) other |= m[1] == url;
+                        if (!icon.empty() && !other) sys_unlink(icon.c_str());
                     }
                     if (mine.empty()) screen.clear();
                     if (b.page.url == HOME) b.load(HOME, "GET", "", false);

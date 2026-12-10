@@ -278,13 +278,14 @@ int main(int argc, char **argv) {
     check(!has("sxdemo"), "closing the 3D Demos window ends the program");
     // Véu: the browser draws its page (a list of things to draw), with fixed bars above and below it
     int vr = open("sxweb");
-    bool vok = vr == 0 && wait(std::string("page") + '\0') && frame.find("Tor") != std::string::npos;
+    // no line under the bar on the home page: only a risk would be shown there
+    bool vok = vr == 0 && wait(std::string("page") + '\0') && frame.find("🧅") == std::string::npos && frame.find("⚠") == std::string::npos;
     if (!vok) {
         std::string shown = frame.substr(0, 600);
         for (auto &ch : shown) if (ch == '\0') ch = '|';
         fprintf(stderr, "sxweb open=%d frame: %s\n", vr, shown.c_str());
     }
-    check(vok, "Véu opens its home page in Tor mode");
+    check(vok, "Véu opens its home page, with nothing under the bar");
     {
         auto in = [&](const std::string &a, const std::string &b2 = "", const std::string &c3 = "", const std::string &d4 = "") {
             std::string x = a + '\0' + b2;
@@ -315,6 +316,9 @@ int main(int argc, char **argv) {
             return end != std::string::npos && (frame.compare(end - 4, 4, ":off") == 0) == off;
         };
         check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && icon("3", "Pesquisar", false), "the bar at the top: search field and button");
+        check(frame.find("\nI\x1f") != std::string::npos || frame.find(std::string(1, '\0') + "I\x1f") != std::string::npos, "the shortcuts show the icons of the sites");
+        event("ui", -1, "3");  // a window that understands lists with icons and the ⋮ button
+        wait(std::string("page") + '\0');
         check(in("foot") && icon("4", "Voltar", true) && icon("5", "Avançar", true) && icon("7", "Menu", false) && in("count", "9", "Abas", "1"),
               "the bar at the bottom: back and forward (off), menu and the number of tabs");
         check(frame.find("\x1fInstagram\n") != std::string::npos && frame.find("\x1f" "Facebook\n") != std::string::npos && frame.find("\x1f" "DuckDuckGo\n") != std::string::npos &&
@@ -343,8 +347,11 @@ int main(int argc, char **argv) {
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
         tap("Menu");
-        check(wait("☆ Adicionar aos favoritos") && frame.find("Conexão direta (sem Tor)") != std::string::npos, "the menu: favorites, history and the privacy switches");
-        tap("☆ Adicionar aos favoritos");
+        check(wait("Adicionar aos favoritos") && frame.find("Conexão direta (sem Tor)") != std::string::npos, "the menu: favorites, history and the privacy switches");
+        check(in("list") && in("item", "26", "Adicionar aos favoritos", "path:M22,9.24") && in("item", "27", "Favoritos", "path:M19,18") &&
+                  frame.find(std::string("switch") + '\0' + "22" + '\0' + "Conexão direta (sem Tor)" + '\0' + " path:M12,2") != std::string::npos,
+              "the menu is a compact list with an icon for each option");
+        tap("Adicionar aos favoritos");
         check(wait("Adicionado aos favoritos"), "the page is added to the favorites");
         tap("Menu");
         wait("Favoritos");
@@ -374,8 +381,8 @@ int main(int argc, char **argv) {
         event("tap", 9, "");
         check(wait("Abas  2") && in("choice", "60") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
                   frame.find("window:" + std::to_string(first) + " current") != std::string::npos && frame.find("window:" + second) != std::string::npos &&
-                  in("fab", "61", "Nova aba") && in("menu", "62", "Mais opções", "Fechar todas as abas"),
-              "the tab manager: the two kinds, a tile for each tab (this one marked), + and the ⋮ menu");
+                  in("fab", "61", "Nova aba") && in("more", "62", "Mais opções", "Fechar todas as abas") && in("head"),
+              "the tab manager: the two kinds and ⋮ at the top, a tile for each tab (this one marked) and +");
         event("close", 3001, "");
         check(wait(std::string("action") + '\0' + "-1" + '\0' + "close " + second), "the X of another tab asks the system to close it");
         call({"win_close", second});
@@ -402,7 +409,7 @@ int main(int argc, char **argv) {
         int r = call({"win_open", "sxweb", "anon"});
         win = r == 0 ? strtoll(out.c_str(), nullptr, 10) : 0;
         seen = 0;
-        check(r == 0 && wait(std::string("mode") + '\0' + "-1" + '\0' + "dark") && frame.find("Anônima") != std::string::npos, "an anonymous tab has dark bars and says so");
+        check(r == 0 && wait(std::string("mode") + '\0' + "-1" + '\0' + "dark") && frame.find("Aba anônima") != std::string::npos, "an anonymous tab has dark bars and says so");
         appwin::send(win, std::string("1") + '\0' + "value" + '\0' + std::to_string(seen) + ":2" + '\0' + "file:///home/ana/p.html");
         appwin::send(win, std::string("2") + '\0' + "submit" + '\0' + std::to_string(seen) + ":2" + '\0' + "");
         wait("Olá");

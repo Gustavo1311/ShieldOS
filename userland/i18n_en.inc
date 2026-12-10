@@ -869,3 +869,8 @@
 {"%s: os arquivos passam do limite (8 MB cada, 32 MB no total).\n", "%s: the files are over the limit (8 MB each, 32 MB in all).\n"},
 {"java: opção desconhecida: %s\n", "java: unknown option: %s\n"},
 {"java: %s\n", "java: %s\n"},
+{"Aba anônima: pesquisar ou digitar endereço", "Anonymous tab: search or type an address"},
+{"⚠ Conexão direta: os sites veem o seu endereço IP", "⚠ Direct connection: sites see your IP address"},
+{"⚠ Sem criptografia: o que você vê e envia pode ser lido no caminho", "⚠ Not encrypted: what you see and send can be read on the way"},
+{"Remover dos favoritos", "Remove from favorites"},
+{"Adicionar aos favoritos", "Add to favorites"},

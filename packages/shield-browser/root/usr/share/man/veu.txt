@@ -29,23 +29,28 @@ O QUE ELE FAZ
                       o navegador, so aquela aba fecha.
 
 TELA
-  Topo                pesquise ou digite um endereco (Enter abre).
-  Inicio              atalhos para Instagram, Facebook e DuckDuckGo,
-                      e ate quatro seus com o botao +.
+  Topo                so a barra de pesquisa: pesquise ou digite um
+                      endereco (Enter abre). Embaixo dela so aparece
+                      um aviso de risco: conexao direta ou pagina
+                      sem criptografia.
+  Inicio              pagina branca com os atalhos para Instagram,
+                      Facebook e DuckDuckGo, e ate quatro seus com o
+                      botao +. Cada atalho mostra o icone do site; o
+                      de um atalho seu e buscado pelo Tor ao salvar.
   Barra de baixo      Voltar, Avancar, Menu e o gerenciador de abas.
 
 ABAS
   Gerenciador         uma previa de cada pagina, com X para fechar;
                       o botao + flutuante abre uma aba nova, e o
-                      botao de tres pontos fecha todas.
+                      botao de tres pontos, no topo, fecha todas.
   Abas anonimas       sempre pelo Tor, sem a conexao direta, e nao
                       gravam historico. Barras escuras.
 
 MENU
   Favoritos           adicionar a pagina, ver e remover.
   Historico           as paginas abertas, com Apagar historico.
-  Conexao direta      sem o Tor, depois de um aviso. A barra mostra
-                      o modo o tempo todo.
+  Conexao direta      sem o Tor, depois de um aviso. Embaixo da
+                      barra de pesquisa fica um aviso o tempo todo.
   Nova identidade     apaga cookies, historico e liberacoes de
                       JavaScript, fecha as outras abas e troca os
                       caminhos do Tor. Favoritos e atalhos ficam.
