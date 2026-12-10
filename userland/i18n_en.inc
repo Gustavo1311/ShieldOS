@@ -874,3 +874,7 @@
 {"⚠ Sem criptografia: o que você vê e envia pode ser lido no caminho", "⚠ Not encrypted: what you see and send can be read on the way"},
 {"Remover dos favoritos", "Remove from favorites"},
 {"Adicionar aos favoritos", "Add to favorites"},
+{"ontem", "yesterday"},
+{"Os seus favoritos e o histórico aparecem aqui.", "Your favorites and history show up here."},
+{"Nada nos favoritos nem no histórico.", "Nothing in favorites or history."},
+{"Início", "Home"},

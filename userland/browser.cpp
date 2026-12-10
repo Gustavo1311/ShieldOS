@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <ctime>
 #include <map>
 #include <memory>
@@ -757,6 +758,12 @@ public:
         return store->dir + "/icones/" + u::sha256_hex(url).substr(0, 16) + ".img";
     }
 
+    // where the icon of a site seen in a normal tab is kept, for the suggestions (an empty file: it has none)
+    std::string site_icon_path(const std::string &host) const {
+        if (!store || !store->on || host.empty()) return "";
+        return store->dir + "/icones/s-" + u::sha256_hex(host).substr(0, 16) + ".img";
+    }
+
     // the pictures of the internal pages (the icons of the shortcuts) load at once and without the network,
     // but only from the system or from the person's own icons; a site can never reach these files
     bool preload_local() {
@@ -785,12 +792,26 @@ public:
 
     // the icon of a site, for its shortcut: a <link rel=icon> or apple-touch-icon in PNG, JPEG or GIF (the
     // ones Véu draws), the largest first, or /apple-touch-icon.png. Through Tor, like every page. "" if none.
-    std::string fetch_icon(const Url &site) {
+    // With known, the page already open is read instead of being fetched again.
+    std::string fetch_icon(const Url &site, const Page *known = nullptr) {
         std::vector<std::pair<int, Url>> found;
-        Response r = get(site, true);
-        if (r.error.empty() && r.status == 200) {
-            auto doc = parse_html(r.body, r.header("content-type"));
-            Url base = r.url;
+        Response r;
+        std::unique_ptr<Document> fetched;
+        const Document *doc = nullptr;
+        Url base = site;
+        if (known && known->doc) {
+            doc = known->doc.get();
+            base = known->u;
+            r.url = known->u;
+        } else {
+            r = get(site, true);
+            if (r.error.empty() && r.status == 200) {
+                fetched = parse_html(r.body, r.header("content-type"));
+                doc = fetched.get();
+                base = r.url;
+            }
+        }
+        if (doc) {
             walk(doc->root, [&](Node *n) {
                 if (!n->is("link")) return true;
                 std::string rel = lower(n->get("rel")), type = lower(n->get("type"));
@@ -1096,11 +1117,11 @@ public:
 // ================= the window =================
 
 enum {
-    ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9,
+    ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9, ID_HOME = 10, ID_SHEET = 11,
     ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28,
     ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
     ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
-    ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000
+    ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
 const size_t MAX_TABS = 8;  // of each kind
@@ -1127,6 +1148,9 @@ const char *const ICON_BLOCK = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-
 const char *const ICON_INFO = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z";
 // what the window understands (the "ui" event): 3 has lists with icons, the ⋮ button "more" and no title bar
 const int UI_COMPACT = 3;
+// 4: the search bar with buttons inside ("pill"), the menu above the bottom bar ("sheet"), suggestions ("entry")
+const int UI_PILL = 4;
+const char *const ICON_HOME = "path:M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z";
 
 // another window of Véu (a tab), as the system lists them
 struct Tab {
@@ -1146,6 +1170,13 @@ struct Window {
     bool warn_direct = false, fav_editing = false, ask_close_all = false;
     bool tabs_anon = false;             // the kind of tabs the tab manager ("tabs" screen) shows
     int ui = 0;                         // what the window understands, from its "ui" event
+    bool focused = false;               // the search bar is being typed in: suggestions over the page
+    std::string query;                  // what was typed since then (the suggestions are filtered by it)
+    std::vector<std::string> suggested; // the addresses of the suggestions on the screen, in order
+    std::deque<std::string> stash;      // events that arrived while an icon was being fetched
+    std::deque<std::pair<std::string, int>> icon_queue;  // sites whose icon is still to be fetched, and attempts
+    std::set<std::string> icon_asked;   // sites already queued in this window
+    std::map<std::string, std::string> icon_specs;  // the icon of a site for the window, by host ("" none)
     std::vector<std::string> actions;   // requests to the system, sent once with the next frame
     std::vector<Tab> tabs_shown;        // the tabs on the screen, in order
     Node *editing = nullptr;
@@ -1177,8 +1208,114 @@ struct Window {
         if (b.anon || !store.on || !(p.u.http() || p.u.scheme == "file")) return;
         std::string title = p.doc && !p.doc->title.empty() ? trim(p.doc->title) : host_of(p.url);
         store.append("historico", {std::to_string((long long)time(nullptr)), title, p.url});
+        std::string path = b.site_icon_path(p.u.host);
+        if (p.u.http() && !path.empty() && !u::exists(path) && icon_asked.insert(p.u.host).second) icon_queue.push_back({p.url, 0});
         auto all = store.read("historico");
         if (all.size() > MAX_HISTORY + 50) store.write("historico", std::vector<std::vector<std::string>>(all.end() - MAX_HISTORY, all.end()));
+    }
+
+    // the icon of a site for a suggestion: the one of its shortcut, the one kept from a visit, or a globe
+    std::string site_icon(const std::string &url) {
+        Url x = parse_url(url);
+        if (!x.valid) return ICON_DIRECT;
+        auto f = icon_specs.find(x.host);
+        if (f != icon_specs.end()) return f->second.empty() ? std::string(ICON_DIRECT) : f->second;
+        std::string path, host = host_of(url);
+        for (auto &d : DEFAULT_SHORTCUTS)
+            if (host_of(d.url) == host) path = std::string(ICONS) + d.icon;
+        for (auto &m : b.shortcuts())
+            if (path.empty() && host_of(m[1]) == host) path = b.icon_path(m[1]);
+        std::string data, spec;
+        Image img;
+        if ((path.empty() || !u::exists(path)) && !b.anon) path = b.site_icon_path(x.host);
+        if (!path.empty() && u::read_file(path, data) >= 0 && !data.empty() && data.size() <= MAX_ICON && decode_image(data, img)) {
+            img = downscale(img, 32, 32);
+            std::string raw(img.rgba.begin(), img.rgba.end());
+            spec = "img:" + std::to_string(img.w) + "x" + std::to_string(img.h) + ":" + base64_encode(raw);
+        }
+        icon_specs[x.host] = spec;
+        return spec.empty() ? std::string(ICON_DIRECT) : spec;
+    }
+
+    // when, beside a suggestion: the hour today, "yesterday", or the day
+    static std::string when(const std::string &stamp) {
+        int64_t t = atoll(stamp.c_str()), now = time(nullptr);
+        if (t <= 0) return "";
+        std::string day = u::time_string(t, "%Y%m%d");
+        if (day == u::time_string(now, "%Y%m%d")) return u::time_string(t, "%H:%M");
+        if (day == u::time_string(now - 86400, "%Y%m%d")) return u::tr("ontem");
+        return u::time_string(t, "%d/%m");
+    }
+
+    // the suggestions while the search bar is being typed in: favorites, then history, filtered by what was typed
+    template <class El>
+    void suggestions(El &el) {
+        suggested.clear();
+        std::string q = lower(trim(query));
+        auto match = [&](const std::string &title, const std::string &url) { return q.empty() || lower(title).find(q) != std::string::npos || lower(url).find(q) != std::string::npos; };
+        el("list", -1, "", "gray");
+        bool any = false;
+        size_t n = 0;
+        for (auto &f : store.read("favoritos")) {
+            if (f.size() < 2 || !match(f[0], f[1]) || n >= 8) continue;
+            if (!n++) el("text", -1, u::tr("Favoritos"), "");
+            el("entry", ID_SUGGEST + (int)suggested.size(), clean_text(f[0]).substr(0, 200) + "\t" + f[1].substr(0, 300), (f.size() > 2 ? when(f[2]) : "") + "\t" + site_icon(f[1]));
+            suggested.push_back(f[1]);
+        }
+        any = n > 0;
+        auto hist = store.read("historico");
+        std::set<std::string> seen;
+        n = 0;
+        for (auto h = hist.rbegin(); h != hist.rend() && n < 30; ++h) {
+            if (h->size() < 3 || !seen.insert((*h)[2]).second || !match((*h)[1], (*h)[2])) continue;
+            if (!n++) el("text", -1, u::tr("Histórico"), "");
+            el("entry", ID_SUGGEST + (int)suggested.size(), clean_text((*h)[1]).substr(0, 200) + "\t" + (*h)[2].substr(0, 300), when((*h)[0]) + "\t" + site_icon((*h)[2]));
+            suggested.push_back((*h)[2]);
+        }
+        any |= n > 0;
+        if (!any) el("text", -1, q.empty() ? u::tr("Os seus favoritos e o histórico aparecem aqui.") : u::tr("Nada nos favoritos nem no histórico."), "");
+        el("end", -1, "", "");
+    }
+
+    // New identity: the icons kept from visits go with the history (the ones of shortcuts stay)
+    void forget_site_icons() {
+        icon_queue.clear();
+        icon_asked.clear();
+        icon_specs.clear();
+        if (!store.on) return;
+        std::string dir = store.dir + "/icones";
+        std::vector<kdirent_t> all;
+        if (u::list_dir(dir, all) < 0) return;
+        for (auto &d : all) {
+            std::string n = d.name;
+            if (u::starts_with(n, "s-") && u::ends_with(n, ".img")) sys_unlink((dir + "/" + n).c_str());
+        }
+    }
+
+    // fetches the icon of one site seen, while nothing else happens; an event stops it and is handled next
+    void fetch_queued_icon() {
+        auto job = icon_queue.front();
+        icon_queue.pop_front();
+        Url x = parse_url(job.first);
+        std::string path = b.site_icon_path(x.host);
+        if (path.empty() || u::exists(path)) return;
+        bool stopped = false;
+        b.cancelled = [&] {
+            std::string e;
+            if (appwin::next(win, 0, e) > 0) {
+                stash.push_back(e);
+                stopped = true;
+            }
+            return stopped;
+        };
+        std::string icon = b.fetch_icon(x, b.page.u.host == x.host ? &b.page : nullptr);
+        b.cancelled = nullptr;
+        if (stopped && icon.empty()) {
+            if (job.second < 2) icon_queue.push_back({job.first, job.second + 1});
+            return;
+        }
+        if (u::mkdir_p(u::dirname(path), 0700) >= 0) u::write_file(path, icon, false, 0600);
+        icon_specs.erase(x.host);
     }
 
     std::string frame(const std::string &loading = "") {
@@ -1188,7 +1325,7 @@ struct Window {
             o += '\0';
         };
         auto el = [&](const char *type, int id, const std::string &text, const std::string &extra) { add(type), add(std::to_string(id)), add(text), add(extra); };
-        bool over = editing || !screen.empty() || warn_direct;
+        bool over = editing || !screen.empty() || warn_direct || focused;
         add(std::to_string(ack));
         add((over ? std::string("Véu") : page_title().empty() ? std::string("Véu") : page_title()).substr(0, 120));
         add(over || !loading.empty() || !b.back_list.empty() ? "" : "1");  // back goes back in the page or closes a screen
@@ -1201,10 +1338,21 @@ struct Window {
 
         // the bar at the top: search or address, and the state of the connection
         el("head", -1, "", "");
-        el("row", -1, "", "");
-        el("input", ID_ADDRESS, b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço"), address);
-        el("icon", ID_GO, u::tr("Pesquisar"), ICON_SEARCH);
-        el("end", -1, "", "");
+        std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
+        if (ui >= UI_PILL) {
+            // the search bar, with the star and reload inside it on a site (not while typing)
+            bool tools = is_site() && !focused && loading.empty() && screen.empty() && !editing && !warn_direct;
+            bool fav = tools && favorite_index() >= 0;
+            el("pill", -1, "", "");
+            if (tools) el("icon", ID_FAV_TOGGLE, fav ? u::tr("Remover dos favoritos") : u::tr("Adicionar aos favoritos"), fav ? ICON_STAR : ICON_STAR_OUTLINE);
+            el("input", ID_ADDRESS, hint, address);
+            if (tools) el("icon", ID_RELOAD, u::tr("Recarregar"), ICON_RELOAD);
+            el("end", -1, "", "");
+        } else {
+            el("row", -1, "", "");
+            el("input", ID_ADDRESS, hint, address);
+            el("end", -1, "", "");
+        }
         if (!loading.empty()) {
             el("row", -1, "", "");
             el("text", ID_STATUS, loading, "");
@@ -1223,6 +1371,7 @@ struct Window {
         el("foot", -1, "", "");
         el("icon", ID_BACK, u::tr("Voltar"), std::string(ICON_BACK) + (b.back_list.empty() ? ":off" : ""));
         el("icon", ID_FORWARD, u::tr("Avançar"), std::string(ICON_NEXT) + (b.forward_list.empty() ? ":off" : ""));
+        el("icon", ID_HOME, u::tr("Início"), std::string(ICON_HOME) + (b.page.url == HOME && screen.empty() && !focused ? ":off" : ""));
         el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? ICON_CLOSE : ICON_MENU);
         size_t mine = 0;
         for (auto &t : tabs()) mine += t.anon == b.anon;
@@ -1266,7 +1415,11 @@ struct Window {
             el("end", -1, "", "");
             return o;
         }
-        if (screen == "menu") {
+        if (focused && ui >= UI_PILL) {
+            suggestions(el);
+            return o;
+        }
+        auto menu = [&] {
             // a compact list with an icon for each option; older windows get the options alone
             bool compact = ui >= UI_COMPACT;
             auto icon = [&](const char *i) { return compact ? std::string(i) : std::string(); };
@@ -1286,6 +1439,9 @@ struct Window {
             el("item", ID_BLOCKED, u::fmt(u::tr("Bloqueados nesta página: %zu"), b.page.blocked.size()), icon(ICON_BLOCK));
             el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
             if (compact) el("end", -1, "", "");
+        };
+        if (screen == "menu" && ui < UI_PILL) {
+            menu();
             return o;
         }
         if (screen == "fav") {
@@ -1344,6 +1500,11 @@ struct Window {
             budget -= p.img.rgba.size();
             std::string raw(p.img.rgba.begin(), p.img.rgba.end());
             el("pageimg", p.id, std::to_string(p.img.w) + "x" + std::to_string(p.img.h), base64_encode(raw));
+        }
+        if (screen == "menu") {  // over the page, right above the bottom bar
+            el("sheet", ID_SHEET, u::tr("Menu"), "");
+            menu();
+            el("end", -1, "", "");
         }
         return o;
     }
@@ -1541,9 +1702,16 @@ struct Window {
                 if (next >= 0) wait = std::max(10L, std::min(wait, next));
                 if (b.changed && screen.empty()) post();
             }
-            int r = appwin::next(win, (int)wait, e);
+            int r = 1;
+            if (!stash.empty()) {
+                e = stash.front();
+                stash.pop_front();
+            } else r = appwin::next(win, (int)wait, e);
             if (r < 0) break;
-            if (r == 0) continue;
+            if (r == 0) {
+                if (!icon_queue.empty() && !focused) fetch_queued_icon();
+                continue;
+            }
             auto f = u::split(e, '\0', false);
             f.resize(4);
             ack = atoi(f[0].c_str());
@@ -1551,6 +1719,16 @@ struct Window {
             int id = atoi(f[2].substr(f[2].find(':') + 1).c_str());
             bool redraw = true;
             if (kind == "pause") continue;
+            if (kind == "focus" && id == ID_ADDRESS) {  // the search bar: suggestions while it is typed in
+                bool now = val == "1" && ui >= UI_PILL;
+                if (now == focused) continue;
+                focused = now;
+                query.clear();
+                if (focused) screen.clear(), editing = nullptr, warn_direct = false;
+                else address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
+                post();
+                continue;
+            }
             if (kind == "ui") {  // what the window understands, said once when it opens
                 ui = atoi(val.c_str());
                 post();
@@ -1612,15 +1790,24 @@ struct Window {
             } else if (kind == "need") {
                 for (auto &s : u::split(val, ',')) acked.erase(atoi(s.c_str()));
             } else if (kind == "back") {
-                if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
+                if (focused) {
+                    focused = false;
+                    actions.push_back("blur");
+                    address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
+                } else if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
                 else busy([&] { b.history(-1); });
             } else if (kind == "submit") {
-                if (id == ID_ADDRESS) navigate(address);
-                else if (id == ID_SC_URL || id == ID_SC_NAME) save_shortcut();
+                if (id == ID_ADDRESS) {
+                    focused = false;
+                    navigate(address);
+                } else if (id == ID_SC_URL || id == ID_SC_NAME) save_shortcut();
                 else redraw = false;
             } else if (kind == "value") {
                 redraw = false;  // the window already shows what was typed
-                if (id == ID_ADDRESS) address = val;
+                if (id == ID_ADDRESS) {
+                    address = val;
+                    if (focused) query = val, redraw = true;  // the suggestions follow what is typed
+                }
                 else if (id == ID_FIELD) edit_value = val;
                 else if (id == ID_SC_NAME) sc_name = val;
                 else if (id == ID_SC_URL) sc_url = val;
@@ -1652,6 +1839,20 @@ struct Window {
                         edit_value = field->value;
                     }
                 } else if (id == ID_GO) navigate(address);
+                else if (id >= ID_SUGGEST && id < ID_SUGGEST + 100) {
+                    size_t i = (size_t)(id - ID_SUGGEST);
+                    focused = false;
+                    if (i < suggested.size()) {
+                        actions.push_back("blur");
+                        std::string to = suggested[i];
+                        screen.clear();
+                        busy([&] { b.go(to); });
+                    }
+                } else if (id == ID_SHEET) screen.clear();
+                else if (id == ID_HOME) {
+                    screen.clear(), editing = nullptr, warn_direct = false;
+                    if (b.page.url != HOME) busy([&] { b.go(HOME); });
+                }
                 else if (id == ID_TABS) {
                     screen = "tabs";
                     tabs_anon = b.anon;
@@ -1688,7 +1889,7 @@ struct Window {
                         b.notice = u::tr("Removido dos favoritos.");
                     } else if (favs.size() >= MAX_FAVORITES) b.notice = u::tr("Os favoritos estão cheios (200).");
                     else {
-                        favs.push_back({page_title(), b.page.url});
+                        favs.push_back({page_title(), b.page.url, std::to_string((long long)time(nullptr))});
                         b.notice = u::tr("Adicionado aos favoritos.");
                     }
                     int r2 = store.write("favoritos", favs);
@@ -1705,7 +1906,7 @@ struct Window {
                         if (i < favs.size()) favs.erase(favs.begin() + (long)i);
                         store.write("favoritos", favs);
                     }
-                } else if (id >= ID_HIST_ITEM) open_listed((size_t)(id - ID_HIST_ITEM), 2);
+                } else if (id >= ID_HIST_ITEM && id < ID_SUGGEST) open_listed((size_t)(id - ID_HIST_ITEM), 2);
                 else if (id == ID_HIST_CLEAR) {
                     store.write("historico", {});
                     b.notice = u::tr("Histórico apagado.");
@@ -1730,6 +1931,7 @@ struct Window {
                     screen.clear();
                     b.new_identity();
                     store.write("historico", {});
+                    forget_site_icons();
                     b.load(HOME);
                     address = "";
                     acked.clear();

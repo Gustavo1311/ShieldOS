@@ -315,12 +315,15 @@ int main(int argc, char **argv) {
             size_t end = frame.find('\0', at + 6 + id.size() + label.size() + 1);
             return end != std::string::npos && (frame.compare(end - 4, 4, ":off") == 0) == off;
         };
-        check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && icon("3", "Pesquisar", false), "the bar at the top: search field and button");
+        check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && frame.find("Pesquisar" + std::string(1, '\0') + "path:") == std::string::npos,
+              "the bar at the top: only the search field (Enter opens)");
         check(frame.find("\nI\x1f") != std::string::npos || frame.find(std::string(1, '\0') + "I\x1f") != std::string::npos, "the shortcuts show the icons of the sites");
-        event("ui", -1, "3");  // a window that understands lists with icons and the ⋮ button
-        wait(std::string("page") + '\0');
-        check(in("foot") && icon("4", "Voltar", true) && icon("5", "Avançar", true) && icon("7", "Menu", false) && in("count", "9", "Abas", "1"),
-              "the bar at the bottom: back and forward (off), menu and the number of tabs");
+        event("ui", -1, "4");  // a window that understands the search bar with buttons, the menu above the bar and suggestions
+        wait(std::string("pill") + '\0');
+        check(in("pill") && in("foot") && icon("4", "Voltar", true) && icon("5", "Avançar", true) && icon("10", "Início", true) && icon("7", "Menu", false) &&
+                  in("count", "9", "Abas", "1"),
+              "the bar at the bottom: back, forward and home (off), menu and the number of tabs");
+        check(frame.find(std::string("icon") + '\0' + "26") == std::string::npos, "no star in the search bar on the home page");
         check(frame.find("\x1fInstagram\n") != std::string::npos && frame.find("\x1f" "Facebook\n") != std::string::npos && frame.find("\x1f" "DuckDuckGo\n") != std::string::npos &&
                   frame.find("\x1f+\n") != std::string::npos,
               "the home page has the Instagram, Facebook and DuckDuckGo shortcuts and the + button");
@@ -343,16 +346,44 @@ int main(int argc, char **argv) {
         call({"write", "/data/user/ana/shield-browser/historico", ""});
         event("value", 2, "file:///home/ana/p.html");
         event("submit", 2, "file:///home/ana/p.html");
-        check(wait("Olá") && icon("4", "Voltar", false), "Enter in the bar opens the page, and Back turns on");
+        check(wait("Olá") && icon("4", "Voltar", false) && icon("10", "Início", false), "Enter in the bar opens the page, and Back and Home turn on");
+        check(icon("26", "Adicionar aos favoritos", false) && icon("6", "Recarregar", false) &&
+                  frame.find(std::string("icon") + '\0' + "26") < frame.find(std::string("input") + '\0' + "2") &&
+                  frame.find(std::string("input") + '\0' + "2") < frame.find(std::string("icon") + '\0' + "6"),
+              "on a page the search bar has the star at the start and reload at the end");
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
         tap("Menu");
-        check(wait("Adicionar aos favoritos") && frame.find("Conexão direta (sem Tor)") != std::string::npos, "the menu: favorites, history and the privacy switches");
+        check(wait("Conexão direta (sem Tor)") && frame.find("Adicionar aos favoritos") != std::string::npos, "the menu: favorites, history and the privacy switches");
+        check(in("sheet", "11") && frame.find(std::string("page") + '\0' + "1" + '\0') < frame.find(std::string("sheet") + '\0'),
+              "the menu opens over the page, above the bottom bar");
         check(in("list") && in("item", "26", "Adicionar aos favoritos", "path:M22,9.24") && in("item", "27", "Favoritos", "path:M19,18") &&
                   frame.find(std::string("switch") + '\0' + "22" + '\0' + "Conexão direta (sem Tor)" + '\0' + " path:M12,2") != std::string::npos,
               "the menu is a compact list with an icon for each option");
-        tap("Adicionar aos favoritos");
-        check(wait("Adicionado aos favoritos"), "the page is added to the favorites");
+        event("tap", 11, "");  // a tap outside the menu closes it
+        check(wait(std::string("Olá")) && frame.find(std::string("sheet") + '\0') == std::string::npos, "a tap outside the menu closes it");
+        event("tap", 26, "");  // the star in the search bar
+        check(wait("Adicionado aos favoritos") && icon("26", "Remover dos favoritos", false), "the star in the search bar adds the page to the favorites");
+        call({"read", "/data/user/ana/shield-browser/favoritos"});
+        check(has("Teste\tfile:///home/ana/p.html\t"), "the favorite keeps when it was added");
+        event("focus", 2, "1");
+        std::string entry = std::string("entry") + '\0' + "7000" + '\0' + "Teste\tfile:///home/ana/p.html" + '\0';
+        check(wait(entry) && in("list", "-1", "", "gray") && frame.find("Favoritos") != std::string::npos && frame.find("Histórico") != std::string::npos &&
+                  frame.find(std::string("page") + '\0' + "1" + '\0') == std::string::npos && frame.find(std::string("icon") + '\0' + "26") == std::string::npos,
+              "typing in the search bar shows the favorites and the history over the page");
+        size_t e0 = frame.find(entry) + entry.size();
+        check(frame.compare(e0, 1, "\t") != 0 && frame.find('\t', e0) != std::string::npos, "each suggestion has the time beside it");
+        event("value", 2, "nada-assim");
+        check(wait("Nada nos favoritos nem no histórico."), "the suggestions follow what is typed");
+        event("value", 2, "teste");
+        wait(entry);
+        event("tap", 7000, "");
+        bool blurred = wait(std::string("action") + '\0' + "-1" + '\0' + "blur");
+        check(blurred && (frame.find("Olá") != std::string::npos || wait("Olá")) && in("pill"), "a suggestion opens its page and closes the keyboard");
+        event("tap", 10, "");
+        check(wait(std::string("\x1fInstagram\n")) && icon("10", "Início", true), "the home button goes back to the home page");
+        event("tap", 4, "");
+        wait("Olá");
         tap("Menu");
         wait("Favoritos");
         tap("Favoritos");

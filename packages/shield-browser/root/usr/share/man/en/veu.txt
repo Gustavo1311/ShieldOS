@@ -30,15 +30,23 @@ WHAT IT DOES
 
 SCREEN
   Top                 only the search bar: search or type an address
-                      (Enter opens it). Under it only a risk shows
-                      up: direct connection or a page that is not
-                      encrypted.
+                      (Enter opens it). On a page, the star at the
+                      start of the bar saves it to the favorites and
+                      the button at the end reloads it. Under it only
+                      a risk shows up: direct connection or a page
+                      that is not encrypted.
+  Suggestions         tapping the bar shows the favorites and the
+                      history on a gray background, with the icon of
+                      the site, its name, address and time; what you
+                      type filters the list.
   Home                a white page with shortcuts to Instagram,
                       Facebook and DuckDuckGo, and up to four of your
                       own with the + button. Each shortcut shows the
                       icon of its site; the icon of one of yours is
                       fetched through Tor when you save it.
-  Bottom bar          Back, Forward, Menu and the tab manager.
+  Bottom bar          Back, Forward, Home (the home page), Menu and
+                      the tab manager. The menu opens right above
+                      the bar.
 
 TABS
   Tab manager         a preview of each page, with X to close it; the

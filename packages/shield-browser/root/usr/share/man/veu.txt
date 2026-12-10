@@ -30,14 +30,22 @@ O QUE ELE FAZ
 
 TELA
   Topo                so a barra de pesquisa: pesquise ou digite um
-                      endereco (Enter abre). Embaixo dela so aparece
+                      endereco (Enter abre). Numa pagina, a estrela
+                      no comeco da barra salva nos favoritos e o
+                      botao no fim recarrega. Embaixo dela so aparece
                       um aviso de risco: conexao direta ou pagina
                       sem criptografia.
+  Sugestoes           ao tocar na barra, um fundo cinza mostra os
+                      favoritos e o historico, com o icone do site,
+                      o nome, o endereco e a hora; o que voce digita
+                      filtra a lista.
   Inicio              pagina branca com os atalhos para Instagram,
                       Facebook e DuckDuckGo, e ate quatro seus com o
                       botao +. Cada atalho mostra o icone do site; o
                       de um atalho seu e buscado pelo Tor ao salvar.
-  Barra de baixo      Voltar, Avancar, Menu e o gerenciador de abas.
+  Barra de baixo      Voltar, Avancar, Inicio (a pagina inicial),
+                      Menu e o gerenciador de abas. O menu abre
+                      logo acima da barra.
 
 ABAS
   Gerenciador         uma previa de cada pagina, com X para fechar;
