@@ -167,7 +167,8 @@ public abstract class App {
         if (e[1].equals("pause")) paused = true;
         else if (e[1].equals("resume")) paused = false;
         else if (e[1].equals("back")) back();
-        else {
+        else if (e[1].equals("tap") || e[1].equals("value")) {  // newer windows send events this version does not know
+            if (e[2].indexOf(':') < 0) return;
             int colon = e[2].indexOf(':'), old = seq - Integer.parseInt(e[2].substring(0, colon)), id = Integer.parseInt(e[2].substring(colon + 1));
             if (old < 0 || old >= drawn.size() || id < 0) return;
             List<Object> a = new ArrayList<>(drawn).get(old);
