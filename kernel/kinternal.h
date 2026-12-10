@@ -117,6 +117,7 @@ typedef struct {
     int halted;
     int gui;               /* graphical interface: init does not open the text login */
     prog_resolver_t resolver;
+    prog_binder_t binder;
     void (*shutdown_hook)(void);
     /* settings from /boot/kernel.cfg */
     uint32_t pbkdf2_iterations;
@@ -126,6 +127,9 @@ typedef struct {
 } kernel_t;
 
 extern kernel_t g_kernel;
+
+/* native.c: "#!shield-native library program" (a signed library of a package); -errno */
+int native_program(const char *spec, prog_main_t *entry);
 
 /* klog.c */
 void klog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

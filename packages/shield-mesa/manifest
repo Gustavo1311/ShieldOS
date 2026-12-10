@@ -1,9 +1,10 @@
 name=shield-mesa
-version=1.1.0
+version=1.2.0
 title=Shield GL
 author=Shield OS Team
 license=MIT
 description=Gráficos 3D feitos no processador, inspirados no Mesa 3D: os apps Demos 3D e Engrenagens e os manuais da biblioteca sgl
 relocatable=no
+native=sxgl
 title.en=Shield GL
 description.en=3D graphics drawn by the processor, inspired by Mesa 3D: the 3D Demos and Gears apps and the manuals of the sgl library

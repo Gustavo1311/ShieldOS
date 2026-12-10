@@ -100,6 +100,21 @@ int main(int argc, char **argv) {
     root_("cp /usr/lib/tor/libtor.sig /root/s; echo 00 > /usr/lib/tor/libtor.sig");
     check(sh("hdownload site.org/go -o t.bin") == 1 && has("assinatura") && call({"exists", "/home/ana/t.bin"}) != 0, "changed Tor is refused and nothing is downloaded");
     root_("cp /root/s /usr/lib/tor/libtor.sig");
+    // programs delivered as libraries of packages: only the code signed with the key of the APK runs
+#if defined(__aarch64__)
+    const std::string lib = "/usr/lib/native/sxgl-arm64";
+#elif defined(__arm__)
+    const std::string lib = "/usr/lib/native/sxgl-arm";
+#else
+    const std::string lib = "/usr/lib/native/sxgl-x64";
+#endif
+    check(sh("sxinfo") == 0 && has("sgl"), "sxinfo comes from the library of the shield-mesa package");
+    root_("cp " + lib + ".sig /root/n; echo 00 > " + lib + ".sig");
+    check(sh("sxdemo -h") != 0 && root_("grep native.reject /var/log/audit.log") == 0, "a library with a bad signature does not load");
+    root_("cp /root/n " + lib + ".sig; cp " + lib + ".so.gz /root/g; echo x >> " + lib + ".so.gz");
+    check(sh("sxdemo -h") != 0, "a changed library does not load");
+    root_("cp /root/g " + lib + ".so.gz");
+    check(sh("sxinfo") == 0, "the library loads again once it is the signed one");
     root_("privacy net off");
     check(sh("hdownload site.org/go -o t.bin") == 1 && has("privacidade"), "network switch");
     root_("privacy net on; fw remove bad.org; cat /var/log/audit.log");
@@ -117,10 +132,12 @@ int main(int argc, char **argv) {
     check(sh("spi update") == 0 && has("atualizado"), "update without root");
     check(host("cp " + pk + "packages.idx /tmp/idx.ok && printf x | dd of=" + pk + "packages.idx bs=1 seek=90 conv=notrunc 2>/dev/null") && sh("spi update") == 1 && has("assinatura"), "tampered list refused");
     check(host("cp " + base + "/old/packages/packages.idx " + pk) && sh("spi update") == 1 && has("mais antiga"), "older list refused");
-    check(host("cp " + base + "/new/packages/* " + pk) && sh("spi update") == 0 && has("versões novas: 1") , "update finds the new version");
+    check(host("cp " + base + "/new/packages/* " + pk) && sh("spi update") == 0 && has("versões novas: 2") , "update finds the new versions");
     check(sh("spi list") == 0 && has("[nova versão: 1.0.1]"), "list shows the new version");
     check(sh("spi upgrade") == 0 && sh("spi info hello-shield") == 0 && has("1.0.1") && sh("hello-shield") == 0, "upgrade without root");
     check(sh("spi upgrade") == 0 && has("tudo já está atualizado"), "nothing left to upgrade");
+    check(sh("spi info shield-mesa") == 0 && has("1.2.1") && sh("sxinfo") == 0 && has("sgl"), "a native program is updated by its package alone, on the same system");
+    check(root_("spi install futuro") != 0 && has("Shield App mais novo") && sh("ls /usr/share/doc/futuro.txt") != 0, "a package for a newer system is not installed");
     check(sh("spi remove hello-shield") == 3 && call({"exists", "/usr/bin/hello-shield"}) == 0, "program of the system cannot be removed without root");
     check(root_("spi remove shield-security") != 0 && call({"exists", "/usr/share/applications/shield-security.app"}) == 0, "parts of the system cannot be removed, not even by root");
     check(sh("spi install shield-utils --reinstall") == 3 && has("roda comandos"), "package with a script needs an administrator");
@@ -269,9 +286,16 @@ int main(int argc, char **argv) {
             event("tap", 1, std::to_string((int)x + 3) + " " + std::to_string((int)y - 6));
             return true;
         };
-        check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && in("icon", "3", "Pesquisar", "search"), "the bar at the top: search field and button");
-        check(in("foot") && in("icon", "4", "Voltar", "back:off") && in("icon", "5", "Avançar", "next:off") && in("icon", "7", "Menu", "menu") && in("tabs", "9", "Abas"),
-              "the bar at the bottom: back and forward (off), menu and tabs");
+        // icons come as SVG paths from the package; ":off" dims them
+        auto icon = [&](const std::string &id, const std::string &label, bool off) {
+            size_t at = frame.find(std::string("icon") + '\0' + id + '\0' + label + '\0' + "path:M");
+            if (at == std::string::npos) return false;
+            size_t end = frame.find('\0', at + 6 + id.size() + label.size() + 1);
+            return end != std::string::npos && (frame.compare(end - 4, 4, ":off") == 0) == off;
+        };
+        check(in("head") && in("input", "2", "Pesquisar ou digitar endereço") && icon("3", "Pesquisar", false), "the bar at the top: search field and button");
+        check(in("foot") && icon("4", "Voltar", true) && icon("5", "Avançar", true) && icon("7", "Menu", false) && in("count", "9", "Abas", "1"),
+              "the bar at the bottom: back and forward (off), menu and the number of tabs");
         check(frame.find("\x1fInstagram\n") != std::string::npos && frame.find("\x1f" "Facebook\n") != std::string::npos && frame.find("\x1f" "DuckDuckGo\n") != std::string::npos &&
                   frame.find("\x1f+\n") != std::string::npos,
               "the home page has the Instagram, Facebook and DuckDuckGo shortcuts and the + button");
@@ -294,7 +318,7 @@ int main(int argc, char **argv) {
         call({"write", "/data/user/ana/shield-browser/historico", ""});
         event("value", 2, "file:///home/ana/p.html");
         event("submit", 2, "file:///home/ana/p.html");
-        check(wait("Olá") && in("icon", "4", "Voltar", "back"), "Enter in the bar opens the page, and Back turns on");
+        check(wait("Olá") && icon("4", "Voltar", false), "Enter in the bar opens the page, and Back turns on");
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
         tap("Menu");
@@ -319,6 +343,34 @@ int main(int argc, char **argv) {
         bool fav_kept = has("Teste");
         call({"read", "/data/user/ana/shield-browser/atalhos"});
         check(empty_hist && fav_kept && has("gnu.org"), "new identity erases the history and keeps favorites and shortcuts");
+
+        // the tab manager is drawn by Véu itself: each tab is another window of the same program
+        int64_t first = win;
+        call({"win_open", "sxweb"});
+        std::string second = out;
+        event("resume", -1, "");
+        check(wait(std::string("count") + '\0' + "9" + '\0' + "Abas" + '\0' + "2"), "the tab button counts the other window");
+        event("tap", 9, "");
+        check(wait("Abas  2") && in("choice", "60") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
+                  frame.find("window:" + std::to_string(first) + " current") != std::string::npos && frame.find("window:" + second) != std::string::npos &&
+                  in("fab", "61", "Nova aba") && in("menu", "62", "Mais opções", "Fechar todas as abas"),
+              "the tab manager: the two kinds, a tile for each tab (this one marked), + and the ⋮ menu");
+        event("close", 3001, "");
+        check(wait(std::string("action") + '\0' + "-1" + '\0' + "close " + second), "the X of another tab asks the system to close it");
+        call({"win_close", second});
+        usleep(300000);
+        event("tap", 61, "");
+        check(wait(std::string("action") + '\0' + "-1" + '\0' + "open" + '\0'), "+ asks for a new tab");
+        event("tap", 9, "");
+        wait("Abas  1");
+        event("choice", 60, "1");
+        check(wait("Nenhuma aba anônima"), "the anonymous tabs, none yet");
+        event("choice", 60, "0");
+        wait("Abas  1");
+        event("menu", 62, "0");
+        check(wait(std::string("dialog") + '\0' + "63" + '\0' + "Fechar todas as abas?"), "⋮ > Fechar todas as abas asks first");
+        event("dialog", 63, "0");
+        check(wait(std::string("action") + '\0' + "-1" + '\0' + "close " + std::to_string(first)), "closing all tabs closes this one too");
     }
     call({"win_close", std::to_string(win)});
     usleep(300000);
@@ -337,7 +389,7 @@ int main(int argc, char **argv) {
         check(out.find("Teste") == std::string::npos, "an anonymous tab writes no history");
         tap("Menu");
         check(wait("Favoritos") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
-        check(call({"win_open", "counter", "anon"}) == -EINVAL, "only Véu opens anonymous windows");
+        check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
         call({"win_close", std::to_string(win)});
         usleep(300000);
     }

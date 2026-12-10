@@ -51,6 +51,11 @@ MENU
                       caminhos do Tor. Favoritos e atalhos ficam.
   Bloqueados          o que nao foi carregado na pagina.
 
+ATUALIZACOES
+  O Veu vem inteiro no pacote shield-browser, assinado pela chave do
+  Shield App: as versoes novas chegam pela Central de Atualizacoes
+  (spi upgrade), sem precisar de um app novo.
+
 O QUE ELE NAO FAZ
   Sites que dependem de JavaScript moderno podem nao funcionar.
   O Tor esconde o seu endereco, mas o que voce digita num site vai

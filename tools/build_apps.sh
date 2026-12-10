@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Compiles the apps with a window and the tools (packages/*/src) into .dex files.
-# Usage: build_apps.sh <Shield App classpath> <Android SDK> <output>   (called by Gradle)
+# Usage: build_apps.sh <Shield App classpath> <Android SDK> <output> [Android NDK]   (called by Gradle)
 set -euo pipefail
-CP="$1"; SDK="$2"; OUT="$3"
+CP="$1"; SDK="$2"; OUT="$3"; NDK="${4:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 JAR="$SDK/platforms/android-35/android.jar"
 D8="$(ls -d "$SDK"/build-tools/*/d8 | sort -V | tail -1)"
@@ -44,3 +44,6 @@ fi
 for a in arm64:arm64-v8a arm:armeabi-v7a x64:x86_64; do
   unzip -p "$AAR" "jni/${a#*:}/libtor.so" | gzip -9n > "$OUT/tor-${a%%:*}.gz"
 done
+
+# Véu and Shield GL: native programs of packages, built as libraries (see tools/build_native.sh)
+if [ -n "$NDK" ]; then "$ROOT/tools/build_native.sh" "$NDK" "$SDK" "$OUT"; fi

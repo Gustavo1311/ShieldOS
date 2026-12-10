@@ -11,15 +11,19 @@ add_compile_options(-Wall -Wno-unused-parameter -Wno-format-truncation)
 
 set(SHIELD_CPP ${CMAKE_CURRENT_LIST_DIR}/../app/src/main/cpp)
 file(GLOB KERNEL_SRC ${SHIELD_CPP}/kernel/*.c ${SHIELD_CPP}/kernel/crypto/*.c)
-file(GLOB USER_SRC ${SHIELD_CPP}/userland/*.cpp ${SHIELD_CPP}/userland/web/*.cpp ${SHIELD_CPP}/userland/web/js/*.cpp)
+file(GLOB USER_SRC ${SHIELD_CPP}/userland/*.cpp)
+# Véu and Shield GL are libraries of packages, like on the phone (programs/CMakeLists.txt)
+list(REMOVE_ITEM USER_SRC ${SHIELD_CPP}/userland/browser.cpp ${SHIELD_CPP}/userland/gl_cmds.cpp ${SHIELD_CPP}/userland/sgl.cpp)
+file(GLOB WEB_ENGINE ${SHIELD_CPP}/userland/web/*.cpp ${SHIELD_CPP}/userland/web/js/*.cpp)
 
 find_package(Threads REQUIRED)
 
 add_library(shieldos STATIC ${KERNEL_SRC} ${USER_SRC})
 target_include_directories(shieldos PUBLIC ${SHIELD_CPP}/kernel/include ${SHIELD_CPP}/kernel ${SHIELD_CPP}/userland)
-target_link_libraries(shieldos Threads::Threads z)
+target_link_libraries(shieldos Threads::Threads z ${CMAKE_DL_LIBS})
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../tools ${CMAKE_BINARY_DIR}/tools)
+add_subdirectory(${SHIELD_CPP}/programs ${CMAKE_BINARY_DIR}/programs)
 
 add_executable(shieldos-host main.cpp ${SHIELD_CPP}/hal/hal_host.c)
 target_include_directories(shieldos-host PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../tools)
@@ -41,12 +45,13 @@ target_include_directories(test_apps PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../tools)
 target_link_libraries(test_apps shieldos shield_toolcore Threads::Threads)
 
 # the browser engine (userland/web) on its own: HTML, CSS, layout, images, HTTP and JavaScript
-add_executable(test_web tests/test_web.cpp)
+add_executable(test_web tests/test_web.cpp ${WEB_ENGINE})
 target_link_libraries(test_web shieldos Threads::Threads)
 
 enable_testing()
 add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/WebImages.java' && java -cp '${CMAKE_BINARY_DIR}/webimg' WebImages '${CMAKE_BINARY_DIR}/webimg' && $<TARGET_FILE:test_web> '${CMAKE_BINARY_DIR}/webimg'")
 set_tests_properties(web PROPERTIES TIMEOUT 300)
+add_test(NAME abi COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/gen_abi.py --check)
 add_test(NAME crypto COMMAND test_crypto)
 add_test(NAME spi_format COMMAND test_spi)
 add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh

@@ -16,6 +16,7 @@
 #include "ulib.h"
 #include "spi_format.h"
 #include "session.h"
+#include <shield/abi.h>
 #include <cstring>
 #include <ctime>
 #include <algorithm>
@@ -321,6 +322,8 @@ bool impostor(const spi::Package &pkg) {
     return u::read_file("/etc/spi/trusted.d/shield-official.pub", key) < 0 || !spi::decode_public_key(key, pk) || memcmp(pk, pkg.pubkey, 32) != 0;
 }
 
+bool abi_fits(const std::string &abi);
+
 int do_install(const std::string &file, bool quiet, bool reinstall, std::string prefix = "", bool with_deps = false) {
     spi::Package pkg;
     if (load_package(file, pkg, quiet)) return 1;
@@ -353,6 +356,11 @@ int do_install(const std::string &file, bool quiet, bool reinstall, std::string 
             u::err("spi: %s: versao instalada (%s) e mais nova que %s\n", name.c_str(), old.get("version").c_str(), ver.c_str());
             return 1;
         }
+    }
+    if (!abi_fits(pkg.manifest.get("abi"))) {
+        u::err("spi: %s: este pacote precisa de um Shield App mais novo. Atualize o aplicativo.\n", name.c_str());
+        sys_audit("spi.reject", ("pkg=" + name + " reason=abi").c_str());
+        return 1;
     }
     if (prefix.empty()) prefix = prefix_of(name);  // updates stay in the same folder
     if (const char *why = bad_prefix(prefix)) {
@@ -716,11 +724,18 @@ void system_api(std::string &api, int &build) {
     build = f.size() > 1 ? atoi(f[1].c_str()) : 0;
 }
 
+// programs delivered as libraries (shield/abi.h): the same ABI, and no function the system lacks
+bool abi_fits(const std::string &abi) {
+    if (abi.empty()) return true;
+    size_t dot = abi.find('.');
+    return dot != std::string::npos && atoi(abi.c_str()) == SHIELD_ABI && atoi(abi.c_str() + dot + 1) <= SHIELD_ABI_FUNCTIONS;
+}
+
 bool fits(const spi::Manifest &m) {
     std::string api;
     int build;
     system_api(api, build);
-    return m.get("api").empty() || m.get("api") == api;
+    return (m.get("api").empty() || m.get("api") == api) && abi_fits(m.get("abi"));
 }
 
 bool newer(const spi::Manifest &m) {

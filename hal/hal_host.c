@@ -2,6 +2,7 @@
  * Shield OS - HAL for the host version (Linux terminal), used in tests.
  * There are no sensors here; the battery is read from /sys of the host if there is one.
  */
+#include <dlfcn.h>
 #include "shield/hal.h"
 #include "shield/kernel.h"
 #include <stdio.h>
@@ -156,6 +157,32 @@ int hal_app_key(char hex[65]) {
     snprintf(hex, 65, "%.64s", d);
     free(d);
     return 0;
+}
+
+/* on the host the library is written next to the data and opened by the dynamic loader */
+int hal_native_load(const char *name, const char *sha, const void *data, size_t n, void **sym) {
+    char path[4200], part[4300];
+    FILE *f;
+    void *h;
+    (void)name;
+    snprintf(path, sizeof path, "%s/native-%s.so", g_host_data_dir, sha);
+    if (access(path, R_OK) != 0) {
+        snprintf(part, sizeof part, "%s.part", path);
+        if (!(f = fopen(part, "wb"))) return -errno;
+        if (fwrite(data, 1, n, f) != n) {
+            fclose(f);
+            return -EIO;
+        }
+        fclose(f);
+        if (rename(part, path) != 0) return -errno;
+    }
+    h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+        fprintf(stderr, "hal: %s\n", dlerror());
+        return -ENOEXEC;
+    }
+    *sym = dlsym(h, "shield_program");
+    return *sym ? 0 : -ENOEXEC;
 }
 
 /* on the host a site is a folder in <data>/net; a file that starts with "redirect " sends to another address */

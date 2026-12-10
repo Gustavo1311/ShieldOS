@@ -91,6 +91,12 @@ check(not crash, "random mistakes never break the compiler", crash)
 jar = f"{work}/dex/java.dex"
 for a in ("arm", "arm64", "x64"): open(f"{work}/dex/tor-{a}.gz", "w").write("not the real Tor")
 open(f"{work}/dex/shield-security.dex", "w").write("modulo")  # a part of the system, for "cannot be removed"
+# Véu and Shield GL: libraries of their packages, built for this computer (programs/CMakeLists.txt)
+import gzip, platform
+arch = {"aarch64": "arm64", "arm64": "arm64"}.get(platform.machine(), "arm" if platform.machine().startswith("arm") else "x64")
+os.makedirs(f"{work}/dex/native/{arch}")
+for l in ("sxweb", "sxgl"):
+    open(f"{work}/dex/native/{arch}/{l}.so.gz", "wb").write(gzip.compress(open(f"{build}/programs/{l}.so", "rb").read(), 1, mtime=0))
 with zipfile.ZipFile(jar, "w") as z:
     for f in os.listdir(f"{work}/cls"): z.write(f"{work}/cls/{f}", f)
 subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", f"{root}/packages", f"{work}/shieldos.zip", f"{work}/keys", f"{work}/dex", "7"], check=True, stderr=subprocess.DEVNULL)
@@ -102,10 +108,19 @@ for d, n in (("old", "5"), ("new", "9")):
     if d == "new":
         m = open(f"{src}/hello-shield/manifest").read()
         open(f"{src}/hello-shield/manifest", "w").write(m.replace("version=1.0.0", "version=1.0.1"))
+        # a new version of a native program arrives only in its package: the system stays the same
+        m = open(f"{src}/shield-mesa/manifest").read()
+        open(f"{src}/shield-mesa/manifest", "w").write(m.replace("version=1.2.0", "version=1.2.1"))
+        # and a package made for a newer system (more functions in the ABI) is not installed here
+        os.makedirs(f"{src}/futuro/root/usr/share/doc")
+        open(f"{src}/futuro/manifest", "w").write("name=futuro\nversion=1.0.0\ntitle=Futuro\nauthor=Teste\nlicense=MIT\ndescription=precisa de um sistema mais novo\nrelocatable=no\nabi=1.9999\n")
+        open(f"{src}/futuro/root/usr/share/doc/futuro.txt", "w").write("x\n")
     for x in ("java", "shield-security", "shield-ui", "shield-touchscreen", "shield-calendar", "shield-notify", "shield-net", "system-locales",
               "system-update", "update-center", "shield-usb", "shield-disks", "app-mail"):  # code that is not built here
         shutil.rmtree(f"{src}/{x}", ignore_errors=True)
-    subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", "", n], check=True, stderr=subprocess.DEVNULL)
+    libs = f"{work}/libs"  # only the libraries: the apps in Java are not built here
+    if not os.path.exists(libs): shutil.copytree(f"{work}/dex/native", f"{libs}/native")
+    subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", libs if d == "new" else "", n], check=True, stderr=subprocess.DEVNULL)
 r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=600)
 check(r.returncode == 0, "tools and apps on the real kernel")
 sys.exit(1 if fails else 0)

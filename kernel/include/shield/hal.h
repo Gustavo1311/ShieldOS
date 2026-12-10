@@ -38,6 +38,9 @@ int hal_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **o
 int hal_java_start(const char *code, size_t n, int *sock);
 void hal_java_stop(int id);
 int hal_app_key(char hex[65]);
+/* a program library of a package, already checked by the kernel: loads it and answers the address of
+ * its symbol in *sym. name: the library; sha: hex SHA-256 of data, a name for the file it may need */
+int hal_native_load(const char *name, const char *sha, const void *data, size_t n, void **sym);
 int hal_open_window(const char *path);
 int hal_device_secret(uint8_t out[32]);
 void hal_power_event(int state);

@@ -1023,8 +1023,26 @@ enum {
     ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9,
     ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28,
     ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
-    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_STOP = 50, ID_OPTION = 100,
-    ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000
+    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
+    ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000
+};
+
+const size_t MAX_TABS = 8;  // of each kind
+
+// the icons of the window, drawn by the app from these paths (24x24, like Material icons): a new icon
+// comes with a new version of the package, not of the app
+const char *const ICON_SEARCH = "path:M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z";
+const char *const ICON_BACK = "path:M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z";
+const char *const ICON_NEXT = "path:M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z";
+const char *const ICON_MENU = "path:M3,18h18v-2H3v2zM3,13h18v-2H3v2zM3,6v2h18V6H3z";
+const char *const ICON_CLOSE = "path:M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z";
+const char *const ICON_PLUS = "path:M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+
+// another window of Véu (a tab), as the system lists them
+struct Tab {
+    int64_t win;
+    bool anon;
+    std::string title;
 };
 
 struct Window {
@@ -1035,7 +1053,10 @@ struct Window {
     std::string address;  // what is in the bar
     // screens over the page: "menu", "fav", "hist", "add" (new shortcut), "edit" (remove shortcuts)
     std::string screen;
-    bool warn_direct = false, fav_editing = false, close_others = false;
+    bool warn_direct = false, fav_editing = false, ask_close_all = false;
+    bool tabs_anon = false;             // the kind of tabs the tab manager ("tabs" screen) shows
+    std::vector<std::string> actions;   // requests to the system, sent once with the next frame
+    std::vector<Tab> tabs_shown;        // the tabs on the screen, in order
     Node *editing = nullptr;
     std::string edit_value, sc_name, sc_url;
     std::set<int> acked;  // images the window already has
@@ -1083,16 +1104,15 @@ struct Window {
         add(b.notice);
         b.notice.clear();
         if (b.anon) el("mode", -1, "dark", "");
-        if (close_others) {
-            el("action", -1, "close-other-tabs", "");
-            close_others = false;
-        }
+        for (auto &a : actions) el("action", -1, a, "");
+        actions.clear();
+        if (screen == "tabs") return tab_manager(o, el);
 
         // the bar at the top: search or address, and the state of the connection
         el("head", -1, "", "");
         el("row", -1, "", "");
         el("input", ID_ADDRESS, u::tr("Pesquisar ou digitar endereço"), address);
-        el("icon", ID_GO, u::tr("Pesquisar"), "search");
+        el("icon", ID_GO, u::tr("Pesquisar"), ICON_SEARCH);
         el("end", -1, "", "");
         if (!loading.empty()) {
             el("row", -1, "", "");
@@ -1110,10 +1130,12 @@ struct Window {
 
         // the bar at the bottom: back, forward, menu and the tabs
         el("foot", -1, "", "");
-        el("icon", ID_BACK, u::tr("Voltar"), b.back_list.empty() ? "back:off" : "back");
-        el("icon", ID_FORWARD, u::tr("Avançar"), b.forward_list.empty() ? "next:off" : "next");
-        el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? "close" : "menu");
-        el("tabs", ID_TABS, u::tr("Abas"), b.anon ? "anon" : "");
+        el("icon", ID_BACK, u::tr("Voltar"), std::string(ICON_BACK) + (b.back_list.empty() ? ":off" : ""));
+        el("icon", ID_FORWARD, u::tr("Avançar"), std::string(ICON_NEXT) + (b.forward_list.empty() ? ":off" : ""));
+        el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? ICON_CLOSE : ICON_MENU);
+        size_t mine = 0;
+        for (auto &t : tabs()) mine += t.anon == b.anon;
+        el("count", ID_TABS, u::tr("Abas"), std::to_string(std::max<size_t>(mine, 1)));
         el("end", -1, "", "");
 
         if (!loading.empty()) return o;
@@ -1226,6 +1248,83 @@ struct Window {
         return o;
     }
 
+    // the windows of Véu open now, oldest first (this one included)
+    std::vector<Tab> tabs() const {
+        std::vector<Tab> out;
+        for (auto &l : u::split(appwin::list(win), '\n')) {
+            auto f = u::split(l, '\t', false);
+            if (f.size() < 3 || f[0].empty()) continue;
+            out.push_back({atoll(f[0].c_str()), f[1] == "anon", f[2]});
+        }
+        if (out.empty()) out.push_back({win, b.anon, ""});  // a window of its own (Terminal tests): only this one
+        return out;
+    }
+
+    // the tab manager: the two kinds of tabs, a grid of previews with an X, and the floating + button
+    template <class El>
+    std::string &tab_manager(std::string &o, El &el) {
+        auto all = tabs();
+        size_t normal = 0, anon = 0;
+        for (auto &t : all) (t.anon ? anon : normal)++;
+        if (ask_close_all) {
+            el("dialog", ID_TAB_CLOSE_ALL, tabs_anon ? u::tr("Fechar todas as abas anônimas?") : u::tr("Fechar todas as abas?"),
+               std::string(u::tr("Fechar todas")) + "\t" + u::tr("Cancelar"));
+            ask_close_all = false;
+        }
+        el("menu", ID_TAB_MENU, u::tr("Mais opções"), u::tr("Fechar todas as abas"));
+        el("choice", ID_TAB_KIND, u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Abas anônimas  %zu"), anon), tabs_anon ? "1 dark" : "0");
+        tabs_shown.clear();
+        for (auto &t : all)
+            if (t.anon == tabs_anon) tabs_shown.push_back(t);
+        if (tabs_shown.empty()) {
+            el("text", -1, tabs_anon ? u::tr("Nenhuma aba anônima. Abas anônimas usam sempre o Tor e não gravam histórico.") : u::tr("Nenhuma aba."), "center");
+        } else {
+            el("grid", -1, "", "2");
+            for (size_t i = 0; i < tabs_shown.size(); i++) {
+                auto &t = tabs_shown[i];
+                std::string title = t.win == win ? page_title() : t.title;
+                if (title.empty()) title = "Véu";
+                el("tile", ID_TAB + (int)i, title.substr(0, 120), "window:" + std::to_string(t.win) + (t.win == win ? " current" : ""));
+            }
+            el("end", -1, "", "");
+        }
+        el("fab", ID_TAB_NEW, u::tr("Nova aba"), ICON_PLUS);
+        return o;
+    }
+
+    // closes these tabs; when this one goes too, the tab manager goes on in another tab
+    void close_tabs(const std::vector<Tab> &gone) {
+        bool self = false;
+        for (auto &t : gone) {
+            if (t.win == win) self = true;
+            else actions.push_back("close " + std::to_string(t.win));
+        }
+        if (!self) return;
+        // the newest tab that stays, of the kind on the screen if there is one
+        int64_t next = 0;
+        bool same = false;
+        for (auto &t : tabs()) {
+            bool going = false;
+            for (auto &g : gone) going |= g.win == t.win;
+            if (going || (same && t.anon != tabs_anon)) continue;
+            next = t.win;
+            same = t.anon == tabs_anon;
+        }
+        if (next) actions.push_back("focus " + std::to_string(next) + " tabs:" + (tabs_anon ? "1" : "0"));
+        actions.push_back("close " + std::to_string(win));
+    }
+
+    void new_tab(bool anon) {
+        size_t n = 0;
+        for (auto &t : tabs()) n += t.anon == anon;
+        if (n >= MAX_TABS) {
+            b.notice = u::tr("Já há 8 abas abertas. Feche uma para abrir outra.");
+            return;
+        }
+        screen.clear();
+        actions.push_back(anon ? "open anon" : "open");
+    }
+
     void post(const std::string &loading = "") { appwin::post(win, frame(loading)); }
 
     // events that arrive while loading: only "stop" and closing matter
@@ -1336,7 +1435,48 @@ struct Window {
             std::string kind = f[1], val = f[3];
             int id = atoi(f[2].substr(f[2].find(':') + 1).c_str());
             bool redraw = true;
-            if (kind == "pause" || kind == "resume") continue;
+            if (kind == "pause") continue;
+            if (kind == "resume") {  // other tabs may have opened or closed meanwhile
+                post();
+                continue;
+            }
+            if (kind == "message") {  // another tab closed itself from the tab manager: it goes on here
+                if (u::starts_with(val, "tabs:")) {
+                    screen = "tabs";
+                    tabs_anon = val == "tabs:1";
+                    editing = nullptr, warn_direct = false;
+                }
+                post();
+                continue;
+            }
+            if (kind == "choice" && id == ID_TAB_KIND) {
+                tabs_anon = val == "1";
+                post();
+                continue;
+            }
+            if (kind == "menu" && id == ID_TAB_MENU) {
+                bool any = false;
+                for (auto &t : tabs()) any |= t.anon == tabs_anon;
+                ask_close_all = any;
+                post();
+                continue;
+            }
+            if (kind == "dialog" && id == ID_TAB_CLOSE_ALL) {
+                if (val == "0") {
+                    std::vector<Tab> gone;
+                    for (auto &t : tabs())
+                        if (t.anon == tabs_anon) gone.push_back(t);
+                    close_tabs(gone);
+                }
+                post();
+                continue;
+            }
+            if (kind == "close" && id >= ID_TAB && id < ID_SC_DEL) {
+                size_t i = (size_t)(id - ID_TAB);
+                if (i < tabs_shown.size()) close_tabs({tabs_shown[i]});
+                post();
+                continue;
+            }
             if (kind == "metrics") {
                 if (b.metrics.load(val)) b.relayout();
             } else if (kind == "size") {
@@ -1392,6 +1532,16 @@ struct Window {
                         edit_value = field->value;
                     }
                 } else if (id == ID_GO) navigate(address);
+                else if (id == ID_TABS) {
+                    screen = "tabs";
+                    tabs_anon = b.anon;
+                    editing = nullptr, warn_direct = false, fav_editing = false;
+                } else if (id == ID_TAB_NEW) new_tab(tabs_anon);
+                else if (id >= ID_TAB && id < ID_SC_DEL) {
+                    size_t i = (size_t)(id - ID_TAB);
+                    screen.clear();
+                    if (i < tabs_shown.size() && tabs_shown[i].win != win) actions.push_back("focus " + std::to_string(tabs_shown[i].win));
+                }
                 else if (id == ID_BACK) {
                     screen.clear(), editing = nullptr;
                     busy([&] { b.history(-1); });
@@ -1459,7 +1609,10 @@ struct Window {
                     b.load(HOME);
                     address = "";
                     acked.clear();
-                    close_others = true;
+                    std::vector<Tab> others;
+                    for (auto &t : tabs())
+                        if (t.win != win) others.push_back(t);
+                    close_tabs(others);
                     b.notice = u::tr("Nova identidade: cookies e histórico apagados, outras abas fechadas e novos caminhos no Tor.");
                 } else if (id == ID_BLOCKED) {
                     screen.clear();

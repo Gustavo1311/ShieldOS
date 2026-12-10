@@ -484,13 +484,13 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         std::string head;
         int r = u::read_file(path, head);
         if (r < 0) return r;
-        // programs that draw in a window: Java ones and the native ones that know the window protocol (Shield GL)
-        bool ok = false;
-        for (auto n : {"javavm", "sxdemo", "sxglgears", "sxweb"}) ok |= u::starts_with(head, std::string("#!native ") + n + "\n");
-        if (!ok) return -ENOEXEC;
-        bool anon = arg(2) == "anon";  // an anonymous tab of Véu
-        if ((anon && !u::starts_with(head, "#!native sxweb\n")) || (!anon && !arg(2).empty())) return -EINVAL;
+        // programs that draw in a window: Java ones and the signed libraries of packages (Véu, Shield GL)
+        bool library = u::starts_with(head, "#!shield-native ");
+        if (!library && !u::starts_with(head, "#!native javavm\n")) return -ENOEXEC;
+        bool anon = arg(2) == "anon";  // another kind of window of the same program, like an anonymous tab
+        if ((anon && !library) || (!anon && !arg(2).empty())) return -EINVAL;
         int64_t win = appwin::create();
+        appwin::describe(win, path, anon ? "anon" : "");
         std::vector<std::string> args{u::basename(path), std::to_string(win)};
         if (anon) args.push_back("--anon");
         int pid = u::spawn(args, -1, -1, -1, -1, 0, path);

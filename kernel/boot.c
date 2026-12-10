@@ -18,6 +18,7 @@ const void *devfs_table(void);
 const void *sysfs_table(void);
 
 void kernel_set_program_resolver(prog_resolver_t r) { g_kernel.resolver = r; }
+void kernel_set_program_binder(prog_binder_t b) { g_kernel.binder = b; }
 void kernel_set_shutdown_hook(void (*hook)(void)) { g_kernel.shutdown_hook = hook; }
 
 static void load_config(void) {
@@ -62,11 +63,13 @@ int kernel_boot(const char *rootfs_dir, const char *data_dir) {
     char *argv[] = {(char *)"/sbin/init", NULL};
     int pid;
     prog_resolver_t resolver = g_kernel.resolver;
+    prog_binder_t binder = g_kernel.binder;
     void (*hook)(void) = g_kernel.shutdown_hook;
     int gui = g_kernel.gui;
 
     memset(&g_kernel, 0, sizeof g_kernel);
     g_kernel.resolver = resolver;
+    g_kernel.binder = binder;
     g_kernel.shutdown_hook = hook;
     g_kernel.gui = gui;
     g_kernel.boot_mono_ms = mono_ms();

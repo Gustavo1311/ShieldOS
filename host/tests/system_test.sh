@@ -6,7 +6,12 @@ set -u
 HOST="$1"; MKROOTFS="$2"; ROOT="$3"; WORK="$4"
 rm -rf "$WORK"; mkdir -p "$WORK/keys"
 mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"; echo modulo > "$WORK/dex/shield-security.dex"
+# Véu and Shield GL: libraries of their packages, built for this computer (programs/CMakeLists.txt)
+case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; arm*) ARCH=arm ;; *) ARCH=x64 ;; esac
+mkdir -p "$WORK/dex/native/$ARCH"
+for l in sxweb sxgl; do gzip -1nc "$(dirname "$HOST")/programs/$l.so" > "$WORK/dex/native/$ARCH/$l.so.gz"; done
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
+mkdir -p "$WORK/data/private"; cut -c1-64 "$WORK/keys/shield-official.pub" > "$WORK/data/private/appkey"  # the key of the "APK"
 
 run() { timeout 120 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
 

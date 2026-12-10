@@ -17,9 +17,13 @@ extern "C" {
 
 typedef int (*prog_main_t)(int argc, char **argv);
 typedef prog_main_t (*prog_resolver_t)(const char *name);
+/* a program delivered in a package: from the symbol of its library to the program "name" */
+typedef prog_main_t (*prog_binder_t)(void *symbol, const char *name);
 
 /* the userland registers how to find native programs ("#!native name") */
 void kernel_set_program_resolver(prog_resolver_t r);
+/* and the programs of packages ("#!shield-native library program"): see abi.h */
+void kernel_set_program_binder(prog_binder_t b);
 /* called as root before shutdown (e.g. to lock vaults) */
 void kernel_set_shutdown_hook(void (*hook)(void));
 

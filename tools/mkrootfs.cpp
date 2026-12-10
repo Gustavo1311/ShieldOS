@@ -5,6 +5,7 @@
 // Steps: copies the base tree, creates the native executables in /bin and /sbin,
 // creates/uses the official Ed25519 key, packs and signs the base .spi packages,
 // creates the permission database (/var/lib/meta.db) and /boot/SHA256SUMS, and writes the zip.
+#include "shield/abi.h"
 #include "hostfs.h"
 #include "zipfile.h"
 #include "../app/src/main/cpp/userland/spi_format.h"
@@ -171,6 +172,30 @@ int main(int argc, char **argv) {
                 ed25519_sign(sig, msg, 64, sk);
                 entries.push_back({'f', 0644u, "usr/lib/tor/libtor.so.gz", lib});
                 entries.push_back({'f', 0644u, "usr/lib/tor/libtor.sig", spi::to_hex(sig, 64) + "\n"});
+            }
+            // programs delivered as libraries (shield/abi.h): one for each processor, signed with the key of the APK
+            if (!m.get("native").empty()) {
+                int found = 0;
+                for (auto &libname : m.list("native")) {
+                    for (const char *a : {"arm", "arm64", "x64"}) {
+                        std::string so;
+                        if (dexdir.empty() || !hostfs::read_file(dexdir + "/native/" + a + "/" + libname + ".so.gz", so)) continue;
+                        std::string tag = "native:" + libname + ":" + a;
+                        uint8_t msg[64], sig[64];
+                        sha256(tag.data(), tag.size(), msg);
+                        sha256(so.data(), so.size(), msg + 32);
+                        ed25519_sign(sig, msg, 64, sk);
+                        entries.push_back({'f', 0644u, "usr/lib/native/" + libname + "-" + a + ".so.gz", so});
+                        entries.push_back({'f', 0644u, "usr/lib/native/" + libname + "-" + a + ".sig", spi::to_hex(sig, 64) + "\n"});
+                        found++;
+                    }
+                }
+                if (!found) {
+                    fprintf(stderr, "mkrootfs: %s skipped (no compiled library)\n", n.c_str());
+                    continue;
+                }
+                // spi only installs it on a system that has what it calls
+                raw += (raw.empty() || raw.back() == '\n' ? "" : "\n") + std::string("abi=") + std::to_string(SHIELD_ABI) + "." + std::to_string(SHIELD_ABI_FUNCTIONS) + "\n";
             }
             struct stat src_st;
             if (stat((dir + "/src").c_str(), &src_st) == 0) {

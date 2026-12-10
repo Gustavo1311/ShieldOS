@@ -851,6 +851,12 @@ int kexec_spawn(kproc_t *parent, const spawn_opts_t *o) {
         while (*s && *s != '\n' && *s != '\r' && *s != ' ' && k < sizeof name - 1) name[k++] = *s++;
         name[k] = 0;
         entry = g_kernel.resolver ? g_kernel.resolver(name) : NULL;
+    } else if (strncmp(data, "#!shield-native ", 16) == 0) {
+        r = native_program(data + 16, &entry);
+        if (r < 0) {
+            free(data);
+            return r;
+        }
     } else {
         if (!may(self, &st, 4)) {
             free(data);

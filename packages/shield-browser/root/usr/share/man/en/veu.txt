@@ -51,6 +51,11 @@ MENU
                       Favorites and shortcuts stay.
   Blocked             what was not loaded on the page.
 
+UPDATES
+  Veu comes whole in the shield-browser package, signed with the key of
+  Shield App: new versions arrive through the Update Center (spi
+  upgrade), with no new app.
+
 WHAT IT DOES NOT DO
   Sites that depend on modern JavaScript may not work. Tor hides your
   address, but what you type on a site goes to it. Downloads only

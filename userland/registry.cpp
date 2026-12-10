@@ -33,9 +33,11 @@ static prog_main_t resolve(const char *name) {
 }
 
 static void shutdown_hook() { vault_lock_all_for_shutdown(); }
+void abi_host_init();
 
 extern "C" void userland_init(void) {
     kernel_set_program_resolver(resolve);
+    abi_host_init();
     kernel_set_shutdown_hook(shutdown_hook);
 }
 
