@@ -1,0 +1,9 @@
+name=python
+version=1.0.@BUILD@
+title=Python
+author=Shield OS Team
+license=MIT
+description=Python 3 para o Shield OS: o comando python, feito do zero
+description.en=Python 3 for Shield OS: the python command, written from scratch
+native=sxpython
+download=yes

@@ -1118,9 +1118,9 @@ public:
 
 enum {
     ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9, ID_HOME = 10, ID_SHEET = 11,
-    ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28,
+    ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28, ID_DOWNLOADS = 29,
     ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
-    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
+    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_ACCOUNT = 43, ID_SETTINGS = 44, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
@@ -1151,6 +1151,11 @@ const int UI_COMPACT = 3;
 // 4: the search bar with buttons inside ("pill"), the menu above the bottom bar ("sheet"), suggestions ("entry")
 const int UI_PILL = 4;
 const char *const ICON_HOME = "path:M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z";
+// the options of the menu in a grid, and the arrow that closes it
+const char *const ICON_DOWNLOAD = "path:M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H5z";
+const char *const ICON_ACCOUNT = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,5c1.66,0 3,1.34 3,3s-1.34,3 -3,3 -3,-1.34 -3,-3 1.34,-3 3,-3zM12,19.2c-2.5,0 -4.71,-1.28 -6,-3.22 0.03,-1.99 4,-3.08 6,-3.08 1.99,0 5.97,1.09 6,3.08 -1.29,1.94 -3.5,3.22 -6,3.22z";
+const char *const ICON_SETTINGS = "path:M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94 0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6 3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z";
+const char *const ICON_EXPAND = "path:M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z";
 
 // another window of Véu (a tab), as the system lists them
 struct Tab {
@@ -1253,7 +1258,9 @@ struct Window {
         suggested.clear();
         std::string q = lower(trim(query));
         auto match = [&](const std::string &title, const std::string &url) { return q.empty() || lower(title).find(q) != std::string::npos || lower(url).find(q) != std::string::npos; };
+        // an empty "gray" list first: the window paints the page gray; the suggestions go on it, out of the card
         el("list", -1, "", "gray");
+        el("end", -1, "", "");
         bool any = false;
         size_t n = 0;
         for (auto &f : store.read("favoritos")) {
@@ -1274,7 +1281,6 @@ struct Window {
         }
         any |= n > 0;
         if (!any) el("text", -1, q.empty() ? u::tr("Os seus favoritos e o histórico aparecem aqui.") : u::tr("Nada nos favoritos nem no histórico."), "");
-        el("end", -1, "", "");
     }
 
     // New identity: the icons kept from visits go with the history (the ones of shortcuts stay)
@@ -1367,16 +1373,18 @@ struct Window {
         }
         el("end", -1, "", "");
 
-        // the bar at the bottom: back, forward, menu and the tabs
-        el("foot", -1, "", "");
-        el("icon", ID_BACK, u::tr("Voltar"), std::string(ICON_BACK) + (b.back_list.empty() ? ":off" : ""));
-        el("icon", ID_FORWARD, u::tr("Avançar"), std::string(ICON_NEXT) + (b.forward_list.empty() ? ":off" : ""));
-        el("icon", ID_HOME, u::tr("Início"), std::string(ICON_HOME) + (b.page.url == HOME && screen.empty() && !focused ? ":off" : ""));
-        el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? ICON_CLOSE : ICON_MENU);
-        size_t mine = 0;
-        for (auto &t : tabs()) mine += t.anon == b.anon;
-        el("count", ID_TABS, u::tr("Abas"), std::to_string(std::max<size_t>(mine, 1)));
-        el("end", -1, "", "");
+        // the bar at the bottom: back, forward, menu and the tabs (not while the search bar is typed in)
+        if (!focused) {
+            el("foot", -1, "", "");
+            el("icon", ID_BACK, u::tr("Voltar"), std::string(ICON_BACK) + (b.back_list.empty() ? ":off" : ""));
+            el("icon", ID_FORWARD, u::tr("Avançar"), std::string(ICON_NEXT) + (b.forward_list.empty() ? ":off" : ""));
+            el("icon", ID_HOME, u::tr("Início"), std::string(ICON_HOME) + (b.page.url == HOME && screen.empty() ? ":off" : ""));
+            el("icon", ID_MENU, u::tr("Menu"), screen == "menu" ? ICON_CLOSE : ICON_MENU);
+            size_t mine = 0;
+            for (auto &t : tabs()) mine += t.anon == b.anon;
+            el("count", ID_TABS, u::tr("Abas"), std::to_string(std::max<size_t>(mine, 1)));
+            el("end", -1, "", "");
+        }
 
         if (!loading.empty()) return o;
         if (warn_direct) {
@@ -1419,29 +1427,70 @@ struct Window {
             suggestions(el);
             return o;
         }
+        // the menu: six options. In the sheet, a grid of four columns (a row of icons, then a row of their names)
+        // and the arrow that closes it; older windows get a list
+        struct Option {
+            int id;
+            const char *name, *icon;
+        };
+        const Option options[] = {{ID_FAVS, "Favoritos", ICON_BOOKMARKS}, {ID_HISTORY, "Histórico", ICON_HISTORY},
+                                  {ID_BLOCKED, "Bloqueador de anúncio", ICON_BLOCK}, {ID_DOWNLOADS, "Download", ICON_DOWNLOAD},
+                                  {ID_ACCOUNT, "Conta", ICON_ACCOUNT}, {ID_SETTINGS, "Ajustes", ICON_SETTINGS}};
+        const size_t n_options = sizeof options / sizeof options[0], COLS = 4;
+        bool compact = ui >= UI_COMPACT;
+        auto icon = [&](const char *i) { return compact ? std::string(i) : std::string(); };
+        auto on = [&](bool v, const char *i) { return std::string(v ? "1" : "") + (compact ? std::string(" ") + i : std::string()); };
         auto menu = [&] {
-            // a compact list with an icon for each option; older windows get the options alone
-            bool compact = ui >= UI_COMPACT;
-            auto icon = [&](const char *i) { return compact ? std::string(i) : std::string(); };
-            auto on = [&](bool v, const char *i) { return std::string(v ? "1" : "") + (compact ? std::string(" ") + i : std::string()); };
-            if (compact) el("list", -1, "", "");
-            if (is_site()) {
-                bool fav = favorite_index() >= 0;
-                el("item", ID_FAV_TOGGLE, fav ? u::tr("Remover dos favoritos") : u::tr("Adicionar aos favoritos"), icon(fav ? ICON_STAR : ICON_STAR_OUTLINE));
+            if (ui >= UI_PILL) {
+                el("grid", -1, "", std::to_string(COLS));
+                for (size_t at = 0; at < n_options; at += COLS) {
+                    for (size_t k = at; k < at + COLS; k++) {
+                        if (k < n_options) el("icon", options[k].id, u::tr(options[k].name), options[k].icon);
+                        else el("text", -1, "", "");
+                    }
+                    for (size_t k = at; k < at + COLS && k < n_options; k++) el("text", -1, u::tr(options[k].name), "");
+                    for (size_t k = n_options; k < at + COLS; k++) el("text", -1, "", "");
+                }
+                el("end", -1, "", "");
+                el("icon", ID_SHEET, u::tr("Fechar menu"), ICON_EXPAND);
+                return;
             }
-            el("item", ID_FAVS, u::tr("Favoritos"), icon(ICON_BOOKMARKS));
-            el("item", ID_HISTORY, u::tr("Histórico"), icon(ICON_HISTORY));
-            el("item", ID_RELOAD, u::tr("Recarregar"), icon(ICON_RELOAD));
-            el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), icon(ICON_IMAGE));
-            el("switch", ID_JS, u::tr("JavaScript neste site"), on(b.js_sites.count(b.page.first_party) || b.all_js, ICON_CODE));
-            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), on(b.direct, ICON_DIRECT));
-            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), icon(ICON_IDENTITY));
-            el("item", ID_BLOCKED, u::fmt(u::tr("Bloqueados nesta página: %zu"), b.page.blocked.size()), icon(ICON_BLOCK));
-            el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
+            if (compact) el("list", -1, "", "");
+            for (auto &op : options) el("item", op.id, u::tr(op.name), icon(op.icon));
             if (compact) el("end", -1, "", "");
         };
         if (screen == "menu" && ui < UI_PILL) {
             menu();
+            return o;
+        }
+        if (screen == "ajustes") {  // what was in the menu before: the page, the connection and the identity
+            el("title", -1, u::tr("Ajustes"), "");
+            if (compact) el("list", -1, "", "");
+            el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), icon(ICON_IMAGE));
+            el("switch", ID_JS, u::tr("JavaScript neste site"), on(b.js_sites.count(b.page.first_party) || b.all_js, ICON_CODE));
+            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), on(b.direct, ICON_DIRECT));
+            el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), icon(ICON_IDENTITY));
+            el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
+            if (compact) el("end", -1, "", "");
+            return o;
+        }
+        if (screen == "conta") {
+            el("title", -1, u::tr("Conta"), "");
+            el("text", -1, u::tr("Contas em breve."), "");
+            return o;
+        }
+        if (screen == "down") {  // what was saved in the Download folder
+            el("title", -1, u::tr("Download"), "");
+            std::vector<kdirent_t> files;
+            size_t shown = 0;
+            if (u::list_dir(u::home() + "/Download", files) >= 0)
+                for (auto &d : files) {
+                    std::string n = d.name;
+                    if (n == "." || n == ".." || shown >= 300) continue;
+                    el("item", -1, clean_text(n).substr(0, 200), "");
+                    shown++;
+                }
+            if (!shown) el("text", -1, u::tr("Nenhum arquivo baixado."), "");
             return o;
         }
         if (screen == "fav") {
@@ -1532,7 +1581,7 @@ struct Window {
                std::string(u::tr("Fechar todas")) + "\t" + u::tr("Cancelar"));
             ask_close_all = false;
         }
-        std::string kinds = u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Abas anônimas  %zu"), anon);
+        std::string kinds = u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Anônimas  %zu"), anon);
         if (ui >= UI_COMPACT) {  // at the top: the two kinds and the ⋮ button, whose options open right below it
             el("head", -1, "", "");
             el("row", -1, "", "");
@@ -1896,6 +1945,9 @@ struct Window {
                     if (r2 < 0) b.notice = u::fmt(u::tr("Não foi possível salvar: %s"), u::strerr(r2).c_str());
                     screen.clear();
                 } else if (id == ID_FAVS) screen = "fav", fav_editing = false;
+                else if (id == ID_SETTINGS) screen = "ajustes";
+                else if (id == ID_ACCOUNT) screen = "conta";
+                else if (id == ID_DOWNLOADS) screen = "down";
                 else if (id == ID_HISTORY) screen = "hist";
                 else if (id == ID_FAV_EDIT) fav_editing = !fav_editing;
                 else if (id >= ID_FAV_ITEM && id < ID_HIST_ITEM) {

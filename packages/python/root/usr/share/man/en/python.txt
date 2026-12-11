@@ -1,0 +1,30 @@
+PYTHON - PYTHON 3 OF SHIELD OS
+
+  python                    interactive mode (>>>); leave with exit() or Ctrl+D
+  python hello.py a b       runs hello.py; sys.argv is ['hello.py', 'a', 'b']
+  python -c "print(1 + 1)"  runs the code given
+  python --version          the version of the language (Python 3.12)
+  python3                   the same as python
+
+  A Python 3 interpreter written from scratch for Shield OS. It runs:
+  if/elif/else, for and while (with else), break, continue, def, lambda,
+  default, keyword, *args and **kwargs arguments, closures, global and
+  nonlocal, classes with (multiple) inheritance, super(), special methods
+  (__init__, __str__, __add__, __eq__, __lt__, __iter__, __len__ ...),
+  @property, @staticmethod, @classmethod and decorators, try/except/else/
+  finally, raise ... from, with, assert, del, unpacking (a, *b = x),
+  slices, comprehensions, generator expressions, :=, f-strings, % and
+  format().
+
+  Types: int, float, bool, str (Unicode), list, tuple, dict, set, range
+  and None. Functions: print, input, open, len, range, sorted, enumerate,
+  zip, map, filter, sum, min, max, abs, round, isinstance, eval, exec and
+  others. Modules: math, random, time, sys, os, os.path, json, string,
+  functools and itertools; import of .py files from the folder of the
+  program or the current one.
+
+  What does not work: yield (generators), async/await, match, complex
+  numbers and bytes. Integers go up to 9223372036854775807: past that
+  there is an OverflowError. There is no pip and no outside modules.
+
+  See also: java.

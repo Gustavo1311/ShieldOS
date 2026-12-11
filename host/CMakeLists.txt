@@ -48,6 +48,11 @@ target_link_libraries(test_apps shieldos shield_toolcore Threads::Threads)
 add_executable(test_web tests/test_web.cpp ${WEB_ENGINE})
 target_link_libraries(test_web shieldos Threads::Threads)
 
+# the Python interpreter (userland/python) on its own, compared with CPython by tests/python_test.py
+file(GLOB PYTHON_SRC ${SHIELD_CPP}/userland/python/*.cpp)
+add_executable(test_python tests/test_python.cpp ${PYTHON_SRC})
+target_link_libraries(test_python Threads::Threads)
+
 enable_testing()
 add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/WebImages.java' && java -cp '${CMAKE_BINARY_DIR}/webimg' WebImages '${CMAKE_BINARY_DIR}/webimg' && $<TARGET_FILE:test_web> '${CMAKE_BINARY_DIR}/webimg'")
 set_tests_properties(web PROPERTIES TIMEOUT 300)
@@ -62,6 +67,8 @@ set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
 set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)
 add_test(NAME apps COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/tests/apps_test.py ${CMAKE_BINARY_DIR} ${CMAKE_CURRENT_LIST_DIR}/..)
 set_tests_properties(apps PROPERTIES TIMEOUT 900)
+add_test(NAME python COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/tests/python_test.py $<TARGET_FILE:test_python>)
+set_tests_properties(python PROPERTIES TIMEOUT 300)
 add_test(NAME command_translation COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/i18n_native.py)
 # tests of the Android app (Shield App) that use Shield OS: only when it is built from the app,
 # with -DSHIELD_APP=<folder of the ShieldApp repository>

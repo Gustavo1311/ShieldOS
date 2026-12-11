@@ -218,6 +218,21 @@ int main(int argc, char **argv) {
     check(sh("cd jdk && mkdir -p x && cd x && jar xf ../app.jar && ls demo") == 0 && has("Hello.class"), "jar extracts");
     if (failures) fprintf(stderr, "%s\n", out.c_str());
 
+    // python and python3 (package python, program sxpython: an interpreter written from scratch)
+    check(sh("python -c 'print(1)'") == 127, "python only comes with its package");
+    check(sh("spi install python") == 0 && call({"exists", "/usr/bin/python3"}) == 0, "the python package is downloaded");
+    check(sh("python -c 'print(sum(range(10)))'") == 0 && has("45"), "python -c runs code");
+    check(sh("python3 --version") == 0 && has("Python 3.12"), "python3 --version");
+    sh("mkdir -p py; echo 'import sys, math; nome = input(\"Nome: \"); print(f\"Oi {nome.upper()}\", sys.argv[1:], math.sqrt(81))' > py/oi.py");
+    check(sh("cd py && echo ana | python oi.py x y") == 0 && has("Nome: Oi ANA ['x', 'y'] 9.0"), "python runs a script with input() and arguments");
+    sh("cd py && echo 'open(\"n.txt\", \"w\").write(\"um\" + chr(10) + \"dois\" + chr(10)); print(len(open(\"n.txt\").readlines()))' > arq.py && python arq.py; cat n.txt");
+    check(has("2\num\ndois"), "python reads and writes files of the person");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+    sh("cd py && echo 'def f(): return 1 / 0' > err.py; echo 'f()' >> err.py; python err.py; echo R=$?");
+    check(has("Traceback (most recent call last):") && has("line 1, in f") && has("ZeroDivisionError: division by zero") && has("R=1"), "python shows the traceback and fails");
+    check(sh("cd py && echo 'x = 6' > repl.txt; echo 'x * 7' >> repl.txt; python < repl.txt") == 0 && has(">>> 42"), "the interactive mode of python");
+    if (failures) fprintf(stderr, "%s\n", out.c_str());
+
     // installs and uses the app as a person would
     check(root_("spi trust /home/ana/.spi/signing.pub && spi install /home/ana/counter/build/app-counter.spi") == 0, "installs the app");
     call({"apps"});
@@ -354,13 +369,29 @@ int main(int argc, char **argv) {
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
         tap("Menu");
-        check(wait("Conexão direta (sem Tor)") && frame.find("Adicionar aos favoritos") != std::string::npos, "the menu: favorites, history and the privacy switches");
+        check(wait("Fechar menu") && frame.find("Conexão direta (sem Tor)") == std::string::npos, "the menu: six options, the switches are in Ajustes");
         check(in("sheet", "11") && frame.find(std::string("page") + '\0' + "1" + '\0') < frame.find(std::string("sheet") + '\0'),
               "the menu opens over the page, above the bottom bar");
-        check(in("list") && in("item", "26", "Adicionar aos favoritos", "path:M22,9.24") && in("item", "27", "Favoritos", "path:M19,18") &&
-                  frame.find(std::string("switch") + '\0' + "22" + '\0' + "Conexão direta (sem Tor)" + '\0' + " path:M12,2") != std::string::npos,
-              "the menu is a compact list with an icon for each option");
-        event("tap", 11, "");  // a tap outside the menu closes it
+        {
+            // a grid of four columns: a row of icons, then a row of their names; then the arrow that closes it
+            std::string g = std::string("grid") + '\0' + "-1" + '\0' + '\0' + "4" + '\0';
+            auto ic = [&](const char *id, const char *name) { return std::string("icon") + '\0' + id + '\0' + name + '\0' + "path:M"; };
+            auto tx = [&](const char *name) { return std::string("text") + '\0' + "-1" + '\0' + name + '\0'; };
+            size_t at = frame.find(g);
+            bool ok = at != std::string::npos;
+            const std::string order[] = {ic("27", "Favoritos"), ic("28", "Histórico"), ic("24", "Bloqueador de anúncio"), ic("29", "Download"),
+                                         tx("Favoritos"), tx("Histórico"), tx("Bloqueador de anúncio"), tx("Download"),
+                                         ic("43", "Conta"), ic("44", "Ajustes"), tx(""), tx(""), tx("Conta"), tx("Ajustes"), tx(""), tx(""),
+                                         std::string("end") + '\0', ic("11", "Fechar menu")};
+            for (auto &x : order) {
+                size_t n = ok ? frame.find(x, at) : std::string::npos;
+                ok = n != std::string::npos;
+                if (ok) at = n + 1;
+            }
+            check(ok,
+                  "the menu is a grid of 4 columns (icons over their names) with the arrow that closes it");
+        }
+        event("tap", 11, "");  // a tap outside the menu (or on the arrow) closes it
         check(wait(std::string("Olá")) && frame.find(std::string("sheet") + '\0') == std::string::npos, "a tap outside the menu closes it");
         event("tap", 26, "");  // the star in the search bar
         check(wait("Adicionado aos favoritos") && icon("26", "Remover dos favoritos", false), "the star in the search bar adds the page to the favorites");
@@ -371,6 +402,8 @@ int main(int argc, char **argv) {
         check(wait(entry) && in("list", "-1", "", "gray") && frame.find("Favoritos") != std::string::npos && frame.find("Histórico") != std::string::npos &&
                   frame.find(std::string("page") + '\0' + "1" + '\0') == std::string::npos && frame.find(std::string("icon") + '\0' + "26") == std::string::npos,
               "typing in the search bar shows the favorites and the history over the page");
+        check(!in("foot") && in("list", "-1", "", "gray") && frame.find(std::string("list") + '\0' + "-1" + '\0' + '\0' + "gray" + '\0' + "end" + '\0') != std::string::npos,
+              "while typing the bottom bar goes away and the suggestions are out of the white card");
         size_t e0 = frame.find(entry) + entry.size();
         check(frame.compare(e0, 1, "\t") != 0 && frame.find('\t', e0) != std::string::npos, "each suggestion has the time beside it");
         event("value", 2, "nada-assim");
@@ -393,7 +426,21 @@ int main(int argc, char **argv) {
         tap("Histórico");
         check(wait(std::string("Teste\nfile")) && frame.find("Apagar histórico") != std::string::npos, "the history lists the page");
         tap("Menu");
-        wait("Nova identidade");
+        wait("Conta");
+        tap("Conta");
+        check(wait("Contas em breve."), "Conta only says it comes later");
+        sh("mkdir -p Download");
+        call({"write", "/home/ana/Download/baixado.txt", "x"});
+        tap("Menu");
+        wait("Download");
+        tap("Download");
+        check(wait(std::string("item") + '\0' + "-1" + '\0' + "baixado.txt"), "Download lists the files of the Download folder");
+        tap("Menu");
+        wait("Ajustes");
+        tap("Ajustes");
+        check(wait("Conexão direta (sem Tor)") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") && in("item", "25", "Sobre o Véu", "path:M12,2") &&
+                  frame.find(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") != std::string::npos,
+              "Ajustes has what left the menu: images, JavaScript, the direct connection, new identity and about");
         tap("Nova identidade (apaga o histórico)");
         check(wait("Nova identidade:"), "new identity");
         call({"read", "/data/user/ana/shield-browser/historico"});
@@ -410,7 +457,7 @@ int main(int argc, char **argv) {
         event("resume", -1, "");
         check(wait(std::string("count") + '\0' + "9" + '\0' + "Abas" + '\0' + "2"), "the tab button counts the other window");
         event("tap", 9, "");
-        check(wait("Abas  2") && in("choice", "60") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
+        check(wait("Abas  2") && in("choice", "60", "Abas  2\tAnônimas  0", "0") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
                   frame.find("window:" + std::to_string(first) + " current") != std::string::npos && frame.find("window:" + second) != std::string::npos &&
                   in("fab", "61", "Nova aba") && in("more", "62", "Mais opções", "Fechar todas as abas") && in("head"),
               "the tab manager: the two kinds and ⋮ at the top, a tile for each tab (this one marked) and +");
@@ -447,7 +494,9 @@ int main(int argc, char **argv) {
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(out.find("Teste") == std::string::npos, "an anonymous tab writes no history");
         tap("Menu");
-        check(wait("Favoritos") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
+        wait("Ajustes");
+        tap("Ajustes");
+        check(wait("JavaScript neste site") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
         check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
         call({"win_close", std::to_string(win)});
         usleep(300000);

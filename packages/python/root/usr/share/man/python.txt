@@ -1,0 +1,28 @@
+PYTHON - PYTHON 3 DO SHIELD OS
+
+  python                    modo interativo (>>>); saia com exit() ou Ctrl+D
+  python ola.py a b         roda ola.py; sys.argv e ['ola.py', 'a', 'b']
+  python -c "print(1 + 1)"  roda o codigo dado
+  python --version          a versao da linguagem (Python 3.12)
+  python3                   o mesmo que python
+
+  Um interpretador de Python 3 feito do zero para o Shield OS. Funciona:
+  if/elif/else, for e while (com else), break, continue, def, lambda,
+  argumentos padrao, nomeados, *args e **kwargs, closures, global e
+  nonlocal, classes com heranca (multipla), super(), metodos especiais
+  (__init__, __str__, __add__, __eq__, __lt__, __iter__, __len__ ...),
+  @property, @staticmethod, @classmethod e decoradores, try/except/else/
+  finally, raise ... from, with, assert, del, desempacotamento (a, *b = x),
+  fatias, compreensoes, expressoes geradoras, :=, f-strings, % e format().
+
+  Tipos: int, float, bool, str (Unicode), list, tuple, dict, set, range e
+  None. Funcoes: print, input, open, len, range, sorted, enumerate, zip,
+  map, filter, sum, min, max, abs, round, isinstance, eval, exec e outras.
+  Modulos: math, random, time, sys, os, os.path, json, string, functools
+  e itertools; import de arquivos .py da pasta do programa ou da atual.
+
+  O que nao funciona: yield (geradores), async/await, match, numeros
+  complexos e bytes. Os inteiros vao ate 9223372036854775807: depois disso
+  da OverflowError. Nao ha pip nem modulos de fora.
+
+  Veja tambem: java.
