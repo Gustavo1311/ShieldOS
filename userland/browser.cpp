@@ -1165,7 +1165,7 @@ public:
             // the matches of Find in page, painted under their text: the current one orange
             for (; next_hit < found.size() && found[next_hit].op == i; next_hit++) {
                 const FindHit &h = found[next_hit];
-                o += "R\x1f" + num(h.x) + "\x1f" + num(h.y) + "\x1f" + num(h.w) + "\x1f" + num(h.h) + "\x1f" + ((int)next_hit == found_at ? "FFFF9800" : "FFFFEB3B") + "\x1f2\n";
+                o += "R\x1f" + num(h.x) + "\x1f" + num(h.y) + "\x1f" + num(h.w) + "\x1f" + num(h.h) + "\x1f" + ((int)next_hit == found_at ? "FFFF9800" : "FFFFEB3B") + "\x1f" "2\n";
             }
             switch (op.kind) {
                 case Op::Rect:
