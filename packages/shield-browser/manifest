@@ -1,5 +1,5 @@
 name=shield-browser
-version=1.5.0
+version=1.5.@BUILD@
 title=Véu
 author=Shield OS Team
 license=MIT

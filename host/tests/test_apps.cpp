@@ -369,7 +369,7 @@ int main(int argc, char **argv) {
         call({"read", "/data/user/ana/shield-browser/historico"});
         check(has("\tTeste\tfile:///home/ana/p.html"), "the page goes to the history");
         tap("Menu");
-        check(wait("Fechar menu") && frame.find("Conexão direta (sem Tor)") == std::string::npos, "the menu: six options, the switches are in Ajustes");
+        check(wait("Fechar menu") && frame.find("Conexão direta (sem Tor)") == std::string::npos, "the menu: eight options, the switches are in Ajustes");
         check(in("sheet", "11") && frame.find(std::string("page") + '\0' + "1" + '\0') < frame.find(std::string("sheet") + '\0'),
               "the menu opens over the page, above the bottom bar");
         {
@@ -379,9 +379,10 @@ int main(int argc, char **argv) {
             auto tx = [&](const char *name) { return std::string("text") + '\0' + "-1" + '\0' + name + '\0'; };
             size_t at = frame.find(g);
             bool ok = at != std::string::npos;
-            const std::string order[] = {ic("27", "Favoritos"), ic("28", "Histórico"), ic("24", "Bloqueador de anúncio"), ic("29", "Download"),
-                                         tx("Favoritos"), tx("Histórico"), tx("Bloqueador de anúncio"), tx("Download"),
-                                         ic("43", "Conta"), ic("44", "Ajustes"), tx(""), tx(""), tx("Conta"), tx("Ajustes"), tx(""), tx(""),
+            const std::string order[] = {ic("27", "Favoritos"), ic("28", "Histórico"), ic("45", "Desktop"), ic("24", "Bloqueador de anúncio"),
+                                         tx("Favoritos"), tx("Histórico"), tx("Desktop"), tx("Bloqueador de anúncio"),
+                                         ic("29", "Download"), ic("43", "Conta"), ic("44", "Ajustes"), ic("46", "Localizar na página"),
+                                         tx("Download"), tx("Conta"), tx("Ajustes"), tx("Localizar na página"),
                                          std::string("end") + '\0', ic("11", "Fechar menu")};
             for (auto &x : order) {
                 size_t n = ok ? frame.find(x, at) : std::string::npos;
@@ -389,8 +390,31 @@ int main(int argc, char **argv) {
                 if (ok) at = n + 1;
             }
             check(ok,
-                  "the menu is a grid of 4 columns (icons over their names) with the arrow that closes it");
+                  "the menu is a grid of 4 columns (icons over their names), Desktop before the ad blocker and Find in page last");
         }
+        // Desktop: the page is laid out as wide as a computer screen, then shrunk by the window
+        event("tap", 45, "");
+        check(wait("Modo desktop ligado.") && frame.find(std::string("page") + '\0' + "1" + '\0' + "980 ") != std::string::npos &&
+                  frame.find(std::string("sheet") + '\0') == std::string::npos,
+              "Desktop lays the page out 980 pixels wide and closes the menu");
+        tap("Menu");
+        wait("Fechar menu");
+        event("tap", 45, "");
+        check(wait("Modo desktop desligado.") && frame.find(std::string("page") + '\0' + "1" + '\0' + "980 ") == std::string::npos, "Desktop again goes back to the width of the window");
+        // Find in page: a field in place of the search bar, the matches painted and counted
+        tap("Menu");
+        wait("Fechar menu");
+        event("tap", 46, "");
+        check(wait(std::string("input") + '\0' + "46" + '\0' + "Localizar na página") && in("icon", "49", "Fechar busca", "path:M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z") &&
+                  frame.find(std::string("page") + '\0' + "1" + '\0') != std::string::npos,
+              "Find in page shows its field over the page");
+        event("value", 46, "OL");
+        check(wait("1 de 1") && frame.find("FFFF9800") != std::string::npos, "the match is painted orange and counted, without minding case");
+        event("value", 46, "zzz");
+        check(wait("Nenhum resultado") && frame.find("FFFF9800") == std::string::npos, "no match: it says so");
+        event("tap", 49, "");
+        check(wait(std::string("input") + '\0' + "2" + '\0') && frame.find("FFFF9800") == std::string::npos && frame.find("Nenhum resultado") == std::string::npos,
+              "closing Find in page brings the search bar back");
         event("tap", 11, "");  // a tap outside the menu (or on the arrow) closes it
         check(wait(std::string("Olá")) && frame.find(std::string("sheet") + '\0') == std::string::npos, "a tap outside the menu closes it");
         event("tap", 26, "");  // the star in the search bar
@@ -424,7 +448,37 @@ int main(int argc, char **argv) {
         tap("Menu");
         wait("Histórico");
         tap("Histórico");
-        check(wait(std::string("Teste\nfile")) && frame.find("Apagar histórico") != std::string::npos, "the history lists the page");
+        check(wait(std::string("entry") + '\0' + "6000" + '\0' + "Teste\tfile:///home/ana/p.html" + '\0') && in("list", "-1", "", "gray") && frame.find("Hoje") != std::string::npos &&
+                  in("button", "33", "Apagar histórico", ""),
+              "the history looks like the suggestions: a gray page, the visits by day");
+        event("ui", -1, "5");  // a window that has buttons fixed at the bottom and swiping
+        check(wait(std::string("dock") + '\0' + "33" + '\0' + "Apagar histórico"), "Apagar histórico is fixed at the bottom, centered");
+        auto count = [](const std::string &in, const std::string &what) {
+            size_t n = 0;
+            for (size_t p = in.find(what); p != std::string::npos; p = in.find(what, p + 1)) n++;
+            return n;
+        };
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        size_t visits = count(out, "\tTeste\t");
+        event("remove", 6000, "");
+        bool removed = wait("Removido.");
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        check(removed && visits >= 1 && count(out, "\tTeste\t") == visits - 1, "swiping a visit removes only that visit");
+        call({"write", "/data/user/ana/shield-browser/historico", "1700000000\tOutra\thttps://outra.example/\n"});
+        event("back", -1, "");
+        event("focus", 2, "1");
+        {
+            std::string other = std::string(1, '\0') + "Outra\thttps://outra.example/";
+            bool shown = wait(other);
+            size_t at = frame.find(other), start = shown ? frame.rfind('\0', at - 1) : std::string::npos;
+            int sid = start == std::string::npos ? 0 : atoi(frame.c_str() + start + 1);
+            event("remove", sid, "");
+            check(shown && sid >= 7000 && wait("Removido.") && frame.find(other) == std::string::npos, "swiping a suggestion removes it from the history");
+            call({"read", "/data/user/ana/shield-browser/favoritos"});
+            check(has("Teste"), "the favorites stay");
+        }
+        event("back", -1, "");
+        wait(std::string("icon") + '\0' + "7" + '\0' + "Menu");
         tap("Menu");
         wait("Conta");
         tap("Conta");
@@ -457,7 +511,7 @@ int main(int argc, char **argv) {
         event("resume", -1, "");
         check(wait(std::string("count") + '\0' + "9" + '\0' + "Abas" + '\0' + "2"), "the tab button counts the other window");
         event("tap", 9, "");
-        check(wait("Abas  2") && in("choice", "60", "Abas  2\tAnônimas  0", "0") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
+        check(wait("Abas  2") && in("choice", "60", "Abas  2\tAnônimo  0", "0") && frame.find(std::string("tile") + '\0' + "3000") != std::string::npos &&
                   frame.find("window:" + std::to_string(first) + " current") != std::string::npos && frame.find("window:" + second) != std::string::npos &&
                   in("fab", "61", "Nova aba") && in("more", "62", "Mais opções", "Fechar todas as abas") && in("head"),
               "the tab manager: the two kinds and ⋮ at the top, a tile for each tab (this one marked) and +");

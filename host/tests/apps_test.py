@@ -120,7 +120,13 @@ for d, n in (("old", "5"), ("new", "9")):
         shutil.rmtree(f"{src}/{x}", ignore_errors=True)
     libs = f"{work}/libs"  # only the libraries: the apps in Java are not built here
     if not os.path.exists(libs): shutil.copytree(f"{work}/dex/native", f"{libs}/native")
-    subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", libs if d == "new" else "", n], check=True, stderr=subprocess.DEVNULL)
+    # the newer list is made with the list of the installed system: what did not change keeps its version
+    previous = [f"{work}/packages/packages.idx"] if d == "new" else []
+    subprocess.run([f"{build}/tools/mkrootfs", f"{root}/rootfs", src, f"{work}/{d}/shieldos.zip", f"{work}/keys", libs if d == "new" else "", n] + previous,
+                   check=True, stderr=subprocess.DEVNULL)
+cached = [x.split("/")[-1] for x in zipfile.ZipFile(f"{work}/new/shieldos.zip").namelist() if "/var/cache/spi/" in "/" + x]
+check("shield-browser-1.5.7.spi" in cached and "hello-shield-1.0.1.spi" in cached,
+      "a package whose content did not change keeps its version in the next build; a changed one gets a new one")
 r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=600)
 check(r.returncode == 0, "tools and apps on the real kernel")
 sys.exit(1 if fails else 0)

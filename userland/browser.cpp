@@ -122,6 +122,31 @@ struct Blocklist {
     }
 };
 
+// cuts the transparent (or white) edges of an icon, so every icon fills the same size (some come with a margin,
+// some without)
+Image trim_margins(const Image &in) {
+    int x0 = in.w, y0 = in.h, x1 = -1, y1 = -1;
+    for (int y = 0; y < in.h; y++)
+        for (int x = 0; x < in.w; x++) {
+            const uint8_t *p = &in.rgba[((size_t)y * in.w + x) * 4];
+            if (p[3] >= 24 && !(p[0] >= 240 && p[1] >= 240 && p[2] >= 240)) {
+                x0 = std::min(x0, x), x1 = std::max(x1, x);
+                y0 = std::min(y0, y), y1 = std::max(y1, y);
+            }
+        }
+    if (x1 < 0) return in;
+    // a square around what is drawn, so the picture is not stretched
+    int w = x1 - x0 + 1, h = y1 - y0 + 1, side = std::max(w, h);
+    if (side >= in.w && side >= in.h) return in;
+    Image o;
+    o.w = o.h = side;
+    o.rgba.assign((size_t)side * side * 4, 0);
+    int ox = (side - w) / 2, oy = (side - h) / 2;
+    for (int y = 0; y < h; y++)
+        memcpy(&o.rgba[((size_t)(y + oy) * side + ox) * 4], &in.rgba[((size_t)(y + y0) * in.w + x0) * 4], (size_t)w * 4);
+    return o;
+}
+
 std::string clean_text(const std::string &s) {
     // the frame uses \0, and the page view uses \n and \x1f between fields
     std::string o;
@@ -209,6 +234,14 @@ public:
     int pending_hist = 0;
     std::function<void(const std::string &)> progress;  // what to show while loading
     std::function<bool()> cancelled;
+    // Find in page: what is looked for, where it is in the drawing, and the one on the screen
+    struct FindHit {
+        size_t op;
+        float x, y, w, h;
+    };
+    std::string find_q;
+    std::vector<FindHit> found;
+    int found_at = -1;
 
     Browser() {
         http.reset(new HttpClient(net, cookies));
@@ -641,6 +674,39 @@ public:
         c.image_label = u::tr("Imagem (toque para carregar)");
         c.frame_label = u::tr("Bloqueado: %s");
         page.lay = layout(*page.doc, c);
+        if (!find_q.empty()) {  // the drawing changed: the matches move with it
+            int at = found_at;
+            find(find_q);
+            if (at >= 0 && at < (int)found.size()) found_at = at;
+        }
+    }
+
+    // looks for q (letters A-Z without case) in the texts of the drawing; the first match is the current one
+    void find(const std::string &q) {
+        find_q = q;
+        found.clear();
+        found_at = -1;
+        std::string lq = lower(q);
+        if (lq.empty()) return;
+        for (size_t i = 0; i < page.lay.ops.size() && found.size() < 2000; i++) {
+            const Op &op = page.lay.ops[i];
+            if (op.kind != Op::Text || op.text.size() < lq.size()) continue;
+            std::string lt = lower(op.text);
+            bool bold = op.flags & 1;
+            float full = metrics.width(op.text, op.family, bold, op.size), k = full > 0 ? op.w / full : 1;
+            for (size_t p = lt.find(lq); p != std::string::npos; p = lt.find(lq, p + lq.size())) {
+                float x = op.x + metrics.width(op.text.substr(0, p), op.family, bold, op.size) * k;
+                float w = metrics.width(op.text.substr(p, lq.size()), op.family, bold, op.size) * k;
+                found.push_back({i, x, op.y - op.size * 0.95f, std::max(w, 2.f), op.size * 1.25f});
+            }
+        }
+        if (!found.empty()) found_at = 0;
+    }
+
+    void clear_find() {
+        find_q.clear();
+        found.clear();
+        found_at = -1;
     }
 
     void scroll_to_fragment() {
@@ -711,8 +777,8 @@ public:
                         ".g{width:300px;margin:16vh auto 0 auto;border-collapse:collapse}"
                         ".g td{width:92px;padding:10px 4px;text-align:center;vertical-align:top}"
                         ".g a{color:#202124;text-decoration:none;font-size:13px}"
-                        ".c{display:inline-block;width:56px;height:56px;line-height:56px;border-radius:50%;color:#fff;font-size:26px;font-weight:bold;text-align:center}"
-                        ".i{width:56px;height:56px}"
+                        ".c{display:inline-block;width:48px;height:48px;line-height:48px;border-radius:50%;color:#fff;font-size:22px;font-weight:bold;text-align:center}"
+                        ".i{width:48px;height:48px}"
                         ".p{background:#eceff1;color:#5f6368}"
                         ".e{text-align:center;margin-top:20px;font-size:13px}.e a{color:#5f6368}"
                         "</style><table class=g>";
@@ -780,6 +846,7 @@ public:
                 pic.failed = true;
                 continue;
             }
+            pic.img = trim_margins(pic.img);  // the icons of the shortcuts all the same size
             pic.loaded = true;
             pic.w = pic.img.w;
             pic.h = pic.img.h;
@@ -1092,7 +1159,14 @@ public:
     std::string ops() {
         std::string o;
         o.reserve(page.lay.ops.size() * 40);
-        for (auto &op : page.lay.ops) {
+        size_t next_hit = 0;
+        for (size_t i = 0; i < page.lay.ops.size(); i++) {
+            const Op &op = page.lay.ops[i];
+            // the matches of Find in page, painted under their text: the current one orange
+            for (; next_hit < found.size() && found[next_hit].op == i; next_hit++) {
+                const FindHit &h = found[next_hit];
+                o += "R\x1f" + num(h.x) + "\x1f" + num(h.y) + "\x1f" + num(h.w) + "\x1f" + num(h.h) + "\x1f" + ((int)next_hit == found_at ? "FFFF9800" : "FFFFEB3B") + "\x1f2\n";
+            }
             switch (op.kind) {
                 case Op::Rect:
                     if (!(op.color >> 24)) break;
@@ -1120,7 +1194,8 @@ enum {
     ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9, ID_HOME = 10, ID_SHEET = 11,
     ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28, ID_DOWNLOADS = 29,
     ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
-    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_ACCOUNT = 43, ID_SETTINGS = 44, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
+    ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_ACCOUNT = 43, ID_SETTINGS = 44, ID_DESKTOP = 45, ID_FIND = 46,
+    ID_FIND_PREV = 47, ID_FIND_NEXT = 48, ID_FIND_CLOSE = 49, ID_STOP = 50, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
@@ -1156,6 +1231,12 @@ const char *const ICON_DOWNLOAD = "path:M19,9h-4V3H9v6H5l7,7 7,-7zM5,18v2h14v-2H
 const char *const ICON_ACCOUNT = "path:M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,5c1.66,0 3,1.34 3,3s-1.34,3 -3,3 -3,-1.34 -3,-3 1.34,-3 3,-3zM12,19.2c-2.5,0 -4.71,-1.28 -6,-3.22 0.03,-1.99 4,-3.08 6,-3.08 1.99,0 5.97,1.09 6,3.08 -1.29,1.94 -3.5,3.22 -6,3.22z";
 const char *const ICON_SETTINGS = "path:M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94 0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6 3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z";
 const char *const ICON_EXPAND = "path:M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z";
+// 5: "dock" (a button fixed at the bottom, centered), "remove" from swiping a suggestion, ":on" on icons
+const int UI_DOCK = 5;
+const char *const ICON_DESKTOP = "path:M21,2H3C1.9,2 1,2.9 1,4v12c0,1.1 0.9,2 2,2h7v2H8v2h8v-2h-2v-2h7c1.1,0 2,-0.9 2,-2V4C23,2.9 22.1,2 21,2zM21,16H3V4h18V16z";
+const char *const ICON_FIND = "path:M20,19.59V8l-6,-6H6C4.9,2 4.01,2.9 4.01,4L4,20c0,1.1 0.89,2 1.99,2H18c0.45,0 0.85,-0.15 1.19,-0.4l-4.43,-4.43c-0.8,0.52 -1.74,0.83 -2.76,0.83 -2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5c0,1.02 -0.31,1.96 -0.83,2.75L20,19.59zM9,13c0,1.66 1.34,3 3,3s3,-1.34 3,-3 -1.34,-3 -3,-3 -3,1.34 -3,3z";
+const char *const ICON_UP = "path:M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z";
+const float DESKTOP_WIDTH = 980;  // the width pages are laid out at in desktop mode, then shrunk to the screen
 
 // another window of Véu (a tab), as the system lists them
 struct Tab {
@@ -1174,6 +1255,8 @@ struct Window {
     std::string screen;
     bool warn_direct = false, fav_editing = false, ask_close_all = false;
     bool tabs_anon = false;             // the kind of tabs the tab manager ("tabs" screen) shows
+    bool desktop = false;               // pages laid out as wide as a computer screen
+    float view_width = 400;             // the width of the window, in CSS pixels
     int ui = 0;                         // what the window understands, from its "ui" event
     bool focused = false;               // the search bar is being typed in: suggestions over the page
     std::string query;                  // what was typed since then (the suggestions are filtered by it)
@@ -1331,7 +1414,8 @@ struct Window {
             o += '\0';
         };
         auto el = [&](const char *type, int id, const std::string &text, const std::string &extra) { add(type), add(std::to_string(id)), add(text), add(extra); };
-        bool over = editing || !screen.empty() || warn_direct || focused;
+        if (screen != "find" && !b.find_q.empty()) b.clear_find();
+        bool over = editing || (!screen.empty() && screen != "find") || warn_direct || focused;
         add(std::to_string(ack));
         add((over ? std::string("Véu") : page_title().empty() ? std::string("Véu") : page_title()).substr(0, 120));
         add(over || !loading.empty() || !b.back_list.empty() ? "" : "1");  // back goes back in the page or closes a screen
@@ -1345,7 +1429,17 @@ struct Window {
         // the bar at the top: search or address, and the state of the connection
         el("head", -1, "", "");
         std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
-        if (ui >= UI_PILL) {
+        if (screen == "find") {
+            // Find in page: the field, previous, next and close; how many were found below it
+            el(ui >= UI_PILL ? "pill" : "row", -1, "", "");
+            el("input", ID_FIND, u::tr("Localizar na página"), b.find_q);
+            el("icon", ID_FIND_PREV, u::tr("Anterior"), std::string(ICON_UP) + (b.found.empty() ? ":off" : ""));
+            el("icon", ID_FIND_NEXT, u::tr("Próximo"), std::string(ICON_EXPAND) + (b.found.empty() ? ":off" : ""));
+            el("icon", ID_FIND_CLOSE, u::tr("Fechar busca"), ICON_CLOSE);
+            el("end", -1, "", "");
+            if (!b.find_q.empty())
+                el("text", ID_STATUS, b.found.empty() ? u::tr("Nenhum resultado") : u::fmt(u::tr("%d de %zu"), b.found_at + 1, b.found.size()), "");
+        } else if (ui >= UI_PILL) {
             // the search bar, with the star and reload inside it on a site (not while typing)
             bool tools = is_site() && !focused && loading.empty() && screen.empty() && !editing && !warn_direct;
             bool fav = tools && favorite_index() >= 0;
@@ -1364,7 +1458,7 @@ struct Window {
             el("text", ID_STATUS, loading, "");
             el("button", ID_STOP, u::tr("Parar"), "");
             el("end", -1, "", "");
-        } else {
+        } else if (screen != "find") {
             // under the bar only a risk is shown; what was blocked and JavaScript are in the menu
             std::string warn;
             if (b.direct && !b.anon && !b.page.u.onion()) warn = u::tr("⚠ Conexão direta: os sites veem o seu endereço IP");
@@ -1427,18 +1521,22 @@ struct Window {
             suggestions(el);
             return o;
         }
-        // the menu: six options. In the sheet, a grid of four columns (a row of icons, then a row of their names)
+        // the menu: eight options. In the sheet, a grid of four columns (a row of icons, then a row of their names)
         // and the arrow that closes it; older windows get a list
         struct Option {
             int id;
-            const char *name, *icon;
+            const char *name;
+            std::string icon;
         };
-        const Option options[] = {{ID_FAVS, "Favoritos", ICON_BOOKMARKS}, {ID_HISTORY, "Histórico", ICON_HISTORY},
-                                  {ID_BLOCKED, "Bloqueador de anúncio", ICON_BLOCK}, {ID_DOWNLOADS, "Download", ICON_DOWNLOAD},
-                                  {ID_ACCOUNT, "Conta", ICON_ACCOUNT}, {ID_SETTINGS, "Ajustes", ICON_SETTINGS}};
+        // Desktop shows when it is on (windows that understand it)
+        std::string desktop_icon = std::string(ICON_DESKTOP) + (desktop && ui >= UI_DOCK ? ":on" : "");
+        const Option options[] = {{ID_FAVS, "Favoritos", ICON_BOOKMARKS},         {ID_HISTORY, "Histórico", ICON_HISTORY},
+                                  {ID_DESKTOP, "Desktop", desktop_icon},          {ID_BLOCKED, "Bloqueador de anúncio", ICON_BLOCK},
+                                  {ID_DOWNLOADS, "Download", ICON_DOWNLOAD},      {ID_ACCOUNT, "Conta", ICON_ACCOUNT},
+                                  {ID_SETTINGS, "Ajustes", ICON_SETTINGS},        {ID_FIND, "Localizar na página", ICON_FIND}};
         const size_t n_options = sizeof options / sizeof options[0], COLS = 4;
         bool compact = ui >= UI_COMPACT;
-        auto icon = [&](const char *i) { return compact ? std::string(i) : std::string(); };
+        auto icon = [&](const std::string &i) { return compact ? i : std::string(); };
         auto on = [&](bool v, const char *i) { return std::string(v ? "1" : "") + (compact ? std::string(" ") + i : std::string()); };
         auto menu = [&] {
             if (ui >= UI_PILL) {
@@ -1504,6 +1602,31 @@ struct Window {
                 el("item", ID_FAV_ITEM + (int)i, fav_editing ? u::fmt(u::tr("Remover: %s"), title.c_str()) : title + "\n" + host_of(f[1]), "");
             }
             if (!listed.empty()) el("button", ID_FAV_EDIT, fav_editing ? u::tr("Pronto") : u::tr("Editar"), "");
+            return o;
+        }
+        if (screen == "hist" && ui >= UI_PILL) {
+            // like the suggestions of the search bar: a gray page, the visits by day, and swiping one removes it
+            el("list", -1, "", "gray");
+            el("end", -1, "", "");
+            el("title", -1, u::tr("Histórico"), "");
+            if (b.anon) el("text", -1, u::tr("Esta aba é anônima: o que você abre nela não entra no histórico."), "");
+            listed = store.read("historico");
+            std::reverse(listed.begin(), listed.end());
+            if (listed.size() > MAX_HISTORY) listed.resize(MAX_HISTORY);
+            if (listed.empty()) el("text", -1, u::tr("O histórico está vazio."), "");
+            std::string day, today = u::time_string(time(nullptr), "%Y%m%d"), yesterday = u::time_string(time(nullptr) - 86400, "%Y%m%d");
+            for (size_t i = 0; i < listed.size(); i++) {
+                auto &h = listed[i];
+                if (h.size() < 3) continue;
+                int64_t t = atoll(h[0].c_str());
+                std::string d = u::time_string(t, "%Y%m%d");
+                if (d != day) {
+                    day = d;
+                    el("text", -1, d == today ? u::tr("Hoje") : d == yesterday ? u::tr("Ontem") : u::time_string(t, "%d/%m/%Y"), "");
+                }
+                el("entry", ID_HIST_ITEM + (int)i, clean_text(h[1]).substr(0, 200) + "\t" + h[2].substr(0, 300), u::time_string(t, "%H:%M") + "\t" + site_icon(h[2]));
+            }
+            if (!listed.empty()) el(ui >= UI_DOCK ? "dock" : "button", ID_HIST_CLEAR, u::tr("Apagar histórico"), "");
             return o;
         }
         if (screen == "hist") {
@@ -1581,7 +1704,7 @@ struct Window {
                std::string(u::tr("Fechar todas")) + "\t" + u::tr("Cancelar"));
             ask_close_all = false;
         }
-        std::string kinds = u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Anônimas  %zu"), anon);
+        std::string kinds = u::fmt(u::tr("Abas  %zu"), normal) + "\t" + u::fmt(u::tr("Anônimo  %zu"), anon);
         if (ui >= UI_COMPACT) {  // at the top: the two kinds and the ⋮ button, whose options open right below it
             el("head", -1, "", "");
             el("row", -1, "", "");
@@ -1646,6 +1769,58 @@ struct Window {
     }
 
     void post(const std::string &loading = "") { appwin::post(win, frame(loading)); }
+
+    // the page as wide as the window, or as a computer screen
+    void apply_width() {
+        float w = desktop ? DESKTOP_WIDTH : view_width;
+        if (std::fabs(w - b.width) < 1) return;
+        b.width = w;
+        b.restyle();
+        b.relayout();
+    }
+
+    // scrolls to the current match of Find in page
+    void show_found() {
+        if (b.found_at < 0 || b.found_at >= (int)b.found.size()) return;
+        b.page.scroll_to = std::max(0.f, b.found[b.found_at].y - 80);
+        b.page.token = ++b.tokens;
+    }
+
+    void step_found(int d) {
+        if (b.found.empty()) return;
+        int n = (int)b.found.size();
+        b.found_at = ((b.found_at + d) % n + n) % n;
+        show_found();
+    }
+
+    // swiping a suggestion or a visit away: a favorite leaves the favorites, an address leaves the history
+    void remove_listed(int id) {
+        if (id >= ID_SUGGEST && id < ID_SUGGEST + 100) {
+            size_t i = (size_t)(id - ID_SUGGEST);
+            if (i >= suggested.size()) return;
+            std::string url = suggested[i];
+            auto favs = store.read("favoritos");
+            size_t before = favs.size();
+            favs.erase(std::remove_if(favs.begin(), favs.end(), [&](const std::vector<std::string> &f) { return f.size() >= 2 && f[1] == url; }), favs.end());
+            if (favs.size() != before) store.write("favoritos", favs);
+            else {
+                auto hist = store.read("historico");
+                hist.erase(std::remove_if(hist.begin(), hist.end(), [&](const std::vector<std::string> &h) { return h.size() >= 3 && h[2] == url; }), hist.end());
+                store.write("historico", hist);
+            }
+        } else if (id >= ID_HIST_ITEM && id < ID_SUGGEST) {
+            size_t i = (size_t)(id - ID_HIST_ITEM);
+            if (i >= listed.size() || listed[i].size() < 3) return;
+            auto hist = store.read("historico");
+            for (size_t k = hist.size(); k-- > 0;)
+                if (hist[k].size() >= 3 && hist[k][0] == listed[i][0] && hist[k][2] == listed[i][2]) {
+                    hist.erase(hist.begin() + (long)k);
+                    break;
+                }
+            store.write("historico", hist);
+        } else return;
+        b.notice = u::tr("Removido.");
+    }
 
     // events that arrive while loading: only "stop" and closing matter
     bool stop_asked = false, closing = false;
@@ -1824,14 +1999,18 @@ struct Window {
                 post();
                 continue;
             }
+            if (kind == "remove") {  // a suggestion or a visit swiped away
+                remove_listed(id);
+                post();
+                continue;
+            }
             if (kind == "metrics") {
                 if (b.metrics.load(val)) b.relayout();
             } else if (kind == "size") {
                 float w = (float)atof(val.c_str());
-                if (w >= 200 && w <= 2000 && std::fabs(w - b.width) >= 1) {
-                    b.width = w;
-                    b.restyle();
-                    b.relayout();
+                if (w >= 200 && w <= 2000) {
+                    view_width = w;
+                    apply_width();
                 }
             } else if (kind == "got") {
                 note_got(val);
@@ -1846,7 +2025,8 @@ struct Window {
                 } else if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
                 else busy([&] { b.history(-1); });
             } else if (kind == "submit") {
-                if (id == ID_ADDRESS) {
+                if (id == ID_FIND) step_found(1);
+                else if (id == ID_ADDRESS) {
                     focused = false;
                     navigate(address);
                 } else if (id == ID_SC_URL || id == ID_SC_NAME) save_shortcut();
@@ -1856,6 +2036,10 @@ struct Window {
                 if (id == ID_ADDRESS) {
                     address = val;
                     if (focused) query = val, redraw = true;  // the suggestions follow what is typed
+                } else if (id == ID_FIND && screen == "find") {
+                    b.find(val);
+                    show_found();
+                    redraw = true;
                 }
                 else if (id == ID_FIELD) edit_value = val;
                 else if (id == ID_SC_NAME) sc_name = val;
@@ -1949,6 +2133,17 @@ struct Window {
                 else if (id == ID_ACCOUNT) screen = "conta";
                 else if (id == ID_DOWNLOADS) screen = "down";
                 else if (id == ID_HISTORY) screen = "hist";
+                else if (id == ID_DESKTOP) {
+                    desktop = !desktop;
+                    apply_width();
+                    screen.clear();
+                    b.notice = desktop ? u::tr("Modo desktop ligado.") : u::tr("Modo desktop desligado.");
+                } else if (id == ID_FIND) {
+                    screen = "find";
+                    b.clear_find();
+                } else if (id == ID_FIND_NEXT) step_found(1);
+                else if (id == ID_FIND_PREV) step_found(-1);
+                else if (id == ID_FIND_CLOSE) screen.clear();
                 else if (id == ID_FAV_EDIT) fav_editing = !fav_editing;
                 else if (id >= ID_FAV_ITEM && id < ID_HIST_ITEM) {
                     size_t i = (size_t)(id - ID_FAV_ITEM);

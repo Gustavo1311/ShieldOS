@@ -1,6 +1,9 @@
 // Shield OS - mkrootfs: builds the system image (shieldos.zip) the app installs.
 //
-//  mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build_number]
+//  mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build_number] [previous packages.idx]
+//
+// A package whose version has @BUILD@ gets the number of this build only when its content changed: with the
+// list published last (packages.idx), one with the same content keeps its version, so only what changed updates.
 //
 // Steps: copies the base tree, creates the native executables in /bin and /sbin,
 // creates/uses the official Ed25519 key, packs and signs the base .spi packages,
@@ -71,12 +74,12 @@ static bool load_or_create_key(const std::string &dir, uint8_t sk[64], uint8_t p
 }
 
 int main(int argc, char **argv) {
-    if (argc < 5 || argc > 7) {
-        fprintf(stderr, "usage: mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build]\n");
+    if (argc < 5 || argc > 8) {
+        fprintf(stderr, "usage: mkrootfs <rootfs_src> <packages_src> <output.zip> <key_dir> [dex_dir] [build] [previous packages.idx]\n");
         return 2;
     }
     std::string src = argv[1], pkgs = argv[2], out = argv[3], keydir = argv[4];
-    std::string dexdir = argc > 5 ? argv[5] : "", build = argc > 6 ? argv[6] : "0";
+    std::string dexdir = argc > 5 ? argv[5] : "", build = argc > 6 ? argv[6] : "0", previous = argc > 7 ? argv[7] : "";
 
     // 1. base tree
     std::vector<hostfs::Item> items;
@@ -124,8 +127,26 @@ int main(int argc, char **argv) {
     while (!api.empty() && api.back() == '\n') api.pop_back();
     add_file("/boot/api", api + " " + build + "\n", 0644);
 
+    // the list published last, signed with the same key: the content and the version of each package
+    std::map<std::string, std::pair<std::string, std::string>> before;  // name: content, version
+    if (!previous.empty()) {
+        std::string blob, err;
+        spi::Package last;
+        std::vector<spi::Entry> listed;
+        if (!hostfs::read_file(previous, blob) || !spi::parse(blob, last, err) || !last.is_signed || memcmp(last.pubkey, pk, 32) != 0 ||
+            !spi::archive_unpack(last.payload, listed, err))
+            fprintf(stderr, "mkrootfs: %s: the previous list was not read; every package gets this build\n", previous.c_str());
+        else
+            for (auto &e : listed) {
+                spi::Manifest lm;
+                std::string lerr;
+                if (spi::Manifest::parse(e.data, lm, lerr) && !lm.get("content").empty()) before[lm.get("name")] = {lm.get("content"), lm.get("version")};
+            }
+    }
+
     // 5. .spi packages: all of them are published next to the zip, with a signed list
     std::vector<spi::Entry> index;
+    int kept = 0, changed = 0;
     std::string pub = (out.rfind('/') == std::string::npos ? "." : out.substr(0, out.rfind('/'))) + "/packages";
     hostfs::mkdirs(pub);
     {
@@ -229,12 +250,46 @@ int main(int argc, char **argv) {
                 entries.push_back({'f', 0644u, "usr/lib/apps/" + id + ".sig", spi::to_hex(sig, 64) + "\n"});
                 if (!app) entries.push_back({'f', 0755u, "usr/lib/apps/" + id, "#!native devtool\n"});
             }
+            // the content of the package (the manifest with @BUILD@ as it is, and its files; signatures follow them)
+            std::string content;
+            {
+                std::string all = raw;
+                if (b != std::string::npos) all.replace(b, build.size(), "@BUILD@");
+                for (auto &e : entries) {
+                    if (e.path.size() > 4 && e.path.compare(e.path.size() - 4, 4, ".sig") == 0) continue;
+                    all += std::string(1, '\0') + e.type + e.path + '\0' + std::to_string(e.mode) + '\0' + std::to_string(e.data.size()) + '\0' + e.data;
+                }
+                uint8_t h[32];
+                sha256(all.data(), all.size(), h);
+                content = spi::to_hex(h, 32);
+            }
+            if (b != std::string::npos) {
+                // the same content as in the list published last: the same version, so nobody gets it again.
+                // The version is prefix @BUILD@ suffix: the number of the last one is between them
+                size_t sol = raw.rfind('\n', b), eol = raw.find('\n', b);
+                sol = sol == std::string::npos ? 0 : sol + 1;
+                eol = eol == std::string::npos ? raw.size() : eol;
+                size_t eq = raw.find('=', sol);
+                std::string prefix = raw.substr(eq + 1, b - eq - 1), suffix = raw.substr(b + build.size(), eol - b - build.size()), num;
+                auto last = before.find(m.get("name"));
+                if (last != before.end() && last->second.first == content && raw.compare(sol, eq - sol, "version") == 0) {
+                    const std::string &old = last->second.second;
+                    if (old.size() > prefix.size() + suffix.size() && old.compare(0, prefix.size(), prefix) == 0 &&
+                        old.compare(old.size() - suffix.size(), suffix.size(), suffix) == 0)
+                        num = old.substr(prefix.size(), old.size() - prefix.size() - suffix.size());
+                }
+                if (!num.empty() && num.find_first_not_of("0123456789") == std::string::npos) {
+                    raw.replace(b, build.size(), num);
+                    if (!spi::Manifest::parse(raw, m, err)) return 1;
+                    kept++;
+                } else changed++;
+            }
             std::string blob = spi::build(raw, spi::archive_pack(entries), sk);
             if (!hostfs::write_file(pub + "/" + m.get("name") + ".spi", blob)) return 1;
             uint8_t h[32];
             sha256(blob.data(), blob.size(), h);
             bool code = stat((dir + "/src").c_str(), &src_st) == 0;
-            index.push_back({'f', 0644u, m.get("name"), raw + "\nsha256=" + spi::to_hex(h, 32) + (code ? "\napi=" + api : "") + "\n"});
+            index.push_back({'f', 0644u, m.get("name"), raw + "\nsha256=" + spi::to_hex(h, 32) + (code ? "\napi=" + api : "") + "\ncontent=" + content + "\n"});
             if (m.get("download") == "yes") continue;  // not preinstalled
             std::string name = m.get("name") + "-" + m.get("version") + ".spi";
             add_file("/var/cache/spi/" + name, blob, 0644);
@@ -242,6 +297,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!hostfs::write_file(pub + "/packages.idx", spi::build("name=packages\nversion=" + build + "\n", spi::archive_pack(index), sk))) return 1;
+    if (!previous.empty()) fprintf(stderr, "mkrootfs: %d packages changed (build %s), %d kept their version\n", changed, build.c_str(), kept);
     secure_zero(sk, sizeof sk);
 
     // 6. empty state files

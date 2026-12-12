@@ -3,6 +3,8 @@
 # Usage: tools/build_rootfs.sh [output.zip] [info_file] [download_url] [dex_dir] [build]
 #  info_file: receives "url=", "sha256=" and "size=" and goes inside the APK,
 #  so the app can download the zip and check it is exactly this one.
+#  SHIELD_PREV_INDEX: the packages.idx published last; packages whose content did not change keep their version,
+#  so an update only brings what changed (without it, every package gets this build).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,7 +18,9 @@ BUILD="$ROOT/build/tools"
 cmake -S "$ROOT/tools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release > /dev/null
 cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 2)" > /dev/null
 mkdir -p "$(dirname "$OUT")" "$ROOT/build/keys"
-"$BUILD/mkrootfs" "$ROOT/rootfs" "$ROOT/packages" "$OUT" "$ROOT/build/keys" "$DEX" "$NUM"
+PREV=()
+if [ -n "${SHIELD_PREV_INDEX:-}" ] && [ -f "$SHIELD_PREV_INDEX" ]; then PREV=("$SHIELD_PREV_INDEX"); fi
+"$BUILD/mkrootfs" "$ROOT/rootfs" "$ROOT/packages" "$OUT" "$ROOT/build/keys" "$DEX" "$NUM" ${PREV[@]+"${PREV[@]}"}
 
 if [ -n "$INFO" ]; then
   mkdir -p "$(dirname "$INFO")"
