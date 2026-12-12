@@ -197,6 +197,9 @@ int sys_pkg_fetch(const char *name, int build, void (*progress)(long done, long 
 int sys_download_check(const char *url, int tor);
 int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total)); /* port; then sys_tor_stop */
 void sys_tor_stop(void);
+/* the configuration Tor starts with (pontes, país de saída), one option per line; only UseBridges, Bridge (plain,
+ * address:port and optional fingerprint), ExitNodes {cc} and StrictNodes are taken. It counts from the next start. */
+int sys_tor_config(const char *text);
 /* fd: read and write; tor: port of Tor, or 0 to connect directly; reply: see hal/Download.java */
 int sys_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n);
 /* connections of the browser (sxweb); same checks as hdownload. tor: port of Tor or 0. Answers a handle.

@@ -483,6 +483,37 @@ int main(int argc, char **argv) {
         wait("Conta");
         tap("Conta");
         check(wait("Contas em breve."), "Conta only says it comes later");
+        {
+            // Desktop and Find in page: green (":on") when on, gray (":off") where there is no page
+            auto extra = [&](const char *id, const char *label) {
+                std::string k = std::string("icon") + '\0' + id + '\0' + label + '\0';
+                size_t at = frame.find(k);
+                if (at == std::string::npos) return std::string("?");
+                size_t end = frame.find('\0', at + k.size());
+                std::string x = frame.substr(at + k.size(), end - at - k.size());
+                return x.size() >= 4 && x.compare(x.size() - 4, 4, ":off") == 0 ? std::string("off") : x.size() >= 3 && x.compare(x.size() - 3, 3, ":on") == 0 ? std::string("on") : std::string("");
+            };
+            event("back", -1, "");
+            wait(std::string("icon") + '\0' + "7" + '\0' + "Menu");
+            tap("Menu");
+            wait("Fechar menu");
+            check(extra("45", "Desktop") == "" && extra("46", "Localizar na página") == "", "on a page Desktop and Find in page are neither on nor gray");
+            event("tap", 46, "");
+            wait(std::string("input") + '\0' + "46" + '\0');
+            tap("Menu");
+            check(wait("Fechar menu") && extra("46", "Localizar na página") == "on" && in("input", "46", "Localizar na página"),
+                  "with Find in page open the menu shows its icon green, and the field stays");
+            event("tap", 46, "");
+            check(wait(std::string("input") + '\0' + "2" + '\0') && frame.find(std::string("input") + '\0' + "46") == std::string::npos, "Find in page again turns it off");
+            event("tap", 10, "");
+            wait(std::string("\x1fInstagram\n"));
+            tap("Menu");
+            check(wait("Fechar menu") && extra("45", "Desktop") == "off" && extra("46", "Localizar na página") == "off", "on the home page Desktop and Find in page are gray");
+            event("tap", 45, "");
+            check(wait("Abra uma página para usar."), "they only say they need a page");
+            event("tap", 4, "");
+            wait("Olá");
+        }
         sh("mkdir -p Download");
         call({"write", "/home/ana/Download/baixado.txt", "x"});
         tap("Menu");
@@ -495,6 +526,120 @@ int main(int argc, char **argv) {
         check(wait("Conexão direta (sem Tor)") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") && in("item", "25", "Sobre o Véu", "path:M12,2") &&
                   frame.find(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") != std::string::npos,
               "Ajustes has what left the menu: images, JavaScript, the direct connection, new identity and about");
+        {
+            const char *cats[] = {"Geral", "Privacidade e segurança", "Bloqueador de anúncios", "Rede Tor", "Downloads"};
+            bool all = true;
+            size_t at = 0;
+            for (auto c : cats) {
+                size_t n = frame.find(std::string("text") + '\0' + "-1" + '\0' + c + '\0', at);
+                all = all && n != std::string::npos;
+                if (n != std::string::npos) at = n;
+            }
+            check(all && in("switch", "69", "Bloquear anúncios e rastreadores") && in("item", "76", "País de saída: Automático") && in("switch", "79", "Salvar arquivos sem perguntar"),
+                  "Ajustes in categories: general, privacy, the ad blocker, Tor and downloads");
+            check(frame.find("Pedir a digital") == std::string::npos, "the fingerprint only shows where the window can ask for it");
+            auto saved = [&](const std::string &line) {
+                call({"read", "/data/user/ana/shield-browser/ajustes"});
+                return has(line.c_str());
+            };
+            event("value", 69, "0");
+            check(wait(std::string("switch") + '\0' + "69" + '\0' + "Bloquear anúncios e rastreadores" + '\0' + " ") && saved("bloquear\t0"), "the ad blocker turns off and is kept");
+            event("value", 69, "1");
+            wait(std::string("switch") + '\0' + "69" + '\0' + "Bloquear anúncios e rastreadores" + '\0' + "1 ");
+            event("value", 70, "1");
+            check(wait("Sites permitidos (1)"), "Permitir anúncios neste site keeps the site");
+            event("tap", 73, "");
+            wait("Domínios que o Véu bloqueia");
+            event("value", 84, "isto não");
+            event("tap", 85, "");
+            check(wait("Domínio inválido."), "Meus bloqueios refuses what is not a domain");
+            event("value", 84, "https://www.Anuncios.example.com/x");
+            event("tap", 85, "");
+            bool mine_ok = wait("anuncios.example.com será bloqueado.");
+            call({"read", "/data/user/ana/shield-browser/bloqueio-meus"});
+            check(mine_ok && has("anuncios.example.com") && in("item", "8300", "Remover: anuncios.example.com"), "Meus bloqueios keeps the domain");
+            event("back", -1, "");
+            check(wait("Meus bloqueios (1)"), "back goes to Ajustes");
+            event("tap", 76, "");
+            check(wait("Os sites veem o Tor saindo") && in("item", "8001", "Alemanha"), "País de saída lists the countries");
+            event("tap", 8001, "");
+            check(wait("O Tor vai reconectar com a nova configuração.") && saved("tor_pais\tde") && frame.find("País de saída: Alemanha") != std::string::npos, "the exit country is kept and Tor reconnects");
+            event("tap", 77, "");
+            wait("Pontes ajudam");
+            event("value", 82, "obfs4 192.0.2.1:443 ABCD cert=x");
+            event("tap", 83, "");
+            check(wait("Só pontes comuns"), "obfs4 bridges are refused");
+            event("value", 82, "192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567");
+            event("tap", 83, "");
+            bool bridge_ok = wait("Ponte adicionada.");
+            call({"read", "/data/user/ana/shield-browser/pontes"});
+            check(bridge_ok && has("192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567"), "a plain bridge is kept");
+            event("value", 81, "1");
+            check(wait("O Tor vai reconectar") && saved("tor_pontes\t1"), "Usar pontes is kept");
+            event("back", -1, "");
+            check(wait("Pontes: ligadas (1)"), "Ajustes says the bridges are on");
+            event("value", 79, "1");
+            check(wait(std::string("switch") + '\0' + "79" + '\0' + "Salvar arquivos sem perguntar" + '\0' + "1 ") && saved("salvar_direto\t1"), "Salvar arquivos sem perguntar is kept");
+            event("value", 79, "0");
+            wait(std::string("switch") + '\0' + "79" + '\0' + "Salvar arquivos sem perguntar" + '\0' + " ");
+            // the fingerprint: only on after the phone confirms; then Véu opens locked
+            event("ui", -1, "6");
+            check(wait("Pedir a digital ao abrir o Véu") && in("switch", "67", "Pedir a digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
+            event("value", 66, "1");
+            check(wait(std::string("action") + '\0' + "-1" + '\0' + "auth ") && !saved("digital_veu\t1"), "turning the fingerprint on asks the phone first");
+            event("auth", -1, "fail");
+            usleep(200000);
+            check(!saved("digital_veu\t1"), "cancelled, it stays off");
+            event("value", 66, "1");
+            wait(std::string("action") + '\0' + "-1" + '\0' + "auth ");
+            event("auth", -1, "ok");
+            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Pedir a digital ao abrir o Véu" + '\0' + "1 ") && saved("digital_veu\t1"), "confirmed, it is on");
+            call({"write", "/data/user/ana/shield-browser/saida", "1\n"});  // Véu was left long ago
+            event("resume", -1, "");
+            check(wait("Véu bloqueado") && in("button", "86", "Desbloquear", "") && frame.find(std::string("action") + '\0' + "-1" + '\0' + "auth ") != std::string::npos,
+                  "coming back, Véu is locked and asks the fingerprint");
+            event("auth", -1, "fail");
+            check(wait("Véu bloqueado"), "cancelled, it stays locked");
+            event("tap", 86, "");
+            wait(std::string("action") + '\0' + "-1" + '\0' + "auth ");
+            event("auth", -1, "ok");
+            check(wait(std::string("switch") + '\0' + "66") && frame.find("Véu bloqueado") == std::string::npos, "confirmed, it opens where it was");
+            event("value", 66, "0");
+            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Pedir a digital ao abrir o Véu" + '\0' + " ") && saved("digital_veu\t0"), "turning it off needs nothing");
+            for (const char *f : {"pontes", "bloqueio-meus", "bloqueio-excecoes", "ajustes"}) call({"write", std::string("/data/user/ana/shield-browser/") + f, ""});
+            event("tap", 78, "");
+            wait("Reconectando ao Tor...");
+            tap("Menu");
+            wait("Fechar menu");
+            event("tap", 24, "");
+            check(wait(std::string("title") + '\0' + "-1" + '\0' + "Bloqueador de anúncio") && in("switch", "69", "Bloquear anúncios e rastreadores") &&
+                      frame.find("Rede Tor") == std::string::npos,
+                  "the ad blocker of the menu opens its options");
+            tap("Menu");
+            wait("Ajustes");
+            tap("Ajustes");
+            wait("Nova identidade (apaga o histórico)");
+        }
+        {
+            // the kernel takes only the Tor options a program may set, and the HAL writes them where Tor reads them
+            const char *good = "ExitNodes {de}\nStrictNodes 1\nUseBridges 1\nBridge 192.0.2.1:443 0123456789ABCDEF0123456789ABCDEF01234567\nBridge [2001:db8::1]:9001\n";
+            int r = sys_tor_config(good);
+            std::string rc;
+            if (FILE *f = fopen((std::string(g_host_data_dir) + "/torrc").c_str(), "r")) {
+                char buf[1024];
+                size_t n = fread(buf, 1, sizeof buf, f);
+                rc.assign(buf, n);
+                fclose(f);
+            }
+            check(r == 0 && rc == good, "sys_tor_config writes the bridges and the exit country");
+            check(sys_tor_config("ControlPort 9051\n") == -EINVAL && sys_tor_config("Bridge obfs4 192.0.2.1:443 cert=x\n") == -EINVAL &&
+                      sys_tor_config("ExitNodes {de},{xyz}\n") == -EINVAL && sys_tor_config("Bridge 192.0.2.1:99999\n") == -EINVAL &&
+                      sys_tor_config("UseBridges 1\nLog notice file /tmp/x\n") == -EINVAL,
+                  "it refuses anything else: control port, transports, bad countries or ports, logs");
+            std::string many;
+            for (int i = 0; i < 13; i++) many += "Bridge 192.0.2." + std::to_string(i + 1) + ":443\n";
+            check(sys_tor_config(many.c_str()) == -EINVAL, "at most 12 bridges");
+        }
         tap("Nova identidade (apaga o histórico)");
         check(wait("Nova identidade:"), "new identity");
         call({"read", "/data/user/ana/shield-browser/historico"});

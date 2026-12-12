@@ -6,6 +6,7 @@
  */
 #include "kinternal.h"
 #include "shield/session.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1149,6 +1150,71 @@ int sys_tor_start(const char *lib, size_t n, int (*step)(long done, long total))
 }
 
 void sys_tor_stop(void) { hal_tor_stop(); }
+
+/* one line of the Tor configuration a program may set; nothing that opens a port, writes files or runs programs */
+static int tor_line_ok(const char *l, size_t n, int *bridges) {
+    char line[256];
+    if (n == 0) return 1;
+    if (n >= sizeof line) return 0;
+    memcpy(line, l, n);
+    line[n] = 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = line[i];
+        if (!(isalnum((unsigned char)c) || c == ' ' || c == '.' || c == ':' || c == '[' || c == ']' || c == '{' || c == '}' || c == ',')) return 0;
+    }
+    if (!strcmp(line, "UseBridges 0") || !strcmp(line, "UseBridges 1") || !strcmp(line, "StrictNodes 0") || !strcmp(line, "StrictNodes 1")) return 1;
+    if (!strncmp(line, "ExitNodes ", 10)) {  /* {cc} or {cc},{cc}... */
+        const char *p = line + 10;
+        for (;;) {
+            if (p[0] != '{' || !isalpha((unsigned char)p[1]) || !isalpha((unsigned char)p[2]) || p[3] != '}') return 0;
+            p += 4;
+            if (!*p) return 1;
+            if (*p++ != ',') return 0;
+        }
+    }
+    if (!strncmp(line, "Bridge ", 7)) {  /* address:port [40 hex]: plain bridges, no pluggable transports */
+        if (++*bridges > 12) return 0;
+        char *addr = line + 7, *sp = strchr(addr, ' '), *fp = sp ? sp + 1 : NULL;
+        if (sp) *sp = 0;
+        char *colon = strrchr(addr, ':');
+        if (!colon || colon == addr) return 0;
+        long port = strtol(colon + 1, NULL, 10);
+        if (port < 1 || port > 65535 || strspn(colon + 1, "0123456789") != strlen(colon + 1)) return 0;
+        *colon = 0;
+        if (addr[0] == '[') {
+            size_t al = strlen(addr);
+            if (al < 4 || addr[al - 1] != ']' || strspn(addr + 1, "0123456789abcdefABCDEF:") != al - 2) return 0;
+        } else {
+            int dots = 0;
+            for (char *q = addr; *q; q++) {
+                if (*q == '.') dots++;
+                else if (!isdigit((unsigned char)*q)) return 0;
+            }
+            if (dots != 3) return 0;
+        }
+        if (fp && (strlen(fp) != 40 || strspn(fp, "0123456789abcdefABCDEF") != 40)) return 0;
+        return 1;
+    }
+    return 0;
+}
+
+int sys_tor_config(const char *text) {
+    kproc_t *p = proc_self();
+    if (!text) return -EINVAL;
+    if (!security_privacy_on("net") || (p->pkg[0] && !security_pkg_has_perm(p->pkg, "net"))) return -EACCES;
+    size_t len = strlen(text);
+    if (len > 4096) return -E2BIG;
+    int bridges = 0;
+    for (const char *l = text; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t n = e ? (size_t)(e - l) : strlen(l);
+        if (!tor_line_ok(l, n, &bridges)) return -EINVAL;
+        l += n + (e ? 1 : 0);
+    }
+    int r = hal_tor_config(text);
+    if (r == 0) audit_log("tor.config", "bytes=%zu bridges=%d", len, bridges);
+    return r;
+}
 
 /* the HAL keeps the file (Android closes it at the end), so the size comes from the progress */
 static __thread int (*t_dl_step)(long done, long total);

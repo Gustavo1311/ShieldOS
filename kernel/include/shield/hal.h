@@ -30,6 +30,7 @@ int hal_net_fetch(const char *url, char **out, size_t *len);
 int hal_pkg_fetch(const char *name, int build, void (*progress)(long done, long total), char **out, size_t *len);
 int hal_tor_start(const char *lib, size_t n, int (*step)(long done, long total));
 void hal_tor_stop(void);
+int hal_tor_config(const char *text); /* writes the torrc Tor reads when it starts; the kernel checked every line */
 int hal_download(const char *url, int fd, int tor, int (*step)(long done, long total), char *reply, size_t n); /* closes fd */
 /* browser connections: host:port, through Tor's SOCKS5 when socks > 0, with the system's TLS when tls (the
  * certificate must belong to host). isolation separates Tor circuits and TLS sessions. *fd: a local socket */

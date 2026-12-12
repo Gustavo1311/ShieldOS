@@ -99,3 +99,4 @@ SHIELD_FN(void, shield_win_post, (int64_t id, const char *frame, size_t n), (id,
 SHIELD_FN(int, shield_win_next, (int64_t id, int ms, char **event, size_t *n), (id, ms, event, n))
 SHIELD_FN(void, shield_win_finish, (int64_t id), (id))
 SHIELD_FN(int, shield_win_list, (int64_t id, char **out, size_t *n), (id, out, n))
+SHIELD_FN(int, sys_tor_config, (const char *text), (text))

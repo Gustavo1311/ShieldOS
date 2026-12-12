@@ -194,6 +194,16 @@ int hal_tor_start(const char *lib, size_t n, int (*step)(long done, long total))
 
 void hal_tor_stop(void) {}
 
+/* on the host the torrc is a file of the test folder, so the tests can see what Tor would read */
+int hal_tor_config(const char *text) {
+    char path[600];
+    snprintf(path, sizeof path, "%s/torrc", g_host_data_dir);
+    FILE *f = fopen(path, "w");
+    if (!f) return -errno;
+    fputs(text, f);
+    return fclose(f) == 0 ? 0 : -EIO;
+}
+
 /* on the host: plain TCP, for the tests against a local server (no TLS, no Tor) */
 int hal_conn_open(const char *host, int port, int tls, int socks, const char *isolation, int *fd) {
     struct addrinfo hints, *res = NULL, *a;
