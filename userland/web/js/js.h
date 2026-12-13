@@ -146,6 +146,7 @@ struct Page {
     std::function<void()> changed;                               // the document was changed
     std::function<std::string(const std::string &)> resolve;   // relative address -> absolute
     std::function<void(int)> history;                           // history.back(): -1, forward: 1
+    std::function<void(const std::string &)> open_window;       // window.open(url): the browser decides (no pop-ups by itself)
 };
 
 class Engine {

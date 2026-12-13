@@ -452,7 +452,24 @@ static std::string run_js(const std::string &html, const std::string &code, std:
     return out;
 }
 
+static void test_js_open() {
+    // window.open: the browser decides (Véu blocks it, or opens a tab after a tap); the page always gets null
+    auto d = parse_html("");
+    js::Page pg;
+    pg.doc = d.get();
+    pg.url = "https://example.com/";
+    std::string out, opened;
+    pg.log = [&](const std::string &s) { out += s + "\n"; };
+    pg.resolve = [](const std::string &s) { return s.compare(0, 4, "http") == 0 ? s : "https://example.com" + s; };
+    pg.open_window = [&](const std::string &s) { opened += s + ";"; };
+    js::Engine e(pg);
+    e.run("console.log(window.open('/ad') === null, open('https://ads.example/x', '_blank') === null); open();", "t.js");
+    CHECK(opened == "https://example.com/ad;https://ads.example/x;about:blank;", "window.open goes to the browser, resolved");
+    CHECK(out == "true true\n", "and the page gets null");
+}
+
 static void test_js() {
+    test_js_open();
     std::string o = run_js("", R"(
         var log = console.log;
         log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);

@@ -19,8 +19,8 @@ O QUE ELE FAZ
   Bloqueios           rastreadores conhecidos (/etc/veu/bloqueio),
                       iframes, videos, audios e fontes da web.
   Imagens             bloqueadas: toque numa para carregar, ou use
-                      Menu > Carregar as imagens desta pagina.
-  JavaScript          desligado. Menu > JavaScript neste site liga
+                      Ajustes > Privacidade > Carregar as imagens.
+  JavaScript          desligado. Ajustes > Privacidade > JavaScript liga
                       so para o site aberto, ate fechar a janela. Os
                       scripts nao tem fetch, XMLHttpRequest, cookies
                       nem localStorage: nao mandam nada para fora.
@@ -57,12 +57,34 @@ ABAS
 MENU
   Favoritos           adicionar a pagina, ver e remover.
   Historico           as paginas abertas, com Apagar historico.
-  Conexao direta      sem o Tor, depois de um aviso. Embaixo da
-                      barra de pesquisa fica um aviso o tempo todo.
-  Nova identidade     apaga cookies, historico e liberacoes de
-                      JavaScript, fecha as outras abas e troca os
-                      caminhos do Tor. Favoritos e atalhos ficam.
-  Bloqueados          o que nao foi carregado na pagina.
+  Desktop             a pagina como num computador (verde ligado).
+  Bloqueador          um toque liga e desliga (verde ligado); as
+                      opcoes ficam em Ajustes > Bloqueador.
+  Localizar           destaca e percorre o texto procurado.
+  Desktop e Localizar so funcionam numa pagina: na pagina inicial
+  ficam cinza, com o icone quase apagado.
+
+AJUSTES
+  Menus por categoria; cada um abre a sua tela (a barra de pesquisa
+  so aparece na pagina inicial e nos sites; nas outras telas o topo
+  tem Voltar e o nome da tela).
+  Geral               modo desktop e carregar imagens sempre.
+  Pagina inicial      mostrar os atalhos do Veu, adicionar e editar
+                      os seus.
+  Pesquisa            o buscador (DuckDuckGo, Startpage, Mojeek ou
+                      Brave Search) e as sugestoes da barra.
+  Abas                fechar todas, e fechar as anonimas junto com
+                      a ultima aba normal.
+  Privacidade         digital, JavaScript, imagens da pagina,
+                      apagar o historico ao fechar, nova identidade.
+  Bloqueador          no topo, um grafico do que foi bloqueado nos
+                      ultimos 7 dias e os sites com mais bloqueios
+                      (abas anonimas nao entram); bloquear anuncios
+                      que abrem outra aba; sites permitidos; seus
+                      bloqueios; avisos de cookies.
+  Rede Tor            estado, conexao direta, pais de saida, pontes
+                      e reconectar.
+  Downloads           salvar sem perguntar e ver os arquivos.
 
 ATUALIZACOES
   O Veu vem inteiro no pacote shield-browser, assinado pela chave do

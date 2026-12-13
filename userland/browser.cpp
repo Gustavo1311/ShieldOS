@@ -229,6 +229,11 @@ public:
     bool direct = false, tor_failed = false, all_js = false, images_all = false;
     // the ad blocker: on or off, the sites where it is off, and the domains the person blocks too
     bool block_on = true, hide_cookie_banners = false, save_direct = false;
+    // Bloquear anúncios que abrem outra aba; and Mostrar atalhos do Véu on the home page
+    bool block_tabs = true, show_defaults = true;
+    bool tapping = false;  // a tap of the person is being handled: only then may a page open a tab
+    std::function<void(const std::string &)> on_new_tab;  // a tab the page asked for and the person allowed
+    int tab_notice_token = -1;  // the page whose blocked tab was already told
     std::set<std::string> block_allowed;
     Blocklist mine;
     std::string tor_conf;  // the Tor configuration of the person (bridges, exit country), given before Tor starts
@@ -265,6 +270,17 @@ public:
     bool should_block(const std::string &host, const std::string &site, const Page &p) const {
         if (!block_on || block_allowed.count(p.first_party) || site == p.u.site()) return false;
         return block.blocked(host) || mine.blocked(host);
+    }
+
+    // the blocker of tabs works on this page (the blocker is on, and the site is not one of the allowed)
+    bool tabs_blocked() const { return block_on && block_tabs && !block_allowed.count(page.first_party); }
+    // an address of the list of ads (or of the person's), from another site
+    bool ad_address(const Url &to) const { return to.valid && !to.host.empty() && to.site() != page.u.site() && (block.blocked(to.host) || mine.blocked(to.host)); }
+    // a tab an ad tried to open: kept in what was blocked on the page, and said once per page
+    void tab_blocked(const std::string &to) {
+        if (page.blocked.size() < 2000) page.blocked.push_back(u::tr("aba de anúncio: ") + to.substr(0, 500));
+        if (tab_notice_token != page.token) notice = u::tr("Aba de anúncio bloqueada.");
+        tab_notice_token = page.token;
     }
 
     // ----- Tor -----
@@ -641,6 +657,11 @@ public:
             return r.valid ? r.str() : s;
         };
         jp.history = [this](int d) { pending_hist = d; };
+        // window.open: blocked with the blocker of tabs on; otherwise a new tab, only from a tap of the person
+        jp.open_window = [this](const std::string &s) {
+            if (tabs_blocked()) tab_blocked(s);
+            else if (tapping && on_new_tab && parse_url(s).valid && parse_url(s).http()) on_new_tab(s);
+        };
         page.js.reset(new js::Engine(jp));
         std::vector<Node *> scripts;
         walk(page.doc->root, [&](Node *n) {
@@ -827,6 +848,7 @@ public:
             cells.push_back("<td><a href=\"" + esc(href) + "\">" + mark + "<br>" + esc(name) + "</a></td>");
         };
         for (auto &d : DEFAULT_SHORTCUTS) {
+            if (!show_defaults) break;  // Ajustes > Página inicial: Mostrar atalhos do Véu
             std::string icon = std::string(ICONS) + d.icon;
             cell(d.url, d.color, d.letter, d.name, "", u::exists(icon) ? icon : "");
         }
@@ -1052,6 +1074,11 @@ public:
             }
         }
         if (!hit) return nullptr;
+        tapping = true;
+        struct Done {
+            bool &t;
+            ~Done() { t = false; }
+        } done{tapping};
         // scripts see the click first
         if (page.js) {
             bool go_on = page.js->dispatch(hit, "click");
@@ -1135,6 +1162,12 @@ public:
                 return nullptr;
             }
             if (to.valid && to.scheme == "file" && page.u.scheme != "file") return nullptr;
+            // a link that opens another tab, to an ad: blocked with the blocker of tabs (other links open here)
+            std::string target = lower(trim(link->get("target")));
+            if (!target.empty() && target != "_self" && target != "_top" && target != "_parent" && tabs_blocked() && ad_address(to)) {
+                tab_blocked(to.str());
+                return nullptr;
+            }
             go(to.valid ? to.str() : href);
         }
         return nullptr;
@@ -1157,6 +1190,10 @@ public:
         if (!pending_nav.empty()) {
             std::string to = pending_nav;
             pending_nav.clear();
+            if (!tapping && tabs_blocked() && ad_address(parse_url(to))) {  // a script that sends to an ad by itself
+                tab_blocked(to);
+                return;
+            }
             go(to);
             return;
         }
@@ -1238,7 +1275,11 @@ enum {
     ID_SET_DESKTOP = 64, ID_SET_IMAGES = 65, ID_SET_FP_VEU = 66, ID_SET_FP_ANON = 67, ID_SET_CLEAR_EXIT = 68, ID_SET_BLOCK = 69, ID_SET_ALLOW_SITE = 70,
     ID_SET_BLOCKED_PAGE = 71, ID_SET_ALLOWED = 72, ID_SET_MINE = 73, ID_SET_COOKIES = 74, ID_TOR_STATE = 75, ID_TOR_COUNTRY = 76, ID_TOR_BRIDGES = 77,
     ID_TOR_RECONNECT = 78, ID_SET_SAVE_DIRECT = 79, ID_SET_DOWNLOADS = 80, ID_BRIDGE_USE = 81, ID_BRIDGE_INPUT = 82, ID_BRIDGE_ADD = 83, ID_MINE_INPUT = 84,
-    ID_MINE_ADD = 85, ID_UNLOCK = 86, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
+    ID_MINE_ADD = 85, ID_UNLOCK = 86, ID_SCREEN_BACK = 87,
+    // the menus of Ajustes, and what is new in them
+    ID_CAT_GERAL = 88, ID_CAT_INICIO = 89, ID_CAT_PESQUISA = 90, ID_CAT_ABAS = 91, ID_CAT_PRIV = 92, ID_CAT_BLOCK = 93, ID_CAT_TOR = 94, ID_CAT_DOWN = 95,
+    ID_SET_SHORTCUTS = 96, ID_SC_ADD = 97, ID_SC_EDIT = 98, ID_SET_SUGGEST = 99, ID_ENGINE = 8400, ID_TABS_CLOSE_NORMAL = 8500, ID_TABS_CLOSE_ANON = 8501,
+    ID_SET_CLOSE_ANON = 8502, ID_SET_BLOCK_TABS = 8503, ID_STATS_RESET = 8504, ID_CHART = 8505, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
@@ -1293,6 +1334,23 @@ struct Country {
 const Country COUNTRIES[] = {{"Automático", ""},        {"Alemanha", "de"},     {"Holanda", "nl"}, {"Suíça", "ch"},       {"França", "fr"}, {"Suécia", "se"},
                              {"Estados Unidos", "us"}, {"Canadá", "ca"},       {"Reino Unido", "gb"}, {"Brasil", "br"}, {"Japão", "jp"}};
 const size_t MAX_BRIDGES = 12, MAX_MINE = 200;
+// Pesquisa: the search engines offered, all of them work without JavaScript
+struct Engine {
+    const char *key, *name, *url;
+};
+const Engine ENGINES[] = {{"duckduckgo", "DuckDuckGo", "https://html.duckduckgo.com/html/?q=%s"},
+                          {"startpage", "Startpage", "https://www.startpage.com/do/search?q=%s"},
+                          {"mojeek", "Mojeek", "https://www.mojeek.com/search?q=%s"},
+                          {"brave", "Brave Search", "https://search.brave.com/search?q=%s"}};
+const char *const ICON_TAB = "path:M21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V5h10v4h8V19z";
+const char *const ICON_FOLDER = "path:M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z";
+const char *const ICON_SHIELD = "path:M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5l-9,-4z";
+const char *const ICON_TUNE = "path:M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z";
+// Desktop and Find in page where they cannot be used: only thin lines, almost gone on the gray circle
+const char *const ICON_DESKTOP_FAINT = "path:M2,3h20v0.8H2zM2,15.2h20v0.8H2zM2,3h0.8v13H2zM21.2,3h0.8v13h-0.8zM11.6,16h0.8v3h-0.8zM8,19h8v0.8H8z";
+const char *const ICON_FIND_FAINT = "path:M5,2h0.8v20H5zM5,2h9v0.8H5zM18.2,8h0.8v14h-0.8zM5,21.2h14v0.8H5zM14,2l5,6h-1l-5,-6z"
+                                    "M15,12.5c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3 1.34,-3 3,-3 3,1.34 3,3zM14.3,12.5c0,-1.27 -1.03,-2.3 -2.3,-2.3s-2.3,1.03 -2.3,2.3 1.03,2.3 2.3,2.3 2.3,-1.03 2.3,-2.3z"
+                                    "M14.1,14.6l0.6,-0.6 2.6,2.6 -0.6,0.6z";
 
 // a plain bridge as Tor takes it: IPv4:port or [IPv6]:port, and maybe the 40 hex of its fingerprint ("" if not valid)
 std::string clean_bridge(std::string t) {
@@ -1358,7 +1416,9 @@ struct Window {
     bool locked = false;                // the phone has to confirm who uses Véu first (fingerprint, face or PIN)
     std::string auth_for;               // what the confirmation asked is for: "unlock", "set:<key>" or "anon"
     std::string bridge_input, mine_input;  // what is typed in Pontes and Meus bloqueios
-    bool came_from_blocker = false;     // the lists of the blocker go back to where they were opened from
+    std::vector<std::string> trail;     // the screens the one on top was opened from: back goes to the last
+    const void *counted_doc = nullptr;  // the page whose blocked things are already in the statistics,
+    size_t counted_n = 0;               // and how many of them
     float view_width = 400;             // the width of the window, in CSS pixels
     int ui = 0;                         // what the window understands, from its "ui" event
     bool focused = false;               // the search bar is being typed in: suggestions over the page
@@ -1447,6 +1507,10 @@ struct Window {
         // an empty "gray" list first: the window paints the page gray; the suggestions go on it, out of the card
         el("list", -1, "", "gray");
         el("end", -1, "", "");
+        if (!flag("sugestoes", true)) {  // Ajustes > Pesquisa
+            el("text", -1, u::tr("As sugestões estão desligadas em Ajustes > Pesquisa."), "");
+            return;
+        }
         bool any = false;
         size_t n = 0;
         for (auto &f : store.read("favoritos")) {
@@ -1510,6 +1574,182 @@ struct Window {
         icon_specs.erase(x.host);
     }
 
+    // ----- screens over the page: back goes to the one each was opened from -----
+    void open_screen(const std::string &name) {
+        if (!screen.empty() && screen != "menu" && screen != name) trail.push_back(screen);
+        screen = name;
+    }
+    void go_back() {
+        if (trail.empty()) {
+            screen.clear();
+            return;
+        }
+        screen = trail.back();
+        trail.pop_back();
+    }
+    // the name of the screen, in the bar at the top in place of the search bar
+    std::string screen_name() const {
+        static const std::pair<const char *, const char *> names[] = {
+            {"ajustes", "Ajustes"}, {"set-geral", "Geral"}, {"set-inicio", "Página inicial"}, {"set-pesquisa", "Pesquisa"}, {"set-abas", "Abas"},
+            {"set-privacidade", "Privacidade e segurança"}, {"bloqueador", "Bloqueador de anúncios"}, {"set-tor", "Rede Tor"},
+            {"set-downloads", "Downloads"}, {"pais", "País de saída"}, {"pontes", "Pontes"}, {"permitidos", "Sites permitidos"},
+            {"meus-bloqueios", "Meus bloqueios"}, {"fav", "Favoritos"}, {"hist", "Histórico"}, {"down", "Download"}, {"conta", "Conta"},
+            {"add", "Novo atalho"}, {"edit", "Editar atalhos"}};
+        for (auto &n : names)
+            if (screen == n.first) return u::tr(n.second);
+        return "Véu";
+    }
+
+    // ----- Pesquisa -----
+    size_t engine_index() const {
+        std::string k = setting("pesquisa");
+        for (size_t i = 0; i < sizeof ENGINES / sizeof ENGINES[0]; i++)
+            if (k == ENGINES[i].key) return i;
+        return 0;
+    }
+    std::string search_url() const { return ENGINES[engine_index()].url; }
+
+    // ----- what the blocker stopped: per day (the last 30) and per site (the 50 with most) -----
+    // the new entries of what was blocked on this page go to the statistics; anonymous tabs keep nothing
+    void count_blocked() {
+        if (b.anon || !store.on) return;
+        const void *doc = b.page.doc.get();
+        if (doc != counted_doc || b.page.blocked.size() < counted_n) counted_doc = doc, counted_n = 0;
+        if (b.page.blocked.size() == counted_n) return;
+        std::string ad = u::tr("rastreador: "), tab = u::tr("aba de anúncio: ");
+        long long ads = 0, tabs_n = 0;
+        for (size_t i = counted_n; i < b.page.blocked.size(); i++) {
+            if (u::starts_with(b.page.blocked[i], ad)) ads++;
+            else if (u::starts_with(b.page.blocked[i], tab)) tabs_n++;
+        }
+        counted_n = b.page.blocked.size();
+        if (ads || tabs_n) add_stats(ads, tabs_n, b.page.first_party);
+    }
+    void add_stats(long long ads, long long tabs_n, const std::string &site) {
+        std::string today = u::time_string(time(nullptr), "%Y%m%d");
+        auto days = store.read("bloqueio-estatisticas");
+        bool found = false;
+        for (auto &r : days) {
+            if (r.size() < 3 || r[0] != today) continue;
+            r[1] = std::to_string(atoll(r[1].c_str()) + ads);
+            r[2] = std::to_string(atoll(r[2].c_str()) + tabs_n);
+            found = true;
+        }
+        if (!found) days.push_back({today, std::to_string(ads), std::to_string(tabs_n)});
+        std::sort(days.begin(), days.end());
+        if (days.size() > 30) days.erase(days.begin(), days.end() - 30);
+        store.write("bloqueio-estatisticas", days);
+        if (site.empty() || site == "veu") return;
+        auto sites = store.read("bloqueio-sites");
+        found = false;
+        for (auto &r : sites)
+            if (r.size() >= 2 && r[0] == site) r[1] = std::to_string(atoll(r[1].c_str()) + ads + tabs_n), found = true;
+        if (!found) sites.push_back({site, std::to_string(ads + tabs_n)});
+        std::stable_sort(sites.begin(), sites.end(), [](const std::vector<std::string> &x, const std::vector<std::string> &y) {
+            return (x.size() > 1 ? atoll(x[1].c_str()) : 0) > (y.size() > 1 ? atoll(y[1].c_str()) : 0);
+        });
+        if (sites.size() > 50) sites.resize(50);
+        store.write("bloqueio-sites", sites);
+    }
+    struct Day {
+        std::string label;
+        long long ads = 0, tabs = 0;
+    };
+    // the last 7 days, oldest first
+    std::vector<Day> last_days() const {
+        static const char *week[] = {"dom", "seg", "ter", "qua", "qui", "sex", "sáb"};
+        auto rows = store.read("bloqueio-estatisticas");
+        std::vector<Day> out;
+        int64_t now = time(nullptr);
+        for (int k = 6; k >= 0; k--) {
+            int64_t t = now - (int64_t)k * 86400;
+            Day d;
+            d.label = k == 0 ? u::tr("hoje") : u::tr(week[atoi(u::time_string(t, "%w").c_str()) % 7]);
+            std::string key = u::time_string(t, "%Y%m%d");
+            for (auto &r : rows)
+                if (r.size() >= 3 && r[0] == key) d.ads = atoll(r[1].c_str()), d.tabs = atoll(r[2].c_str());
+            out.push_back(d);
+        }
+        return out;
+    }
+    static std::string thousands(long long n) {
+        std::string s = std::to_string(n < 0 ? 0 : n), out;
+        for (size_t i = 0; i < s.size(); i++) {
+            if (i && (s.size() - i) % 3 == 0) out += u::tr(".");
+            out += s[i];
+        }
+        return out;
+    }
+    // the bars of the 7 days, drawn here: a picture of W x H in RGB565, as the window takes it ("canvas")
+    static std::string chart_picture(const std::vector<Day> &days, int W, int H) {
+        std::vector<uint16_t> px((size_t)W * H);
+        auto rgb = [](uint32_t c) { return (uint16_t)((((c >> 16) & 0xFF) >> 3) << 11 | (((c >> 8) & 0xFF) >> 2) << 5 | ((c & 0xFF) >> 3)); };
+        auto rect = [&](int x0, int y0, int x1, int y1, uint32_t c, int radius = 0) {  // radius rounds the top corners
+            uint16_t v = rgb(c);
+            for (int y = std::max(0, y0); y < std::min(H, y1); y++)
+                for (int x = std::max(0, x0); x < std::min(W, x1); x++) {
+                    if (radius > 0 && y < y0 + radius) {
+                        int cx = x < x0 + radius ? x0 + radius : x >= x1 - radius ? x1 - radius - 1 : x, cy = y0 + radius;
+                        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > radius * radius) continue;
+                    }
+                    px[(size_t)y * W + x] = v;
+                }
+        };
+        // a white card with round corners on the background of the screen
+        rect(0, 0, W, H, 0xFAFAFB);
+        rect(0, 0, W, H, 0xFFFFFF, 24);
+        for (int y = H - 24; y < H; y++)  // the bottom corners too
+            for (int x = 0; x < W; x++) {
+                int cx = x < 24 ? 24 : x >= W - 24 ? W - 25 : x, cy = H - 25;
+                if (y > cy && (x - cx) * (x - cx) + (y - cy) * (y - cy) > 24 * 24) px[(size_t)y * W + x] = rgb(0xFAFAFB);
+            }
+        long long top = 1;
+        for (auto &d : days) top = std::max(top, d.ads + d.tabs);
+        int base = H - 24, room = base - 28, slot = W / (int)std::max<size_t>(days.size(), 1);
+        for (int k = 1; k <= 2; k++) rect(16, base - room * k / 2, W - 16, base - room * k / 2 + 2, 0xEEF0F2);  // half and the top
+        for (size_t i = 0; i < days.size(); i++) {
+            int x0 = (int)i * slot + slot / 5, x1 = (int)(i + 1) * slot - slot / 5;
+            long long all = days[i].ads + days[i].tabs;
+            if (!all) {
+                rect(x0, base - 6, x1, base, 0xE3E5E8, 3);
+                continue;
+            }
+            int h = std::max(8, (int)(room * all / top)), ha = (int)((long long)h * days[i].ads / all);
+            rect(x0, base - h, x1, base - ha, 0xA5D6A7, ha == h ? 0 : 10);  // the tabs on top, light green
+            rect(x0, base - ha, x1, base, 0x2E9D4A, ha == h ? 10 : 0);      // ads and trackers, green
+        }
+        rect(16, base, W - 16, base + 2, 0xDADCE0);
+        std::string raw(px.size() * 2, '\0');
+        for (size_t i = 0; i < px.size(); i++) raw[2 * i] = (char)(px[i] & 0xFF), raw[2 * i + 1] = (char)(px[i] >> 8);
+        return base64_encode(raw);
+    }
+    // the top of the blocker: the total, the chart of the week with its days, and the numbers
+    template <class El>
+    void stats_view(El &el, bool compact) {
+        auto days = last_days();
+        long long ads = 0, tabs_n = 0;
+        for (auto &d : days) ads += d.ads, tabs_n += d.tabs;
+        el("title", -1, u::fmt(u::tr("%s bloqueados"), thousands(ads + tabs_n).c_str()), "");
+        el("text", -1, b.anon ? u::tr("Nos últimos 7 dias. As abas anônimas não entram na conta.") : u::tr("Nos últimos 7 dias"), "");
+        if (compact) {
+            el("canvas", ID_CHART, "700x260", chart_picture(days, 700, 260));
+            el("grid", -1, "", "7");
+            for (auto &d : days) el("text", -1, d.label, "");
+            el("end", -1, "", "");
+            el("text", -1, u::tr("Verde: anúncios e rastreadores · verde-claro: abas de anúncio"), "");
+        }
+        el("text", -1, u::tr("Estatísticas"), "");
+        if (compact) el("list", -1, "", "");
+        el("item", -1, u::fmt(u::tr("Anúncios e rastreadores: %s"), thousands(ads).c_str()), compact ? ICON_BLOCK : "");
+        el("item", -1, u::fmt(u::tr("Abas de anúncio: %s"), thousands(tabs_n).c_str()), compact ? ICON_TAB : "");
+        auto sites = store.read("bloqueio-sites");
+        if (!sites.empty()) el("text", -1, u::tr("Sites com mais bloqueios"), "");
+        for (size_t i = 0; i < sites.size() && i < 3; i++)
+            if (sites[i].size() >= 2) el("item", -1, u::fmt(u::tr("%s: %s"), sites[i][0].c_str(), thousands(atoll(sites[i][1].c_str())).c_str()), compact ? ICON_DIRECT : "");
+        el("item", ID_STATS_RESET, u::tr("Zerar estatísticas"), compact ? ICON_DELETE : "");
+        if (compact) el("end", -1, "", "");
+    }
+
     std::string frame(const std::string &loading = "") {
         std::string o;
         auto add = [&](const std::string &x) {
@@ -1535,10 +1775,18 @@ struct Window {
         }
         if (screen == "tabs") return tab_manager(o, el);
 
-        // the bar at the top: search or address, and the state of the connection
+        // the bar at the top: search or address, and the state of the connection. The search bar is only on the
+        // home page and on sites: the other screens have back and their name there
+        if (screen.empty()) trail.clear();
+        bool searchbar = screen.empty() || screen == "menu";
         el("head", -1, "", "");
         std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
-        if (finding && !focused) {
+        if (!searchbar) {
+            el("row", -1, "", "");
+            el("icon", ID_SCREEN_BACK, u::tr("Voltar"), ICON_BACK);
+            el("text", -1, screen_name(), "");
+            el("end", -1, "", "");
+        } else if (finding && !focused) {
             // Find in page: the field, previous, next and close; how many were found below it
             el(ui >= UI_PILL ? "pill" : "row", -1, "", "");
             el("input", ID_FIND, u::tr("Localizar na página"), b.find_q);
@@ -1567,7 +1815,7 @@ struct Window {
             el("text", ID_STATUS, loading, "");
             el("button", ID_STOP, u::tr("Parar"), "");
             el("end", -1, "", "");
-        } else if (!finding) {
+        } else if (!finding && searchbar) {
             // under the bar only a risk is shown; what was blocked and JavaScript are in the menu
             std::string warn;
             if (b.direct && !b.anon && !b.page.u.onion()) warn = u::tr("⚠ Conexão direta: os sites veem o seu endereço IP");
@@ -1640,9 +1888,12 @@ struct Window {
         // Desktop shows when it is on (windows that understand it)
         // Desktop and Find in page: green when on, gray where there is no page to use them on
         auto state = [&](bool on_now) { return ui < UI_DOCK ? std::string() : !is_site() ? std::string(":off") : on_now ? std::string(":on") : std::string(); };
-        std::string desktop_icon = std::string(ICON_DESKTOP) + state(desktop), find_icon = std::string(ICON_FIND) + state(finding);
+        // where they cannot be used, only thin lines of the icon: almost gone on the gray circle
+        std::string desktop_icon = std::string(ui >= UI_DOCK && !is_site() ? ICON_DESKTOP_FAINT : ICON_DESKTOP) + state(desktop),
+                    find_icon = std::string(ui >= UI_DOCK && !is_site() ? ICON_FIND_FAINT : ICON_FIND) + state(finding),
+                    block_icon = std::string(ICON_BLOCK) + (ui >= UI_DOCK && b.block_on ? ":on" : "");  // a tap turns it on and off
         const Option options[] = {{ID_FAVS, "Favoritos", ICON_BOOKMARKS},         {ID_HISTORY, "Histórico", ICON_HISTORY},
-                                  {ID_DESKTOP, "Desktop", desktop_icon},          {ID_BLOCKED, "Bloqueador de anúncio", ICON_BLOCK},
+                                  {ID_DESKTOP, "Desktop", desktop_icon},          {ID_BLOCKED, "Bloqueador de anúncio", block_icon},
                                   {ID_DOWNLOADS, "Download", ICON_DOWNLOAD},      {ID_ACCOUNT, "Conta", ICON_ACCOUNT},
                                   {ID_SETTINGS, "Ajustes", ICON_SETTINGS},        {ID_FIND, "Localizar na página", find_icon}};
         const size_t n_options = sizeof options / sizeof options[0], COLS = 4;
@@ -1683,6 +1934,7 @@ struct Window {
         auto blocker = [&] {
             card(u::tr("Bloqueador de anúncios"));
             el("switch", ID_SET_BLOCK, u::tr("Bloquear anúncios e rastreadores"), on(b.block_on, ICON_BLOCK));
+            el("switch", ID_SET_BLOCK_TABS, u::tr("Bloquear anúncios que abrem outra aba"), on(b.block_tabs, ICON_TAB));
             if (is_site()) {
                 el("switch", ID_SET_ALLOW_SITE, u::fmt(u::tr("Permitir anúncios em %s"), b.page.first_party.c_str()), on(b.block_allowed.count(b.page.first_party) > 0, ICON_DIRECT));
                 el("item", ID_SET_BLOCKED_PAGE, u::fmt(u::tr("Bloqueado nesta página: %zu"), b.page.blocked.size()), icon(ICON_LIST));
@@ -1694,43 +1946,115 @@ struct Window {
             card_end();
         };
         if (screen == "bloqueador") {
-            el("title", -1, u::tr("Bloqueador de anúncio"), "");
+            stats_view(el, compact);
             blocker();
             return o;
         }
-        if (screen == "ajustes") {
+        if (screen == "ajustes") {  // the menus, by category: each one opens its screen
             el("title", -1, u::tr("Ajustes"), "");
             card(u::tr("Geral"));
-            el("switch", ID_SET_DESKTOP, u::tr("Abrir páginas no modo desktop"), on(flag("desktop_padrao"), ICON_DESKTOP));
-            el("switch", ID_SET_IMAGES, u::tr("Carregar imagens sempre"), on(b.images_all, ICON_IMAGE));
+            el("item", ID_CAT_GERAL, u::tr("Geral"), icon(ICON_TUNE));
+            el("item", ID_CAT_INICIO, u::tr("Página inicial"), icon(ICON_HOME));
+            el("item", ID_CAT_PESQUISA, u::tr("Pesquisa"), icon(ICON_SEARCH));
+            el("item", ID_CAT_ABAS, u::tr("Abas"), icon(ICON_TAB));
+            card_end();
+            card(u::tr("Privacidade"));
+            el("item", ID_CAT_PRIV, u::tr("Privacidade e segurança"), icon(ICON_SHIELD));
+            el("item", ID_CAT_BLOCK, u::tr("Bloqueador de anúncios"), icon(ICON_BLOCK));
+            el("item", ID_CAT_TOR, u::tr("Rede Tor"), icon(ICON_DIRECT));
+            card_end();
+            card(u::tr("Arquivos e informações"));
+            el("item", ID_CAT_DOWN, u::tr("Downloads"), icon(ICON_DOWNLOAD));
             el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
             card_end();
-            card(u::tr("Privacidade e segurança"));
+            return o;
+        }
+        if (screen == "set-geral") {
+            el("title", -1, u::tr("Geral"), "");
+            card(u::tr("Páginas"));
+            el("switch", ID_SET_DESKTOP, u::tr("Abrir páginas no modo desktop"), on(flag("desktop_padrao"), ICON_DESKTOP));
+            el("switch", ID_SET_IMAGES, u::tr("Carregar imagens sempre"), on(b.images_all, ICON_IMAGE));
+            card_end();
+            return o;
+        }
+        if (screen == "set-inicio") {
+            el("title", -1, u::tr("Página inicial"), "");
+            card(u::tr("Atalhos"));
+            el("switch", ID_SET_SHORTCUTS, u::tr("Mostrar atalhos do Véu"), on(b.show_defaults, ICON_HOME));
+            el("item", ID_SC_ADD, u::fmt(u::tr("Adicionar atalho (%zu de %zu)"), b.shortcuts().size(), MAX_SHORTCUTS), icon(ICON_PLUS));
+            el("item", ID_SC_EDIT, u::tr("Editar atalhos"), icon(ICON_LIST));
+            card_end();
+            el("text", -1, u::tr("Os atalhos do Véu são Instagram, Facebook e DuckDuckGo."), "");
+            return o;
+        }
+        if (screen == "set-pesquisa") {
+            el("title", -1, u::tr("Pesquisa"), "");
+            card(u::tr("Buscador"));
+            size_t chosen = engine_index();
+            for (size_t i = 0; i < sizeof ENGINES / sizeof ENGINES[0]; i++)
+                el("item", ID_ENGINE + (int)i, std::string(i == chosen ? "✓ " : "") + ENGINES[i].name, icon(ICON_SEARCH));
+            card_end();
+            card(u::tr("Barra de pesquisa"));
+            el("switch", ID_SET_SUGGEST, u::tr("Sugestões dos favoritos e do histórico"), on(flag("sugestoes", true), ICON_HISTORY));
+            card_end();
+            el("text", -1, u::tr("Todos funcionam sem JavaScript e pelo Tor."), "");
+            return o;
+        }
+        if (screen == "set-abas") {
+            el("title", -1, u::tr("Abas"), "");
+            size_t normal = 0, anon = 0;
+            for (auto &t : tabs()) (t.anon ? anon : normal)++;
+            card(u::tr("Abas abertas"));
+            el("item", ID_TABS_CLOSE_NORMAL, u::fmt(u::tr("Fechar todas as abas (%zu)"), normal), icon(ICON_CLOSE));
+            el("item", ID_TABS_CLOSE_ANON, u::fmt(u::tr("Fechar todas as abas anônimas (%zu)"), anon), icon(ICON_CLOSE));
+            card_end();
+            card(u::tr("Abas anônimas"));
+            el("switch", ID_SET_CLOSE_ANON, u::tr("Fechar as abas anônimas junto com a última aba normal"), on(flag("fechar_anon"), ICON_TAB));
+            card_end();
+            el("text", -1, u::tr("Até 8 abas de cada tipo. As abas anônimas usam sempre o Tor e não gravam histórico."), "");
+            return o;
+        }
+        if (screen == "set-privacidade") {
+            el("title", -1, u::tr("Privacidade e segurança"), "");
             if (ui >= UI_AUTH) {
+                card(u::tr("Digital"));
                 el("switch", ID_SET_FP_VEU, u::tr("Pedir a digital ao abrir o Véu"), on(flag("digital_veu"), ICON_LOCK));
                 el("switch", ID_SET_FP_ANON, u::tr("Pedir a digital nas abas anônimas"), on(flag("digital_anon"), ICON_LOCK));
+                card_end();
             }
+            card(u::tr("Páginas"));
             el("switch", ID_JS, u::tr("JavaScript neste site"), on(b.js_sites.count(b.page.first_party) || b.all_js, ICON_CODE));
             el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), icon(ICON_IMAGE));
+            card_end();
+            card(u::tr("Histórico"));
             if (!b.anon) el("switch", ID_SET_CLEAR_EXIT, u::tr("Apagar o histórico ao fechar o Véu"), on(flag("apagar_ao_sair"), ICON_DELETE));
             el("item", ID_IDENTITY, u::tr("Nova identidade (apaga o histórico)"), icon(ICON_IDENTITY));
             card_end();
-            blocker();
-            card(u::tr("Rede Tor"));
+            return o;
+        }
+        if (screen == "set-tor") {
+            el("title", -1, u::tr("Rede Tor"), "");
+            card(u::tr("Conexão"));
             std::string st = b.direct && !b.anon ? u::tr("Conexão direta (sem Tor)") : b.net.tor > 0 ? u::tr("Conectado ao Tor") : u::tr("Desconectado: conecta ao abrir uma página");
             el("item", ID_TOR_STATE, u::fmt(u::tr("Estado: %s"), st.c_str()), icon(ICON_INFO));
             if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), on(b.direct, ICON_DIRECT));
+            el("item", ID_TOR_RECONNECT, u::tr("Reconectar ao Tor"), icon(ICON_RELOAD));
+            card_end();
+            card(u::tr("Caminho"));
             std::string cc = setting("tor_pais"), country = u::tr("Automático");
             for (auto &c : COUNTRIES)
                 if (cc == c.code) country = u::tr(c.name);
             el("item", ID_TOR_COUNTRY, u::fmt(u::tr("País de saída: %s"), country.c_str()), icon(ICON_DIRECT));
             size_t bridges = column("pontes").size();
             el("item", ID_TOR_BRIDGES, flag("tor_pontes") ? u::fmt(u::tr("Pontes: ligadas (%zu)"), bridges) : u::tr("Pontes: desligadas"), icon(ICON_BRIDGE));
-            el("item", ID_TOR_RECONNECT, u::tr("Reconectar ao Tor"), icon(ICON_RELOAD));
             card_end();
-            card(u::tr("Downloads"));
+            return o;
+        }
+        if (screen == "set-downloads") {
+            el("title", -1, u::tr("Downloads"), "");
+            card(u::tr("Arquivos"));
             el("switch", ID_SET_SAVE_DIRECT, u::tr("Salvar arquivos sem perguntar"), on(b.save_direct, ICON_DOWNLOAD));
-            el("item", ID_SET_DOWNLOADS, u::tr("Ver arquivos baixados"), icon(ICON_DOWNLOAD));
+            el("item", ID_SET_DOWNLOADS, u::tr("Ver arquivos baixados"), icon(ICON_FOLDER));
             card_end();
             el("text", -1, u::tr("Os arquivos vão para a pasta Download."), "");
             return o;
@@ -1940,7 +2264,22 @@ struct Window {
     }
 
     // closes these tabs; when this one goes too, the tab manager goes on in another tab
-    void close_tabs(const std::vector<Tab> &gone) {
+    void close_tabs(std::vector<Tab> gone) {
+        // Fechar as abas anônimas junto com a última aba normal
+        if (flag("fechar_anon")) {
+            auto all = tabs();
+            bool normal_left = false;
+            for (auto &t : all) {
+                bool going = false;
+                for (auto &g : gone) going |= g.win == t.win;
+                normal_left |= !going && !t.anon;
+            }
+            bool any_normal = false;
+            for (auto &g : gone) any_normal |= !g.anon;
+            if (any_normal && !normal_left)
+                for (auto &t : all)
+                    if (t.anon && std::none_of(gone.begin(), gone.end(), [&](const Tab &g) { return g.win == t.win; })) gone.push_back(t);
+        }
         bool self = false;
         for (auto &t : gone) {
             if (t.win == win) self = true;
@@ -1973,7 +2312,10 @@ struct Window {
         actions.push_back(anon ? "open anon" : "open");
     }
 
-    void post(const std::string &loading = "") { appwin::post(win, frame(loading)); }
+    void post(const std::string &loading = "") {
+        count_blocked();
+        appwin::post(win, frame(loading));
+    }
 
     // ----- Ajustes: one line "key TAB value" each, in the file "ajustes" -----
     std::string setting(const std::string &key, const std::string &def = "") const {
@@ -2020,6 +2362,8 @@ struct Window {
         b.block_on = flag("bloquear", true);
         b.hide_cookie_banners = flag("cookies_aviso");
         b.save_direct = flag("salvar_direto");
+        b.block_tabs = flag("bloquear_abas", true);
+        b.show_defaults = flag("atalhos_padrao", true);
         b.images_all = flag("imagens");
         b.block_allowed.clear();
         for (auto &x : column("bloqueio-excecoes")) b.block_allowed.insert(x);
@@ -2165,7 +2509,7 @@ struct Window {
 
     void navigate(const std::string &typed) {
         if (trim(typed).empty()) return;
-        std::string to = address_from_input(typed, SEARCH);
+        std::string to = address_from_input(typed, search_url());
         screen.clear();
         busy([&] { b.go(to); });
     }
@@ -2238,6 +2582,14 @@ struct Window {
                 reload_site();
                 return true;
             case ID_SET_SAVE_DIRECT: set_setting("salvar_direto", one), b.save_direct = v; return true;
+            case ID_SET_BLOCK_TABS: set_setting("bloquear_abas", one), b.block_tabs = v; return true;
+            case ID_SET_SUGGEST: set_setting("sugestoes", one); return true;
+            case ID_SET_CLOSE_ANON: set_setting("fechar_anon", one); return true;
+            case ID_SET_SHORTCUTS:
+                set_setting("atalhos_padrao", one);
+                b.show_defaults = v;
+                if (b.page.url == HOME) b.load(HOME, "GET", "", false);
+                return true;
             case ID_BRIDGE_USE:
                 set_setting("tor_pontes", one);
                 tor_changed();
@@ -2300,11 +2652,37 @@ struct Window {
         if (id == ID_SET_BLOCKED_PAGE) {
             screen.clear();
             busy([&] { b.go("about:bloqueados"); });
-        } else if (id == ID_SET_ALLOWED || id == ID_SET_MINE) {
-            came_from_blocker = screen == "bloqueador";
-            screen = id == ID_SET_ALLOWED ? "permitidos" : "meus-bloqueios";
-        } else if (id == ID_TOR_COUNTRY) screen = "pais";
-        else if (id == ID_TOR_BRIDGES) screen = "pontes";
+        } else if (id == ID_SET_ALLOWED || id == ID_SET_MINE) open_screen(id == ID_SET_ALLOWED ? "permitidos" : "meus-bloqueios");
+        else if (id == ID_TOR_COUNTRY) open_screen("pais");
+        else if (id == ID_TOR_BRIDGES) open_screen("pontes");
+        else if (id >= ID_CAT_GERAL && id <= ID_CAT_DOWN) {  // a menu of Ajustes
+            static const char *screens[] = {"set-geral", "set-inicio", "set-pesquisa", "set-abas", "set-privacidade", "bloqueador", "set-tor", "set-downloads"};
+            open_screen(screens[id - ID_CAT_GERAL]);
+        } else if (id == ID_SCREEN_BACK) {
+            editing = nullptr;
+            go_back();
+        } else if (id == ID_SC_ADD) {
+            if (b.shortcuts().size() >= MAX_SHORTCUTS) b.notice = u::tr("Já há quatro atalhos seus. Remova um para adicionar outro.");
+            else {
+                sc_name.clear();
+                sc_url.clear();
+                open_screen("add");
+            }
+        } else if (id == ID_SC_EDIT) open_screen("edit");
+        else if (id >= ID_ENGINE && id < ID_ENGINE + (int)(sizeof ENGINES / sizeof ENGINES[0])) {
+            set_setting("pesquisa", ENGINES[id - ID_ENGINE].key);
+            b.notice = u::fmt(u::tr("Pesquisas no %s."), ENGINES[id - ID_ENGINE].name);
+        } else if (id == ID_TABS_CLOSE_NORMAL || id == ID_TABS_CLOSE_ANON) {  // in the tab manager, which asks first
+            screen = "tabs";
+            trail.clear();
+            tabs_anon = id == ID_TABS_CLOSE_ANON;
+            ask_close_all = true;
+        } else if (id == ID_STATS_RESET) {
+            store.write("bloqueio-estatisticas", {});
+            store.write("bloqueio-sites", {});
+            counted_n = b.page.blocked.size(), counted_doc = b.page.doc.get();
+            b.notice = u::tr("Estatísticas zeradas.");
+        }
         else if (id == ID_TOR_RECONNECT) {
             b.restart_tor();
             b.notice = u::tr("Reconectando ao Tor...");
@@ -2313,13 +2691,13 @@ struct Window {
                 busy([&] { b.reload(); });
             }
         } else if (id == ID_TOR_STATE) {
-        } else if (id == ID_SET_DOWNLOADS) screen = "down";
+        } else if (id == ID_SET_DOWNLOADS) open_screen("down");
         else if (id == ID_BRIDGE_ADD) add_bridge();
         else if (id == ID_MINE_ADD) add_mine();
         else if (id == ID_UNLOCK) ask_auth("unlock", u::tr("Desbloquear o Véu"));
         else if (id >= ID_COUNTRY && id < ID_COUNTRY + (int)(sizeof COUNTRIES / sizeof COUNTRIES[0])) {
             set_setting("tor_pais", COUNTRIES[id - ID_COUNTRY].code);
-            screen = "ajustes";
+            go_back();
             tor_changed();
         } else if (id >= ID_BRIDGE_DEL && id < ID_BRIDGE_DEL + 100) {
             auto all = column("pontes");
@@ -2343,11 +2721,28 @@ struct Window {
     int run(const std::string &start) {
         // the window measures its fonts and its width first; the home page does not need the network
         if (!b.anon) b.on_visit = [this](const Page &p) { visited(p); };
+        // a tab a page opened (Bloquear anúncios que abrem outra aba off): the new window takes the address from
+        // "aba-pendente"; anonymous tabs write nothing, so their page opens in the same tab
+        b.on_new_tab = [this](const std::string &to) {
+            if (b.anon) b.pending_nav = to;
+            else {
+                store.write("aba-pendente", {{std::to_string((long long)time(nullptr)), to}});
+                actions.push_back("open");
+            }
+        };
         apply_settings();
         desktop = flag("desktop_padrao");
-        address = start == HOME ? "" : start;
+        std::string first = start;
+        if (first == HOME && !b.anon) {
+            auto pending = store.read("aba-pendente");
+            if (!pending.empty() && pending[0].size() >= 2) {
+                store.write("aba-pendente", {});
+                if (time(nullptr) - atoll(pending[0][0].c_str()) <= 10 && parse_url(pending[0][1]).valid) first = pending[0][1];
+            }
+        }
+        address = first == HOME ? "" : first;
         b.load(HOME);
-        if (start != HOME) navigate(start);
+        if (first != HOME) navigate(first);
         post();
         for (;;) {
             std::string e;
@@ -2478,8 +2873,7 @@ struct Window {
                     focused = false;
                     actions.push_back("blur");
                     address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
-                } else if (screen == "pais" || screen == "pontes" || screen == "permitidos" || screen == "meus-bloqueios")
-                    screen = screen == "permitidos" || screen == "meus-bloqueios" ? (came_from_blocker ? "bloqueador" : "ajustes") : "ajustes";
+                } else if (!editing && !warn_direct && !screen.empty() && !trail.empty()) go_back();
                 else if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
                 else if (finding) finding = false;
                 else busy([&] { b.history(-1); });
@@ -2568,6 +2962,7 @@ struct Window {
                     busy([&] { b.history(1); });
                 } else if (id == ID_MENU) {
                     screen = screen == "menu" ? "" : "menu";
+                    trail.clear();
                     editing = nullptr, warn_direct = false, fav_editing = false;
                 } else if (id == ID_RELOAD) {
                     screen.clear();
@@ -2626,10 +3021,11 @@ struct Window {
                 } else if (id >= ID_HIST_ITEM && id < ID_SUGGEST) open_listed((size_t)(id - ID_HIST_ITEM), 2);
                 else if (id == ID_HIST_CLEAR) {
                     store.write("historico", {});
+                    store.write("bloqueio-sites", {});  // the sites with most blocked say where you went
                     b.notice = u::tr("Histórico apagado.");
                 } else if (id == ID_SC_SAVE) save_shortcut();
                 else if (id == ID_SC_CANCEL || id == ID_SC_DONE) {
-                    screen.clear();
+                    go_back();  // to Ajustes > Página inicial when they came from there
                     if (b.page.url == HOME) b.load(HOME, "GET", "", false);
                 } else if (id >= ID_SC_DEL && id < ID_FAV_ITEM) {
                     size_t i = (size_t)(id - ID_SC_DEL);
@@ -2648,6 +3044,7 @@ struct Window {
                     screen.clear();
                     b.new_identity();
                     store.write("historico", {});
+                    store.write("bloqueio-sites", {});
                     forget_site_icons();
                     b.load(HOME);
                     address = "";
@@ -2657,6 +3054,11 @@ struct Window {
                         if (t.win != win) others.push_back(t);
                     close_tabs(others);
                     b.notice = u::tr("Nova identidade: cookies e histórico apagados, outras abas fechadas e novos caminhos no Tor.");
+                } else if (id == ID_BLOCKED && ui >= UI_DOCK) {  // turns the blocker on and off; its options are in Ajustes
+                    bool now = !b.block_on;
+                    screen.clear();
+                    setting_switch(ID_SET_BLOCK, now);
+                    b.notice = now ? u::tr("Bloqueador de anúncios ligado.") : u::tr("Bloqueador de anúncios desligado.");
                 } else if (id == ID_BLOCKED) {
                     screen = "bloqueador";
                 } else if (id == ID_ABOUT) {
@@ -2705,7 +3107,7 @@ struct Window {
         if (!b.anon && flag("apagar_ao_sair")) {
             bool other = false;
             for (auto &t : tabs()) other |= t.win != win && !t.anon;
-            if (!other) store.write("historico", {});
+            if (!other) store.write("historico", {}), store.write("bloqueio-sites", {});
         }
         appwin::finish(win);
         return 0;
