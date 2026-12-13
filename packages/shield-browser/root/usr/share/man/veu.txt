@@ -58,8 +58,9 @@ MENU
   Favoritos           adicionar a pagina, ver e remover.
   Historico           as paginas abertas, com Apagar historico.
   Desktop             a pagina como num computador (verde ligado).
-  Bloqueador          um toque liga e desliga (verde ligado); as
-                      opcoes ficam em Ajustes > Bloqueador.
+  Bloqueador          um toque liga e desliga (verde ligado); tocar e
+                      segurar abre as opcoes (tambem em Ajustes >
+                      Bloqueador).
   Localizar           destaca e percorre o texto procurado.
   Desktop e Localizar so funcionam numa pagina: na pagina inicial
   ficam cinza, com o icone quase apagado.

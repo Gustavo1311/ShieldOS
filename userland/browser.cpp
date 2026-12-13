@@ -1323,6 +1323,9 @@ const char *const ICON_UP = "path:M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z
 const float DESKTOP_WIDTH = 980;
 // 6: "auth" (the phone confirms who uses it), and icons in a circle green with ":on" and gray with ":off"
 const int UI_AUTH = 6;
+// 7: Véu picks its own look ("style": the bars, the menu and the circles) and gets "hold" (touch and hold an icon);
+// the "ui" event also says the theme of the phone
+const int UI_STYLE = 7;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -1421,6 +1424,7 @@ struct Window {
     size_t counted_n = 0;               // and how many of them
     float view_width = 400;             // the width of the window, in CSS pixels
     int ui = 0;                         // what the window understands, from its "ui" event
+    bool phone_dark = false;            // the theme of the phone, from the same event (windows from 7 on)
     bool focused = false;               // the search bar is being typed in: suggestions over the page
     std::string query;                  // what was typed since then (the suggestions are filtered by it)
     std::vector<std::string> suggested; // the addresses of the suggestions on the screen, in order
@@ -1572,6 +1576,16 @@ struct Window {
         }
         if (u::mkdir_p(u::dirname(path), 0700) >= 0) u::write_file(path, icon, false, 0600);
         icon_specs.erase(x.host);
+    }
+
+    // ----- the look of Véu: it is picked here, the window only paints it -----
+    // the bottom bar gray; the menu white, with dark text; Desktop and Find in page, where they cannot be used, a
+    // darker gray circle with the icon almost gone; touch and hold opens the options of the ad blocker
+    std::string look() const {
+        std::string s = "hold=1;";
+        if (b.anon) return s + "foot=#2A2A30;off=#4A4A52;officon=#56565E";
+        s += phone_dark ? "foot=#2A2A30;" : "foot=#E8EAED;";
+        return s + "sheet=#FFFFFF;sheettext=#2E2E33;off=#9AA0A6;officon=#A7ACB1";
     }
 
     // ----- screens over the page: back goes to the one each was opened from -----
@@ -1765,6 +1779,7 @@ struct Window {
         add(b.notice);
         b.notice.clear();
         if (b.anon) el("mode", -1, "dark", "");
+        if (ui >= UI_STYLE) el("style", -1, look(), "");
         for (auto &a : actions) el("action", -1, a, "");
         actions.clear();
         if (locked) {  // only the lock until the phone confirms who uses Véu
@@ -1889,8 +1904,10 @@ struct Window {
         // Desktop and Find in page: green when on, gray where there is no page to use them on
         auto state = [&](bool on_now) { return ui < UI_DOCK ? std::string() : !is_site() ? std::string(":off") : on_now ? std::string(":on") : std::string(); };
         // where they cannot be used, only thin lines of the icon: almost gone on the gray circle
-        std::string desktop_icon = std::string(ui >= UI_DOCK && !is_site() ? ICON_DESKTOP_FAINT : ICON_DESKTOP) + state(desktop),
-                    find_icon = std::string(ui >= UI_DOCK && !is_site() ? ICON_FIND_FAINT : ICON_FIND) + state(finding),
+        // (windows from UI_STYLE on paint the icon almost the color of the circle: the whole icon then)
+        bool faint = ui >= UI_DOCK && ui < UI_STYLE && !is_site();
+        std::string desktop_icon = std::string(faint ? ICON_DESKTOP_FAINT : ICON_DESKTOP) + state(desktop),
+                    find_icon = std::string(faint ? ICON_FIND_FAINT : ICON_FIND) + state(finding),
                     block_icon = std::string(ICON_BLOCK) + (ui >= UI_DOCK && b.block_on ? ":on" : "");  // a tap turns it on and off
         const Option options[] = {{ID_FAVS, "Favoritos", ICON_BOOKMARKS},         {ID_HISTORY, "Histórico", ICON_HISTORY},
                                   {ID_DESKTOP, "Desktop", desktop_icon},          {ID_BLOCKED, "Bloqueador de anúncio", block_icon},
@@ -2786,6 +2803,7 @@ struct Window {
             }
             if (kind == "ui") {  // what the window understands, said once when it opens
                 ui = atoi(val.c_str());
+                phone_dark = val.find("dark") != std::string::npos;
                 lock_if_away();  // a lock of the Ajustes: only windows that can confirm who uses them
                 post();
                 continue;
@@ -2918,6 +2936,12 @@ struct Window {
                     }
                     screen.clear();
                     redraw = true;
+                }
+            } else if (kind == "hold") {  // touch and hold: the ad blocker opens its options
+                if (id == ID_BLOCKED) {
+                    trail.clear();
+                    editing = nullptr, warn_direct = false;
+                    screen = "bloqueador";
                 }
             } else if (kind == "tap") {
                 if (id == ID_PAGE) {
