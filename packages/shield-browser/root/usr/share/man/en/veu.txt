@@ -59,8 +59,9 @@ MENU
   Favorites           add the page, see and remove them.
   History             the pages opened, with Clear history.
   Desktop             the page as on a computer (green when on).
-  Ad blocker          a tap turns it on and off (green when on); its
-                      options are in Settings > Ad blocker.
+  Ad blocker          a tap turns it on and off (green when on); touch
+                      and hold opens its options (also in Settings >
+                      Ad blocker).
   Find in page        highlights and steps through the text.
   Desktop and Find in page only work on a page: on the home page they
   are gray, with their icon almost gone.

@@ -669,6 +669,27 @@ int main(int argc, char **argv) {
             check(wait("Fechar menu") && block_extra() == "", "off, its icon is black again");
             event("tap", 24, "");
             check(wait("Bloqueador de anúncios ligado."), "another tap turns it on");
+            // windows from 7 on: Véu picks its own look, and touch and hold opens the options of the blocker
+            auto style_of = [&]() {
+                std::string k = std::string("style") + '\0' + "-1" + '\0';
+                size_t at = frame.find(k);
+                if (at == std::string::npos) return std::string();
+                return frame.substr(at + k.size(), frame.find('\0', at + k.size()) - at - k.size());
+            };
+            event("ui", -1, "7 light");
+            tap("Menu");
+            wait("Fechar menu");
+            std::string st = style_of();
+            check(st.find("foot=#E8EAED") != std::string::npos && st.find("sheet=#FFFFFF") != std::string::npos &&
+                      st.find("off=#9AA0A6") != std::string::npos && st.find("hold=1") != std::string::npos,
+                  "Véu picks its look: the bottom bar gray, the menu white, the darker gray circle");
+            check(frame.find("M2,3h20v0.8H2z") == std::string::npos, "with its own colors, the whole icon of Desktop, almost the color of the circle");
+            event("hold", 24, "");
+            check(wait("Bloquear anúncios e rastreadores") && frame.find(std::string("sheet") + '\0') == std::string::npos,
+                  "touch and hold on the ad blocker opens its options");
+            event("back", -1, "");
+            event("ui", -1, "7 dark");
+            check(wait("foot=#2A2A30"), "a dark phone gets a dark gray bar");
             // Bloquear anúncios que abrem outra aba: a link to an ad that opens another tab does nothing, and is counted
             call({"write", "/data/user/ana/shield-browser/bloqueio-estatisticas", ""});
             call({"write", "/home/ana/ad.html", "<title>Ad</title><p>Pagina</p><p><a target=_blank href=\"https://anuncios.example.com/x\">Anuncio</a></p>"});
