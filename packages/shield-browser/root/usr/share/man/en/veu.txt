@@ -19,8 +19,8 @@ WHAT IT DOES
   Blocking            known trackers (/etc/veu/bloqueio), iframes,
                       videos, audio and web fonts.
   Images              blocked: tap one to load it, or use
-                      Menu > Load the images of this page.
-  JavaScript          off. Menu > JavaScript on this site turns it on
+                      Settings > Privacy > Load the images.
+  JavaScript          off. Settings > Privacy > JavaScript turns it on
                       only for the open site, until the window closes.
                       Scripts have no fetch, XMLHttpRequest, cookies
                       or localStorage: they cannot send anything out.
@@ -58,12 +58,33 @@ TABS
 MENU
   Favorites           add the page, see and remove them.
   History             the pages opened, with Clear history.
-  Direct connection   without Tor, after a warning. A warning stays
-                      under the search bar all the time.
-  New identity        erases cookies, history and JavaScript choices,
-                      closes the other tabs and changes the Tor paths.
-                      Favorites and shortcuts stay.
-  Blocked             what was not loaded on the page.
+  Desktop             the page as on a computer (green when on).
+  Ad blocker          a tap turns it on and off (green when on); its
+                      options are in Settings > Ad blocker.
+  Find in page        highlights and steps through the text.
+  Desktop and Find in page only work on a page: on the home page they
+  are gray, with their icon almost gone.
+
+SETTINGS
+  Menus by category; each one opens its screen (the search bar is
+  only on the home page and on sites; the other screens have Back and
+  their name at the top).
+  General             desktop mode and always load images.
+  Home page           show Veu's shortcuts, add and edit your own.
+  Search              the search engine (DuckDuckGo, Startpage,
+                      Mojeek or Brave Search) and the suggestions.
+  Tabs                close them all, and close the anonymous ones
+                      with the last normal tab.
+  Privacy             fingerprint, JavaScript, images of the page,
+                      clear history on close, new identity.
+  Ad blocker          at the top, a chart of what was blocked in the
+                      last 7 days and the sites with the most blocked
+                      (anonymous tabs are not counted); block ads that
+                      open another tab; allowed sites; your blocks;
+                      cookie notices.
+  Tor network         status, direct connection, exit country,
+                      bridges and reconnect.
+  Downloads           save without asking and see the files.
 
 UPDATES
   Veu comes whole in the shield-browser package, signed with the key of

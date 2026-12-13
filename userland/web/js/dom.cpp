@@ -1499,7 +1499,11 @@ void Engine::setup_dom() {
     fn(global, "confirm", 1, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(false); });
     fn(global, "prompt", 1, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });
     fn(global, "print", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
-    fn(global, "open", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });  // no pop-ups
+    fn(global, "open", 0, [](Engine &E, Value, std::vector<Value> &a) -> Value {  // the browser decides: blocked, or a new tab
+        std::string to = arg(a, 0).nullish() ? std::string() : E.to_string(arg(a, 0));
+        if (E.page.open_window) E.page.open_window(to.empty() ? std::string("about:blank") : resolved(E, to));
+        return Value::null();
+    });
     fn(global, "close", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     fn(global, "focus", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     fn(global, "blur", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });

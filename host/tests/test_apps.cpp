@@ -509,6 +509,9 @@ int main(int argc, char **argv) {
             wait(std::string("\x1fInstagram\n"));
             tap("Menu");
             check(wait("Fechar menu") && extra("45", "Desktop") == "off" && extra("46", "Localizar na página") == "off", "on the home page Desktop and Find in page are gray");
+            check(in("icon", "45", "Desktop", "path:M2,3h20v0.8H2zM2,15.2h20v0.8H2zM2,3h0.8v13H2zM21.2,3h0.8v13h-0.8zM11.6,16h0.8v3h-0.8zM8,19h8v0.8H8z:off") &&
+                      frame.find(std::string("icon") + '\0' + "46" + '\0' + "Localizar na página" + '\0' + "path:M5,2h0.8v20H5z") != std::string::npos,
+                  "there, their icons are only thin lines, almost gone");
             event("tap", 45, "");
             check(wait("Abra uma página para usar."), "they only say they need a page");
             event("tap", 4, "");
@@ -523,21 +526,43 @@ int main(int argc, char **argv) {
         tap("Menu");
         wait("Ajustes");
         tap("Ajustes");
-        check(wait("Conexão direta (sem Tor)") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") && in("item", "25", "Sobre o Véu", "path:M12,2") &&
-                  frame.find(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") != std::string::npos,
-              "Ajustes has what left the menu: images, JavaScript, the direct connection, new identity and about");
         {
-            const char *cats[] = {"Geral", "Privacidade e segurança", "Bloqueador de anúncios", "Rede Tor", "Downloads"};
+            // Ajustes: only menus, in categories; each one opens its screen. No search bar: back and the name
+            const char *cats[] = {"Geral", "Privacidade", "Arquivos e informações"};
             bool all = true;
             size_t at = 0;
+            wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
             for (auto c : cats) {
                 size_t n = frame.find(std::string("text") + '\0' + "-1" + '\0' + c + '\0', at);
                 all = all && n != std::string::npos;
                 if (n != std::string::npos) at = n;
             }
-            check(all && in("switch", "69", "Bloquear anúncios e rastreadores") && in("item", "76", "País de saída: Automático") && in("switch", "79", "Salvar arquivos sem perguntar"),
-                  "Ajustes in categories: general, privacy, the ad blocker, Tor and downloads");
+            const char *menus[][2] = {{"88", "Geral"}, {"89", "Página inicial"}, {"90", "Pesquisa"}, {"91", "Abas"}, {"92", "Privacidade e segurança"},
+                                      {"93", "Bloqueador de anúncios"}, {"94", "Rede Tor"}, {"95", "Downloads"}, {"25", "Sobre o Véu"}};
+            for (auto &m : menus) all = all && frame.find(std::string("item") + '\0' + m[0] + '\0' + m[1] + '\0' + "path:M") != std::string::npos;
+            check(all && frame.find("Conexão direta (sem Tor)") == std::string::npos, "Ajustes: menus in categories, the options are inside them");
+            check(in("icon", "87", "Voltar", "path:M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z") && in("text", "-1", "Ajustes") &&
+                      frame.find(std::string("input") + '\0' + "2" + '\0') == std::string::npos && frame.find(std::string("pill") + '\0') == std::string::npos && in("foot"),
+                  "Ajustes has no search bar: back and its name at the top, the bottom bar stays");
+            event("tap", 92, "");
+            check(wait(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") &&
+                      in("item", "23", "Nova identidade (apaga o histórico)", "path:M12,6") && in("text", "-1", "Privacidade e segurança"),
+                  "Privacidade e segurança has JavaScript, the images of the page and new identity");
             check(frame.find("Pedir a digital") == std::string::npos, "the fingerprint only shows where the window can ask for it");
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
+            event("tap", 88, "");
+            check(wait(std::string("switch") + '\0' + "64" + '\0' + "Abrir páginas no modo desktop") && in("switch", "65", "Carregar imagens sempre"), "Geral: desktop and images");
+            event("back", -1, "");
+            wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
+            event("tap", 95, "");
+            check(wait(std::string("switch") + '\0' + "79" + '\0' + "Salvar arquivos sem perguntar") && in("item", "80", "Ver arquivos baixados", "path:M10,4"), "Downloads");
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
+            event("tap", 93, "");
+            check(wait(std::string("switch") + '\0' + "69" + '\0' + "Bloquear anúncios e rastreadores") && in("switch", "8503", "Bloquear anúncios que abrem outra aba", "1 path:M21,3") &&
+                      in("canvas", "8505", "700x260") && in("text", "-1", "hoje") && in("item", "8504", "Zerar estatísticas", "path:M6,19"),
+                  "the ad blocker: the chart of the week at the top, the tabs switch on");
             auto saved = [&](const std::string &line) {
                 call({"read", "/data/user/ana/shield-browser/ajustes"});
                 return has(line.c_str());
@@ -559,7 +584,11 @@ int main(int argc, char **argv) {
             call({"read", "/data/user/ana/shield-browser/bloqueio-meus"});
             check(mine_ok && has("anuncios.example.com") && in("item", "8300", "Remover: anuncios.example.com"), "Meus bloqueios keeps the domain");
             event("back", -1, "");
-            check(wait("Meus bloqueios (1)"), "back goes to Ajustes");
+            check(wait("Meus bloqueios (1)") && in("switch", "69", "Bloquear anúncios e rastreadores"), "back goes to the ad blocker");
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "94" + '\0' + "Rede Tor");
+            event("tap", 94, "");
+            check(wait("País de saída: Automático") && in("item", "78", "Reconectar ao Tor", "path:M17.65"), "Rede Tor");
             event("tap", 76, "");
             check(wait("Os sites veem o Tor saindo") && in("item", "8001", "Alemanha"), "País de saída lists the countries");
             event("tap", 8001, "");
@@ -577,12 +606,19 @@ int main(int argc, char **argv) {
             event("value", 81, "1");
             check(wait("O Tor vai reconectar") && saved("tor_pontes\t1"), "Usar pontes is kept");
             event("back", -1, "");
-            check(wait("Pontes: ligadas (1)"), "Ajustes says the bridges are on");
+            check(wait("Pontes: ligadas (1)") && in("text", "-1", "Rede Tor"), "back goes to Rede Tor, which says the bridges are on");
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "95" + '\0' + "Downloads");
+            event("tap", 95, "");
+            wait(std::string("switch") + '\0' + "79");
             event("value", 79, "1");
             check(wait(std::string("switch") + '\0' + "79" + '\0' + "Salvar arquivos sem perguntar" + '\0' + "1 ") && saved("salvar_direto\t1"), "Salvar arquivos sem perguntar is kept");
             event("value", 79, "0");
             wait(std::string("switch") + '\0' + "79" + '\0' + "Salvar arquivos sem perguntar" + '\0' + " ");
             // the fingerprint: only on after the phone confirms; then Véu opens locked
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "92");
+            event("tap", 92, "");
             event("ui", -1, "6");
             check(wait("Pedir a digital ao abrir o Véu") && in("switch", "67", "Pedir a digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
             event("value", 66, "1");
@@ -607,17 +643,90 @@ int main(int argc, char **argv) {
             event("value", 66, "0");
             check(wait(std::string("switch") + '\0' + "66" + '\0' + "Pedir a digital ao abrir o Véu" + '\0' + " ") && saved("digital_veu\t0"), "turning it off needs nothing");
             for (const char *f : {"pontes", "bloqueio-meus", "bloqueio-excecoes", "ajustes"}) call({"write", std::string("/data/user/ana/shield-browser/") + f, ""});
+            call({"write", "/data/user/ana/shield-browser/bloqueio-meus", "anuncios.example.com\n"});
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "94");
+            event("tap", 94, "");
+            wait(std::string("item") + '\0' + "78");
             event("tap", 78, "");
             wait("Reconectando ao Tor...");
+            // the ad blocker of the menu: a tap turns it off and on (green), the options are in Ajustes
+            auto block_extra = [&]() {
+                std::string k = std::string("icon") + '\0' + "24" + '\0' + "Bloqueador de anúncio" + '\0' + "path:M";
+                size_t at = frame.find(k);
+                if (at == std::string::npos) return std::string("?");
+                size_t end2 = frame.find('\0', at + k.size());
+                std::string x = frame.substr(at, end2 - at);
+                return x.compare(x.size() - 3, 3, ":on") == 0 ? std::string("on") : x.compare(x.size() - 4, 4, ":off") == 0 ? std::string("off") : std::string("");
+            };
             tap("Menu");
-            wait("Fechar menu");
+            check(wait("Fechar menu") && block_extra() == "on", "the ad blocker of the menu is green when on");
             event("tap", 24, "");
-            check(wait(std::string("title") + '\0' + "-1" + '\0' + "Bloqueador de anúncio") && in("switch", "69", "Bloquear anúncios e rastreadores") &&
-                      frame.find("Rede Tor") == std::string::npos,
-                  "the ad blocker of the menu opens its options");
+            bool off_ok = wait("Bloqueador de anúncios desligado.") && frame.find(std::string("sheet") + '\0') == std::string::npos;
+            call({"read", "/data/user/ana/shield-browser/ajustes"});
+            check(off_ok && has("bloquear\t0"), "a tap turns the ad blocker off, closes the menu and is kept");
+            tap("Menu");
+            check(wait("Fechar menu") && block_extra() == "", "off, its icon is black again");
+            event("tap", 24, "");
+            check(wait("Bloqueador de anúncios ligado."), "another tap turns it on");
+            // Bloquear anúncios que abrem outra aba: a link to an ad that opens another tab does nothing, and is counted
+            call({"write", "/data/user/ana/shield-browser/bloqueio-estatisticas", ""});
+            call({"write", "/home/ana/ad.html", "<title>Ad</title><p>Pagina</p><p><a target=_blank href=\"https://anuncios.example.com/x\">Anuncio</a></p>"});
+            event("value", 2, "file:///home/ana/ad.html");
+            event("submit", 2, "file:///home/ana/ad.html");
+            wait("Anuncio");
+            check(page_tap("Anuncio") && wait("Aba de anúncio bloqueada.") && frame.find("Pagina") != std::string::npos, "a link to an ad that opens another tab is blocked");
+            call({"read", "/data/user/ana/shield-browser/bloqueio-estatisticas"});
+            check(has("\t0\t1"), "the blocked tab goes to the statistics of the day");
             tap("Menu");
             wait("Ajustes");
             tap("Ajustes");
+            wait(std::string("item") + '\0' + "93");
+            event("tap", 93, "");
+            check(wait("Abas de anúncio: 1") && in("title", "-1", "1 bloqueados"), "the ad blocker counts it, at the top and in the numbers");
+            event("value", 8503, "0");
+            wait(std::string("switch") + '\0' + "8503" + '\0' + "Bloquear anúncios que abrem outra aba" + '\0' + " ");
+            call({"read", "/data/user/ana/shield-browser/ajustes"});
+            check(has("bloquear_abas\t0"), "the tabs switch is kept");
+            event("tap", 8504, "");
+            check(wait("Estatísticas zeradas.") && in("title", "-1", "0 bloqueados"), "Zerar estatísticas");
+            event("tap", 87, "");
+            wait(std::string("item") + '\0' + "90");
+            event("tap", 90, "");
+            wait(std::string("item") + '\0' + "8401");
+            event("tap", 8401, "");
+            check(wait("Pesquisas no Startpage.") && in("item", "8401", "✓ Startpage", "path:M15.5"), "Pesquisa: the search engine is chosen");
+            event("value", 99, "0");
+            event("back", -1, "");
+            event("back", -1, "");
+            event("focus", 2, "1");
+            check(wait("As sugestões estão desligadas"), "suggestions off");
+            event("value", 2, "gatos");
+            event("submit", 2, "gatos");
+            check(wait("startpage.com/do/search?q=gatos"), "the search goes to the engine chosen");
+            event("tap", 50, "");
+            call({"write", "/data/user/ana/shield-browser/ajustes", ""});
+            event("tap", 10, "");
+            wait(std::string("\x1fInstagram\n"));
+            tap("Menu");
+            wait("Ajustes");
+            tap("Ajustes");
+            wait(std::string("item") + '\0' + "89");
+            event("tap", 89, "");
+            wait(std::string("switch") + '\0' + "96");
+            event("value", 96, "0");
+            event("back", -1, "");
+            event("back", -1, "");
+            check(wait(std::string("pill") + '\0'), "back at the home page");
+            check(frame.find("\x1fInstagram\n") == std::string::npos, "Mostrar atalhos do Véu off: no Instagram on the home page");
+            call({"write", "/data/user/ana/shield-browser/ajustes", ""});
+            event("tap", 4, "");
+            wait("Pagina");
+            tap("Menu");
+            wait("Ajustes");
+            tap("Ajustes");
+            wait(std::string("item") + '\0' + "92");
+            event("tap", 92, "");
             wait("Nova identidade (apaga o histórico)");
         }
         {
@@ -695,7 +804,9 @@ int main(int argc, char **argv) {
         tap("Menu");
         wait("Ajustes");
         tap("Ajustes");
-        check(wait("JavaScript neste site") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
+        wait(std::string("item") + '\0' + "94");
+        appwin::send(win, std::string("3") + '\0' + "tap" + '\0' + std::to_string(seen) + ":94" + '\0' + "");
+        check(wait("País de saída") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
         check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
         call({"win_close", std::to_string(win)});
         usleep(300000);
