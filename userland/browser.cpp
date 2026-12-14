@@ -229,6 +229,8 @@ public:
     Metrics metrics;
     bool direct = false, tor_failed = false, all_js = false, images_all = false;
     bool js_restricted = false;  // JavaScript com restrição: see start_scripts
+    bool https_only = false;     // Modo somente HTTPS: a site without HTTPS does not open, not even after asking
+    std::string download_dir;    // Pasta de download (empty: ~/Download)
     // the ad blocker: on or off, the sites where it is off, and the domains the person blocks too
     bool block_on = true, hide_cookie_banners = false, save_direct = false;
     // Bloquear anúncios que abrem outra aba; and Mostrar atalhos do Véu on the home page
@@ -439,7 +441,10 @@ public:
             next.u = u;
             std::string html = "<title>" + esc(u::tr("Sem criptografia")) + "</title><h2>" + esc(u::tr("Este site não tem conexão segura")) + "</h2><p>" +
                                esc(u::fmt(u::tr("%s não respondeu com HTTPS. Sem criptografia, o que você vê e envia pode ser lido e alterado no caminho."), u.host.c_str())) +
-                               "</p><p><a href=\"veu-plain:" + esc(u.str()) + "\">" + esc(u::tr("Abrir mesmo assim, sem criptografia")) + "</a></p>";
+                               "</p><p>" +
+                               (https_only ? esc(u::tr("O Modo somente HTTPS está ligado em Ajustes > Privacidade e segurança."))
+                                           : "<a href=\"veu-plain:" + esc(u.str()) + "\">" + esc(u::tr("Abrir mesmo assim, sem criptografia")) + "</a>") +
+                               "</p>";
             show_html(next, html);
             return false;
         }
@@ -1044,7 +1049,7 @@ public:
         blocked_of_last = page.blocked;
         console_of_last = page.console;
         if (address.compare(0, 10, "veu-plain:") == 0) {
-            load(address.substr(10), "GET", "", false, true);
+            load(address.substr(10), "GET", "", false, !https_only);  // Modo somente HTTPS: asking is not enough
             return;
         }
         if (address.compare(0, 9, "veu-save:") == 0) {
@@ -1067,10 +1072,13 @@ public:
         load(address, method, body);
     }
 
+    // where files are saved: the Pasta de download, or ~/Download
+    std::string downloads() const { return download_dir.empty() ? u::home() + "/Download" : download_dir; }
+
     void save_download(const std::string &name0) {
         std::string name = u::basename(name0);
         if (name.empty() || name[0] == '.') name = "arquivo";
-        std::string dir = u::home() + "/Download";
+        std::string dir = downloads();
         u::mkdir_p(dir);
         std::string path = dir + "/" + name;
         for (int k = 1; u::exists(path) && k < 100; k++) path = dir + "/" + std::to_string(k) + "-" + name;
@@ -1295,7 +1303,9 @@ enum {
     ID_CAT_GERAL = 88, ID_CAT_INICIO = 89, ID_CAT_PESQUISA = 90, ID_CAT_ABAS = 91, ID_CAT_PRIV = 92, ID_CAT_BLOCK = 93, ID_CAT_TOR = 94, ID_CAT_DOWN = 95,
     ID_SET_SHORTCUTS = 96, ID_SC_ADD = 97, ID_SC_EDIT = 98, ID_SET_SUGGEST = 99, ID_ENGINE = 8400, ID_TABS_CLOSE_NORMAL = 8500, ID_TABS_CLOSE_ANON = 8501,
     ID_SET_CLOSE_ANON = 8502, ID_SET_BLOCK_TABS = 8503, ID_STATS_RESET = 8504, ID_CHART = 8505, ID_SET_SUGGEST_WEB = 8506, ID_SEC_LEVEL = 8507,
-    ID_SET_PERMS = 8508, ID_SET_DNS = 8509, ID_SET_COOKIES_ON = 8510, ID_SET_JS = 8511, ID_JS_CHOOSE = 8512, ID_PERM_JS_DEL = 8600, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
+    ID_SET_PERMS = 8508, ID_SET_DNS = 8509, ID_SET_COOKIES_ON = 8510, ID_SET_JS = 8511, ID_JS_CHOOSE = 8512, ID_PERM_JS_DEL = 8600,
+    ID_SET_HTTPS_ONLY = 8513, ID_SET_CAPTURE = 8514, ID_CAPTURE_CHOOSE = 8515, ID_SET_DL_DIR = 8516, ID_DL_DIR_UP = 8517, ID_DL_DIR_USE = 8518,
+    ID_DL_DIR_ITEM = 8700, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
@@ -1345,6 +1355,9 @@ const int UI_STYLE = 7;
 // 8: a "title" in the bar at the top (the name of the screen, big), pictures as icons of items and "choose" (a menu
 // in the center of the screen)
 const int UI_TITLE = 8;
+// 9: the window obeys the program in more: every color ("gray", "pill", "entrytext", "text"...), the color of the
+// status bar ("status"), captures of the screen ("capture=1") and "launch <app> [argument]"
+const int UI_APP = 9;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -1435,11 +1448,14 @@ struct Window {
     std::string screen;
     bool warn_direct = false, fav_editing = false, ask_close_all = false;
     bool ask_js = false;                // Ativar javascript: the menu in the center, asked once
+    bool ask_capture = false;           // Permitir captura de tela: the same
+    std::string dl_browse;              // the folder shown while the Pasta de download is chosen
     // Sugestões de pesquisa: what the search engine suggested, by what was typed (a few kept), and the ones swiped away
     std::map<std::string, std::vector<std::string>> web_suggest;
     std::set<std::string> web_dismissed;
     std::vector<std::string> web_terms;          // the ones on the screen, first among the suggestions
-    std::map<size_t, std::string> engine_icons;  // the pictures of the search engines, decoded once
+    std::map<size_t, std::string> engine_icons;
+    std::vector<std::string> dl_folders;  // the folders on the screen of the Pasta de download  // the pictures of the search engines, decoded once
     bool tabs_anon = false;             // the kind of tabs the tab manager ("tabs" screen) shows
     bool desktop = false;               // pages laid out as wide as a computer screen
     bool finding = false;               // Localizar na página is open: its field is in place of the search bar
@@ -1623,11 +1639,21 @@ struct Window {
     // ----- the look of Véu: it is picked here, the window only paints it -----
     // the bottom bar gray; the menu white, with dark text; Desktop and Find in page, where they cannot be used, a
     // darker gray circle with the icon almost gone; touch and hold opens the options of the ad blocker
+    // the circles of the menu a very dark gray. From UI_APP on: while the search bar is typed in, on a light phone,
+    // the screen and the status bar white and the suggestions in black; and captures where the Ajustes allow them
     std::string look() const {
-        std::string s = "hold=1;";
+        std::string s = "hold=1;ring=#2C2C30;";
+        if (ui >= UI_APP && capture_allowed()) s += "capture=1;";
         if (b.anon) return s + "foot=#2A2A30;off=#4A4A52;officon=#56565E";
         s += phone_dark ? "foot=#2A2A30;" : "foot=#E8EAED;";
+        if (ui >= UI_APP && focused && !phone_dark) s += "gray=#FFFFFF;pill=#EEF0F2;entrytext=#000000;entrydim=#3C4043;text=#000000;status=#FFFFFF;";
         return s + "sheet=#FFFFFF;sheettext=#2E2E33;off=#9AA0A6;officon=#A7ACB1";
+    }
+    // Permitir captura de tela: "abas", "anonimas" or "ambas"; in the tab manager, the kind it shows
+    bool capture_allowed() const {
+        std::string m = setting("captura");
+        bool anon = screen == "tabs" ? tabs_anon : b.anon;
+        return m == "ambas" || (m == "abas" && !anon) || (m == "anonimas" && anon);
     }
 
     // ----- screens over the page: back goes to the one each was opened from -----
@@ -1649,7 +1675,7 @@ struct Window {
             {"ajustes", "Ajustes"}, {"set-geral", "Geral"}, {"set-inicio", "Página inicial"}, {"set-pesquisa", "Pesquisa"}, {"set-abas", "Abas"},
             {"set-privacidade", "Privacidade e segurança"}, {"bloqueador", "Bloqueador de anúncios"}, {"set-tor", "Rede Tor"},
             {"set-downloads", "Downloads"}, {"pais", "País de saída"}, {"pontes", "Pontes"}, {"permitidos", "Sites permitidos"},
-            {"meus-bloqueios", "Meus bloqueios"}, {"permissoes", "Permissões de sites"}, {"fav", "Favoritos"}, {"hist", "Histórico"}, {"down", "Download"}, {"conta", "Conta"},
+            {"meus-bloqueios", "Meus bloqueios"}, {"permissoes", "Permissões de sites"}, {"pasta", "Pasta de download"}, {"fav", "Favoritos"}, {"hist", "Histórico"}, {"down", "Download"}, {"conta", "Conta"},
             {"add", "Novo atalho"}, {"edit", "Editar atalhos"}};
         for (auto &n : names)
             if (screen == n.first) return u::tr(n.second);
@@ -1775,6 +1801,17 @@ struct Window {
         std::string raw(px.size() * 2, '\0');
         for (size_t i = 0; i < px.size(); i++) raw[2 * i] = (char)(px[i] & 0xFF), raw[2 * i + 1] = (char)(px[i] >> 8);
         return base64_encode(raw);
+    }
+    // a folder of the person: inside the home, without ".."
+    static bool inside_home(const std::string &p) {
+        std::string h = u::home();
+        return p.find("/..") == std::string::npos && (p == h || u::starts_with(p, h + "/")) && u::is_dir(p);
+    }
+    // how a folder is shown: from the home ("Download", "Documentos/Livros"), the home itself as "~"
+    static std::string home_path(const std::string &p) {
+        std::string h = u::home();
+        if (p == h) return "~";
+        return u::starts_with(p, h + "/") ? p.substr(h.size() + 1) : p;
     }
     // JavaScript: "" off, "completo" (sem restrição) or "restrito" (com restrição)
     std::string js_mode() const {
@@ -2137,9 +2174,7 @@ struct Window {
             heading(el, u::tr("Ajustes"));
             card(u::tr("Geral"));
             el("item", ID_CAT_GERAL, u::tr("Geral"), icon(ICON_TUNE));
-            el("item", ID_CAT_INICIO, u::tr("Página inicial"), icon(ICON_HOME));
             el("item", ID_CAT_PESQUISA, u::tr("Pesquisa"), icon(ICON_SEARCH));
-            el("item", ID_CAT_ABAS, u::tr("Abas"), icon(ICON_TAB));
             card_end();
             card(u::tr("Privacidade"));
             el("item", ID_CAT_PRIV, u::tr("Privacidade e segurança"), icon(ICON_SHIELD));
@@ -2160,16 +2195,6 @@ struct Window {
             card_end();
             return o;
         }
-        if (screen == "set-inicio") {
-            heading(el, u::tr("Página inicial"));
-            card(u::tr("Atalhos"));
-            el("switch", ID_SET_SHORTCUTS, u::tr("Mostrar atalhos do Véu"), on(b.show_defaults, ICON_HOME));
-            el("item", ID_SC_ADD, u::fmt(u::tr("Adicionar atalho (%zu de %zu)"), b.shortcuts().size(), MAX_SHORTCUTS), icon(ICON_PLUS));
-            el("item", ID_SC_EDIT, u::tr("Editar atalhos"), icon(ICON_LIST));
-            card_end();
-            el("text", -1, u::tr("Os atalhos do Véu são Instagram, Facebook e DuckDuckGo."), "");
-            return o;
-        }
         if (screen == "set-pesquisa") {
             heading(el, u::tr("Pesquisa"));
             card(u::tr("Mecanismo de pesquisa"));
@@ -2185,22 +2210,18 @@ struct Window {
             el("text", -1, u::tr("Todos funcionam sem JavaScript e pelo Tor."), "");
             return o;
         }
-        if (screen == "set-abas") {
-            heading(el, u::tr("Abas"));
-            size_t normal = 0, anon = 0;
-            for (auto &t : tabs()) (t.anon ? anon : normal)++;
-            card(u::tr("Abas abertas"));
-            el("item", ID_TABS_CLOSE_NORMAL, u::fmt(u::tr("Fechar todas as abas (%zu)"), normal), icon(ICON_CLOSE));
-            el("item", ID_TABS_CLOSE_ANON, u::fmt(u::tr("Fechar todas as abas anônimas (%zu)"), anon), icon(ICON_CLOSE));
-            card_end();
-            card(u::tr("Abas anônimas"));
-            el("switch", ID_SET_CLOSE_ANON, u::tr("Fechar as abas anônimas junto com a última aba normal"), on(flag("fechar_anon"), ICON_TAB));
-            card_end();
-            el("text", -1, u::tr("Até 8 abas de cada tipo. As abas anônimas usam sempre o Tor e não gravam histórico."), "");
-            return o;
-        }
         if (screen == "set-privacidade") {
             heading(el, u::tr("Privacidade e segurança"));
+            // Permitir captura de tela: the menu in the center, with the kinds of tabs
+            if (ask_capture) {
+                std::string t = u::tr("Abas"), a = u::tr("Abas anônimas"), both = u::tr("Ambos");
+                if (ui >= UI_TITLE)
+                    el("choose", ID_CAPTURE_CHOOSE, u::tr("Permitir captura de tela"),
+                       t + "\x1f" + u::tr("Nas abas normais.") + "\t" + a + "\x1f" + u::tr("Só nas abas anônimas.") + "\t" + both + "\x1f" +
+                           u::tr("Nas abas normais e nas anônimas."));
+                else el("dialog", ID_CAPTURE_CHOOSE, u::tr("Permitir captura de tela"), std::string(u::tr("Cancelar")) + "\t" + t + "\t" + a + "\t" + both);
+                ask_capture = false;
+            }
             // Ativar javascript: the menu in the center, with the two ways
             if (ask_js) {
                 std::string full = u::tr("Sem restrição"), part = u::tr("Com restrição");
@@ -2223,6 +2244,7 @@ struct Window {
             el("item", ID_SET_PERMS, u::tr("Permissões de sites"), icon(ICON_LIST));
             el("switch", ID_SET_COOKIES_ON, u::tr("Ativar cookies"), on(flag("cookies", true), ICON_INFO));
             el("switch", ID_SET_DNS, u::tr("DNS seguro"), on(flag("dns_seguro", true), ICON_SHIELD));
+            el("switch", ID_SET_HTTPS_ONLY, u::tr("Modo somente HTTPS"), on(flag("somente_https"), ICON_LOCK));
             card_end();
             if (!b.direct || b.anon) el("text", -1, u::tr("Pelo Tor, os endereços dos sites já são resolvidos com segurança. O DNS seguro vale para a conexão direta."), "");
             if (ui >= UI_AUTH) {
@@ -2236,7 +2258,10 @@ struct Window {
             el("switch", ID_SET_JS, js.empty() ? u::tr("Ativar javascript") : js == "completo" ? u::tr("Ativar javascript: sem restrição") : u::tr("Ativar javascript: com restrição"),
                on(!js.empty(), ICON_CODE));
             if (js.empty() && is_site()) el("switch", ID_JS, u::tr("JavaScript neste site"), on(b.js_sites.count(b.page.first_party) > 0, ICON_CODE));
-            el("item", ID_IMAGES, u::tr("Carregar as imagens desta página"), icon(ICON_IMAGE));
+            std::string cap = setting("captura");
+            el("switch", ID_SET_CAPTURE,
+               cap == "anonimas" ? u::tr("Permitir captura de tela em abas anônimas") : cap == "ambas" ? u::tr("Permitir captura de tela em ambas as abas") : u::tr("Permitir captura de tela"),
+               on(cap == "abas" || cap == "anonimas" || cap == "ambas", ICON_IMAGE));
             card_end();
             card(u::tr("Histórico"));
             if (!b.anon) el("switch", ID_SET_CLEAR_EXIT, u::tr("Apagar o histórico ao fechar o Véu"), on(flag("apagar_ao_sair"), ICON_DELETE));
@@ -2266,9 +2291,30 @@ struct Window {
             heading(el, u::tr("Downloads"));
             card(u::tr("Arquivos"));
             el("switch", ID_SET_SAVE_DIRECT, u::tr("Salvar arquivos sem perguntar"), on(b.save_direct, ICON_DOWNLOAD));
+            el("item", ID_SET_DL_DIR, u::fmt(u::tr("Pasta de download: %s"), home_path(b.downloads()).c_str()), icon(ICON_FOLDER));
             el("item", ID_SET_DOWNLOADS, u::tr("Ver arquivos baixados"), icon(ICON_FOLDER));
             card_end();
-            el("text", -1, u::tr("Os arquivos vão para a pasta Download."), "");
+            el("text", -1, u::fmt(u::tr("Os arquivos vão para %s."), home_path(b.downloads()).c_str()), "");
+            return o;
+        }
+        if (screen == "pasta") {  // Pasta de download: the folders inside the home, one level at a time
+            heading(el, u::tr("Pasta de download"));
+            if (dl_browse.empty() || !inside_home(dl_browse)) dl_browse = u::home();
+            el("text", -1, home_path(dl_browse), "");
+            dl_folders.clear();
+            std::vector<kdirent_t> all;
+            if (u::list_dir(dl_browse, all) >= 0)
+                for (auto &d : all) {
+                    std::string n = d.name;
+                    if (n.empty() || n[0] == '.' || dl_folders.size() >= 200 || !u::is_dir(dl_browse + "/" + n)) continue;
+                    dl_folders.push_back(n);
+                }
+            if (compact) el("list", -1, "", "");
+            if (dl_browse != u::home()) el("item", ID_DL_DIR_UP, u::tr("Voltar uma pasta"), icon(ICON_UP));
+            for (size_t i = 0; i < dl_folders.size(); i++) el("item", ID_DL_DIR_ITEM + (int)i, clean_text(dl_folders[i]).substr(0, 200), icon(ICON_FOLDER));
+            if (compact) el("end", -1, "", "");
+            if (dl_folders.empty()) el("text", -1, u::tr("Nenhuma pasta aqui."), "");
+            el("button", ID_DL_DIR_USE, u::tr("Usar esta pasta"), "");
             return o;
         }
         if (screen == "pais") {
@@ -2340,7 +2386,7 @@ struct Window {
             heading(el, u::tr("Download"));
             std::vector<kdirent_t> files;
             size_t shown = 0;
-            if (u::list_dir(u::home() + "/Download", files) >= 0)
+            if (u::list_dir(b.downloads(), files) >= 0)
                 for (auto &d : files) {
                     std::string n = d.name;
                     if (n == "." || n == ".." || shown >= 300) continue;
@@ -2601,6 +2647,9 @@ struct Window {
         b.js_restricted = js == "restrito";
         b.cookies.enabled = flag("cookies", true);
         b.net.doh = flag("dns_seguro", true);
+        b.https_only = flag("somente_https");
+        std::string dir = setting("pasta_download");
+        b.download_dir = !dir.empty() && inside_home(dir) ? dir : "";
         b.block_allowed.clear();
         for (auto &x : column("bloqueio-excecoes")) b.block_allowed.insert(x);
         b.mine = Blocklist();
@@ -2844,11 +2893,13 @@ struct Window {
                     reload_site();
                 }
                 return true;
-            case ID_SET_CLOSE_ANON: set_setting("fechar_anon", one); return true;
-            case ID_SET_SHORTCUTS:
-                set_setting("atalhos_padrao", one);
-                b.show_defaults = v;
-                if (b.page.url == HOME) b.load(HOME, "GET", "", false);
+            case ID_SET_HTTPS_ONLY:
+                set_setting("somente_https", one);
+                apply_settings();
+                return true;
+            case ID_SET_CAPTURE:  // on: the menu in the center asks where; off: at once
+                if (v) ask_capture = true;
+                else set_setting("captura", "");
                 return true;
             case ID_BRIDGE_USE:
                 set_setting("tor_pontes", one);
@@ -2938,11 +2989,22 @@ struct Window {
         else if (id >= ID_ENGINE && id < ID_ENGINE + (int)(sizeof ENGINES / sizeof ENGINES[0])) {
             set_setting("pesquisa", ENGINES[id - ID_ENGINE].key);
             b.notice = u::fmt(u::tr("Pesquisas no %s."), ENGINES[id - ID_ENGINE].name);
-        } else if (id == ID_TABS_CLOSE_NORMAL || id == ID_TABS_CLOSE_ANON) {  // in the tab manager, which asks first
-            screen = "tabs";
-            trail.clear();
-            tabs_anon = id == ID_TABS_CLOSE_ANON;
-            ask_close_all = true;
+        } else if (id == ID_SET_DL_DIR) {
+            dl_browse = b.downloads();
+            if (!inside_home(dl_browse)) dl_browse = u::home();
+            open_screen("pasta");
+        } else if (id == ID_DL_DIR_UP) {
+            if (dl_browse != u::home()) dl_browse = u::dirname(dl_browse);
+        } else if (id >= ID_DL_DIR_ITEM && id < ID_DL_DIR_ITEM + 200) {
+            size_t i = (size_t)(id - ID_DL_DIR_ITEM);
+            if (i < dl_folders.size()) dl_browse += "/" + dl_folders[i];
+        } else if (id == ID_DL_DIR_USE) {
+            if (inside_home(dl_browse)) {
+                set_setting("pasta_download", dl_browse);
+                apply_settings();
+                b.notice = u::fmt(u::tr("Os arquivos vão para %s."), home_path(dl_browse).c_str());
+            }
+            go_back();
         } else if (id == ID_STATS_RESET) {
             store.write("bloqueio-estatisticas", {});
             store.write("bloqueio-sites", {});
@@ -2957,7 +3019,12 @@ struct Window {
                 busy([&] { b.reload(); });
             }
         } else if (id == ID_TOR_STATE) {
-        } else if (id == ID_SET_DOWNLOADS) open_screen("down");
+        } else if (id == ID_SET_DOWNLOADS) {  // the app Arquivos, in the folder; older windows have the list of Véu
+            if (ui >= UI_APP) {
+                u::mkdir_p(b.downloads());
+                actions.push_back("launch files " + b.downloads());
+            } else open_screen("down");
+        }
         else if (id == ID_BRIDGE_ADD) add_bridge();
         else if (id == ID_MINE_ADD) add_mine();
         else if (id == ID_UNLOCK) ask_auth("unlock", u::tr("Desbloquear o Véu"));
@@ -3099,6 +3166,13 @@ struct Window {
                 bool any = false;
                 for (auto &t : tabs()) any |= t.anon == tabs_anon;
                 ask_close_all = any;
+                post();
+                continue;
+            }
+            if (kind == "dialog" && id == ID_CAPTURE_CHOOSE) {  // Permitir captura de tela: the old dialog has Cancelar first
+                static const char *kinds[] = {"abas", "anonimas", "ambas"};
+                int k = atoi(val.c_str()) - (ui >= UI_TITLE ? 0 : 1);
+                if (val != "-1" && k >= 0 && k <= 2) set_setting("captura", kinds[k]);
                 post();
                 continue;
             }

@@ -74,21 +74,19 @@ AJUSTES
   so aparece na pagina inicial e nos sites; nas outras telas o topo
   tem Voltar e o nome da tela, em letras grandes).
   Geral               modo desktop e carregar imagens sempre.
-  Pagina inicial      mostrar os atalhos do Veu, adicionar e editar
-                      os seus.
   Pesquisa            o mecanismo de pesquisa (DuckDuckGo, Startpage,
                       Mojeek ou Brave Search, cada um com o seu icone),
                       sugestoes de pesquisa (pedidas ao mecanismo pelo
                       Tor; desligadas no inicio) e sugestoes de
                       historico e favoritos.
-  Abas                fechar todas, e fechar as anonimas junto com
-                      a ultima aba normal.
   Privacidade         no topo, o nivel de seguranca (Sem seguranca,
                       Seguro, Muito seguro: Tor, bloqueador e JavaScript
                       contam); permissoes de sites; cookies; DNS seguro
                       (na conexao direta, os nomes por DNS sobre HTTPS);
-                      digital; Ativar javascript; imagens da pagina;
-                      apagar o historico ao fechar; nova identidade.
+                      modo somente HTTPS (site sem HTTPS nao abre);
+                      digital; Ativar javascript; permitir captura de
+                      tela (abas, abas anonimas ou ambas); apagar o
+                      historico ao fechar; nova identidade.
   Bloqueador          no topo, um grafico do que foi bloqueado nos
                       ultimos 7 dias e os sites com mais bloqueios
                       (abas anonimas nao entram); bloquear anuncios
@@ -96,7 +94,9 @@ AJUSTES
                       bloqueios; avisos de cookies.
   Rede Tor            estado, conexao direta, pais de saida, pontes
                       e reconectar.
-  Downloads           salvar sem perguntar e ver os arquivos.
+  Downloads           salvar sem perguntar, a pasta de download
+                      (qualquer pasta da sua pasta pessoal) e ver os
+                      arquivos baixados no app Arquivos.
 
 ATUALIZACOES
   O Veu vem inteiro no pacote shield-browser, assinado pela chave do

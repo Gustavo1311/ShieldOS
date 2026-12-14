@@ -75,20 +75,19 @@ SETTINGS
   only on the home page and on sites; the other screens have Back and
   their name at the top, in big letters).
   General             desktop mode and always load images.
-  Home page           show Veu's shortcuts, add and edit your own.
   Search              the search engine (DuckDuckGo, Startpage,
                       Mojeek or Brave Search, each with its icon),
                       search suggestions (asked to the engine through
                       Tor; off at first) and history and favorites
                       suggestions.
-  Tabs                close them all, and close the anonymous ones
-                      with the last normal tab.
   Privacy             at the top, the security level (Not secure,
                       Secure, Very secure: Tor, the blocker and
                       JavaScript count); site permissions; cookies;
                       secure DNS (on the direct connection, names by DNS
-                      over HTTPS); fingerprint; Enable JavaScript; images
-                      of the page; clear history on close; new identity.
+                      over HTTPS); HTTPS-only mode (a site without HTTPS
+                      does not open); fingerprint; Enable JavaScript;
+                      allow screenshots (tabs, anonymous tabs or both);
+                      clear history on close; new identity.
   Ad blocker          at the top, a chart of what was blocked in the
                       last 7 days and the sites with the most blocked
                       (anonymous tabs are not counted); block ads that
@@ -96,7 +95,9 @@ SETTINGS
                       cookie notices.
   Tor network         status, direct connection, exit country,
                       bridges and reconnect.
-  Downloads           save without asking and see the files.
+  Downloads           save without asking, the download folder (any
+                      folder of your home) and see the downloaded files
+                      in the app Files.
 
 UPDATES
   Veu comes whole in the shield-browser package, signed with the key of

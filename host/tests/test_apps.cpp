@@ -537,17 +537,19 @@ int main(int argc, char **argv) {
                 all = all && n != std::string::npos;
                 if (n != std::string::npos) at = n;
             }
-            const char *menus[][2] = {{"88", "Geral"}, {"89", "Página inicial"}, {"90", "Pesquisa"}, {"91", "Abas"}, {"92", "Privacidade e segurança"},
+            const char *menus[][2] = {{"88", "Geral"}, {"90", "Pesquisa"}, {"92", "Privacidade e segurança"},
                                       {"93", "Bloqueador de anúncios"}, {"94", "Rede Tor"}, {"95", "Downloads"}, {"25", "Sobre o Véu"}};
             for (auto &m : menus) all = all && frame.find(std::string("item") + '\0' + m[0] + '\0' + m[1] + '\0' + "path:M") != std::string::npos;
             check(all && frame.find("Conexão direta (sem Tor)") == std::string::npos, "Ajustes: menus in categories, the options are inside them");
+            check(frame.find(std::string("item") + '\0' + "89" + '\0') == std::string::npos && frame.find(std::string("item") + '\0' + "91" + '\0') == std::string::npos,
+                  "no more Página inicial and Abas in the Ajustes");
             check(in("icon", "87", "Voltar", "path:M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z") && in("text", "-1", "Ajustes") &&
                       frame.find(std::string("input") + '\0' + "2" + '\0') == std::string::npos && frame.find(std::string("pill") + '\0') == std::string::npos && in("foot"),
                   "Ajustes has no search bar: back and its name at the top, the bottom bar stays");
             event("tap", 92, "");
-            check(wait(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") &&
+            check(wait(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") && frame.find("Carregar as imagens desta página") == std::string::npos &&
                       in("item", "23", "Nova identidade (apaga o histórico)", "path:M12,6") && in("text", "-1", "Privacidade e segurança"),
-                  "Privacidade e segurança has JavaScript, the images of the page and new identity");
+                  "Privacidade e segurança has JavaScript and new identity, and no more the images of the page");
             check(frame.find("Ativar digital") == std::string::npos, "the fingerprint only shows where the window can ask for it");
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
@@ -787,22 +789,84 @@ int main(int argc, char **argv) {
                 event("back", -1, "");
                 event("back", -1, "");
                 event("back", -1, "");
+                // level 9: the program decides the colors, the status bar, captures and opening other apps
+                sh("mkdir -p Download Livros/Contos");
+                event("ui", -1, "9 light");
+                check(wait("ring=#2C2C30") && style_of().find("capture=1") == std::string::npos && style_of().find("status=") == std::string::npos,
+                      "level 9: the circles of the menu very dark gray; no capture and the status bar of the system by default");
+                // the id of an item by its text
+                auto id_of = [&](const std::string &text) {
+                    size_t at = frame.find(std::string("item") + '\0');
+                    for (; at != std::string::npos; at = frame.find(std::string("item") + '\0', at + 1)) {
+                        size_t a = at + 5, b = frame.find('\0', a);
+                        if (b != std::string::npos && frame.compare(b + 1, text.size() + 1, text + '\0') == 0) return atoi(frame.substr(a, b - a).c_str());
+                    }
+                    return -1;
+                };
+                tap("Menu");
+                wait("Ajustes");
+                tap("Ajustes");
+                wait(std::string("item") + '\0' + "95");
+                event("tap", 95, "");
+                check(wait(std::string("item") + '\0' + "8516" + '\0' + "Pasta de download: Download") && frame.find("Os arquivos vão para Download.") != std::string::npos,
+                      "Downloads: the folder, Download at first");
+                event("tap", 80, "");
+                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files /home/ana/Download"), "Ver arquivos baixados opens the app Arquivos in the folder");
+                event("tap", 8516, "");
+                wait(std::string("button") + '\0' + "8518");
+                event("tap", 8517, "");
+                check(wait(std::string("Livros") + '\0') && id_of("Livros") >= 8700 && id_of("Download") >= 8700, "Pasta de download: the folders of the home");
+                event("tap", id_of("Livros"), "");
+                check(wait(std::string("item") + '\0' + "8700" + '\0' + "Contos"), "into a folder");
+                event("tap", 8700, "");
+                wait(std::string("text") + '\0' + "-1" + '\0' + "Livros/Contos" + '\0');
+                event("tap", 8518, "");
+                check(wait("Pasta de download: Livros/Contos") && saved("pasta_download\t/home/ana/Livros/Contos"), "Usar esta pasta: kept, and shown");
+                event("tap", 80, "");
+                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files /home/ana/Livros/Contos"), "and the app Arquivos opens there");
+                event("tap", 87, "");
+                wait(std::string("item") + '\0' + "92");
+                event("tap", 92, "");
+                check(wait(std::string("switch") + '\0' + "8513" + '\0' + "Modo somente HTTPS" + '\0' + " ") &&
+                          in("switch", "8514", "Permitir captura de tela", " path:M21,19"),
+                      "Privacidade e segurança: Modo somente HTTPS and Permitir captura de tela, off");
+                event("value", 8514, "1");
+                check(wait(std::string("choose") + '\0' + "8515" + '\0' + "Permitir captura de tela" + '\0' + "Abas\x1f") &&
+                          frame.find("\tAbas anônimas\x1f") != std::string::npos && frame.find("\tAmbos\x1f") != std::string::npos,
+                      "Permitir captura de tela asks where, in the center: Abas, Abas anônimas, Ambos");
+                event("dialog", 8515, "1");
+                check(wait("Permitir captura de tela em abas anônimas") && saved("captura\tanonimas") && style_of().find("capture=1") == std::string::npos,
+                      "only anonymous tabs: this normal tab still cannot be captured");
+                event("value", 8514, "1");
+                wait(std::string("choose") + '\0' + "8515");
+                event("dialog", 8515, "2");
+                check(wait("Permitir captura de tela em ambas as abas") && style_of().find("capture=1") != std::string::npos, "both: captures allowed here");
+                event("value", 8514, "1");
+                wait(std::string("choose") + '\0' + "8515");
+                event("dialog", 8515, "0");
+                check(wait(std::string("switch") + '\0' + "8514" + '\0' + "Permitir captura de tela" + '\0' + "1 ") && saved("captura\tabas"), "normal tabs");
+                event("value", 8514, "0");
+                check(wait(std::string("switch") + '\0' + "8514" + '\0' + "Permitir captura de tela" + '\0' + " ") && style_of().find("capture=1") == std::string::npos,
+                      "off: no captures");
+                event("value", 8513, "1");
+                check(wait(std::string("switch") + '\0' + "8513" + '\0' + "Modo somente HTTPS" + '\0' + "1 ") && saved("somente_https\t1"), "Modo somente HTTPS is kept");
+                event("back", -1, "");
+                event("back", -1, "");
+                event("focus", 2, "1");
+                check(wait("status=#FFFFFF") && style_of().find("gray=#FFFFFF") != std::string::npos && style_of().find("entrytext=#000000") != std::string::npos,
+                      "the search bar typed in: the screen and the status bar white, the suggestions black");
+                event("focus", 2, "");
+                usleep(300000);
+                event("ui", -1, "9 dark");
+                event("focus", 2, "1");
+                wait("foot=#2A2A30");
+                check(style_of().find("status=") == std::string::npos, "a dark phone keeps the dark gray");
+                event("focus", 2, "");
                 event("ui", -1, "7 dark");
             }
             call({"write", "/data/user/ana/shield-browser/ajustes", ""});
             event("tap", 10, "");
             wait(std::string("\x1fInstagram\n"));
-            tap("Menu");
-            wait("Ajustes");
-            tap("Ajustes");
-            wait(std::string("item") + '\0' + "89");
-            event("tap", 89, "");
-            wait(std::string("switch") + '\0' + "96");
-            event("value", 96, "0");
-            event("back", -1, "");
-            event("back", -1, "");
-            check(wait(std::string("pill") + '\0'), "back at the home page");
-            check(frame.find("\x1fInstagram\n") == std::string::npos, "Mostrar atalhos do Véu off: no Instagram on the home page");
             call({"write", "/data/user/ana/shield-browser/ajustes", ""});
             event("tap", 4, "");
             wait("Pagina");
