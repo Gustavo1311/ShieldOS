@@ -548,7 +548,7 @@ int main(int argc, char **argv) {
             check(wait(std::string("switch") + '\0' + "21" + '\0' + "JavaScript neste site") && in("item", "20", "Carregar as imagens desta página", "path:M21,19") &&
                       in("item", "23", "Nova identidade (apaga o histórico)", "path:M12,6") && in("text", "-1", "Privacidade e segurança"),
                   "Privacidade e segurança has JavaScript, the images of the page and new identity");
-            check(frame.find("Pedir a digital") == std::string::npos, "the fingerprint only shows where the window can ask for it");
+            check(frame.find("Ativar digital") == std::string::npos, "the fingerprint only shows where the window can ask for it");
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
             event("tap", 88, "");
@@ -620,7 +620,7 @@ int main(int argc, char **argv) {
             wait(std::string("item") + '\0' + "92");
             event("tap", 92, "");
             event("ui", -1, "6");
-            check(wait("Pedir a digital ao abrir o Véu") && in("switch", "67", "Pedir a digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
+            check(wait("Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar a digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
             event("value", 66, "1");
             check(wait(std::string("action") + '\0' + "-1" + '\0' + "auth ") && !saved("digital_veu\t1"), "turning the fingerprint on asks the phone first");
             event("auth", -1, "fail");
@@ -629,7 +629,7 @@ int main(int argc, char **argv) {
             event("value", 66, "1");
             wait(std::string("action") + '\0' + "-1" + '\0' + "auth ");
             event("auth", -1, "ok");
-            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Pedir a digital ao abrir o Véu" + '\0' + "1 ") && saved("digital_veu\t1"), "confirmed, it is on");
+            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Ativar digital ao abrir o navegador" + '\0' + "1 ") && saved("digital_veu\t1"), "confirmed, it is on");
             call({"write", "/data/user/ana/shield-browser/saida", "1\n"});  // Véu was left long ago
             event("resume", -1, "");
             check(wait("Véu bloqueado") && in("button", "86", "Desbloquear", "") && frame.find(std::string("action") + '\0' + "-1" + '\0' + "auth ") != std::string::npos,
@@ -641,7 +641,7 @@ int main(int argc, char **argv) {
             event("auth", -1, "ok");
             check(wait(std::string("switch") + '\0' + "66") && frame.find("Véu bloqueado") == std::string::npos, "confirmed, it opens where it was");
             event("value", 66, "0");
-            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Pedir a digital ao abrir o Véu" + '\0' + " ") && saved("digital_veu\t0"), "turning it off needs nothing");
+            check(wait(std::string("switch") + '\0' + "66" + '\0' + "Ativar digital ao abrir o navegador" + '\0' + " ") && saved("digital_veu\t0"), "turning it off needs nothing");
             for (const char *f : {"pontes", "bloqueio-meus", "bloqueio-excecoes", "ajustes"}) call({"write", std::string("/data/user/ana/shield-browser/") + f, ""});
             call({"write", "/data/user/ana/shield-browser/bloqueio-meus", "anuncios.example.com\n"});
             event("tap", 87, "");
@@ -726,6 +726,69 @@ int main(int argc, char **argv) {
             event("submit", 2, "gatos");
             check(wait("startpage.com/do/search?q=gatos"), "the search goes to the engine chosen");
             event("tap", 50, "");
+            // a window of level 8: the name of each screen big at the top, the icons of the search engines, the level
+            // of safety and the menu in the center of Ativar javascript
+            {
+                auto count = [&](const std::string &k) {
+                    size_t n = 0;
+                    for (size_t at = frame.find(k); at != std::string::npos; at = frame.find(k, at + 1)) n++;
+                    return n;
+                };
+                event("ui", -1, "8 light");
+                tap("Menu");
+                wait("Ajustes");
+                tap("Ajustes");
+                wait(std::string("item") + '\0' + "90");
+                check(count(std::string("title") + '\0' + "-1" + '\0' + "Ajustes" + '\0') == 1 && !in("text", "-1", "Ajustes"),
+                      "level 8: the name of the screen is the title, next to back, and is not repeated under it");
+                event("tap", 90, "");
+                check(wait("Mecanismo de pesquisa") && in("item", "8400", "DuckDuckGo", "img:") && in("item", "8401", "✓ Startpage", "img:") &&
+                          in("item", "8402", "Mojeek", "img:") && in("item", "8403", "Brave Search", "img:") && frame.find("Buscador") == std::string::npos,
+                      "Pesquisa: Mecanismo de pesquisa, each engine with its icon");
+                check(in("switch", "8506", "Sugestões de pesquisa", " path:M15.5") && in("switch", "99", "Sugestões de histórico e favoritos") &&
+                          count(std::string("title") + '\0' + "-1" + '\0' + "Pesquisa" + '\0') == 1,
+                      "Barra de pesquisa: search suggestions (off) and history and favorites suggestions");
+                event("back", -1, "");
+                wait(std::string("item") + '\0' + "92");
+                event("tap", 92, "");
+                check(wait(std::string("canvas") + '\0' + "8507" + '\0' + "700x28") && in("text", "-1", "Sem segurança") && in("text", "-1", "Seguro") &&
+                          in("text", "-1", "Muito seguro") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                      "Privacidade e segurança: the level at the top, very safe with Tor, the blocker and no JavaScript");
+                check(in("item", "8508", "Permissões de sites") && in("switch", "8510", "Ativar cookies", "1 path:M12,2") && in("switch", "8509", "DNS seguro", "1 path:M12,1") &&
+                          in("switch", "66", "Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar a digital nas abas anônimas") &&
+                          in("switch", "8511", "Ativar javascript", " path:M9.4"),
+                      "the options of Privacidade e segurança");
+                event("value", 8511, "1");
+                check(wait(std::string("choose") + '\0' + "8512" + '\0' + "Ativar javascript" + '\0' + "Sem restrição\x1f") &&
+                          frame.find("\tCom restrição\x1f") != std::string::npos && !saved("javascript\t"),
+                      "Ativar javascript asks how, in the center, and is not on yet");
+                event("dialog", 8512, "1");
+                check(wait("Ativar javascript: com restrição") && saved("javascript\trestrito") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                      "with restriction: JavaScript on, and still very safe");
+                event("value", 8511, "1");
+                wait(std::string("choose") + '\0' + "8512");
+                event("dialog", 8512, "0");
+                check(wait("Ativar javascript: sem restrição") && saved("javascript\tcompleto") && frame.find("Nível: Seguro. Baixam a segurança: JavaScript sem restrição.") != std::string::npos,
+                      "without restriction: the level goes down to Seguro and says why");
+                event("value", 8511, "1");
+                wait(std::string("choose") + '\0' + "8512");
+                event("dialog", 8512, "-1");
+                usleep(200000);
+                check(saved("javascript\tcompleto"), "cancelled, the choice stays");
+                event("value", 8511, "0");
+                check(wait(std::string("switch") + '\0' + "8511" + '\0' + "Ativar javascript" + '\0' + " ") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                      "JavaScript off at once");
+                event("value", 8510, "0");
+                check(wait(std::string("switch") + '\0' + "8510" + '\0' + "Ativar cookies" + '\0' + " ") && saved("cookies\t0"), "Ativar cookies off is kept");
+                event("value", 8510, "1");
+                event("tap", 8508, "");
+                check(wait(std::string("title") + '\0' + "-1" + '\0' + "Permissões de sites") && frame.find("Toque num site para tirar a permissão.") != std::string::npos,
+                      "Permissões de sites opens its screen");
+                event("back", -1, "");
+                event("back", -1, "");
+                event("back", -1, "");
+                event("ui", -1, "7 dark");
+            }
             call({"write", "/data/user/ana/shield-browser/ajustes", ""});
             event("tap", 10, "");
             wait(std::string("\x1fInstagram\n"));

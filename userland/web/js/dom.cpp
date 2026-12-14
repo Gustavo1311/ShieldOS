@@ -486,7 +486,8 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
     if (key == "value") {
         if (tag == "select") out = Value(select_value(n));
         else if (tag == "option") out = Value(n->has("value") ? n->get("value") : trim(n->text_content()));
-        else if (tag == "input" || tag == "textarea") out = Value(n->value);
+        else if (tag == "input" || tag == "textarea")  // restricted: what is typed in a password stays with the person
+            out = Value(E.page.restricted && tag == "input" && lower(n->get("type")) == "password" ? std::string() : n->value);
         else if (tag == "button" || tag == "li" || tag == "data" || tag == "meter" || tag == "progress" || tag == "param") out = Value(n->get("value"));
         else return false;
         return true;
@@ -1414,7 +1415,10 @@ void Engine::setup_dom() {
 
     Obj *perf = make();
     define(global, "performance", Value(perf));
-    fn(perf, "now", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(std::floor((double)E.now() / 100) * 100); });
+    fn(perf, "now", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
+        double step = E.page.restricted ? 1000 : 100;  // restricted: only the second
+        return Value(std::floor((double)E.now() / step) * step);
+    });
     fn(perf, "mark", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     fn(perf, "measure", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     fn(perf, "getEntriesByType", 0, [](Engine &E, Value, std::vector<Value> &) -> Value { return Value(E.make_array()); });

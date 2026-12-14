@@ -369,7 +369,7 @@ bool decode_data_url(const Url &u, std::string &mime, std::string &bytes) {
 // ---------------- cookies ----------------
 
 void CookieJar::store(const std::string &fp, const Url &from, const std::string &sc) {
-    if (from.site() != fp) return;  // third party: refused
+    if (!enabled || from.site() != fp) return;  // off, or third party: refused
     auto parts = std::vector<std::string>();
     size_t i = 0;
     while (i <= sc.size()) {
@@ -419,7 +419,7 @@ void CookieJar::store(const std::string &fp, const Url &from, const std::string 
 }
 
 std::string CookieJar::header(const std::string &fp, const Url &to) const {
-    if (to.site() != fp) return "";
+    if (!enabled || to.site() != fp) return "";
     auto it = jars.find(fp);
     if (it == jars.end()) return "";
     std::string h;

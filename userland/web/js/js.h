@@ -147,6 +147,9 @@ struct Page {
     std::function<std::string(const std::string &)> resolve;   // relative address -> absolute
     std::function<void(int)> history;                           // history.back(): -1, forward: 1
     std::function<void(const std::string &)> open_window;       // window.open(url): the browser decides (no pop-ups by itself)
+    // JavaScript com restrição (Véu): passwords read empty and the clock only says the second; the browser also
+    // keeps scripts of other sites out and lets a page move only after a tap
+    bool restricted = false;
 };
 
 class Engine {
