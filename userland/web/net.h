@@ -49,6 +49,7 @@ public:
     std::string header(const std::string &first_party, const Url &to) const;
     void clear() { jars.clear(); }
     size_t count() const;
+    bool enabled = true;  // off (Ativar cookies): nothing is kept and nothing is sent
 
 private:
     struct Cookie {

@@ -1634,7 +1634,7 @@ void Engine::setup_builtins() {
     Obj *Date = ctor("Date", date_proto, 7, [](Engine &E, Value self, std::vector<Value> &a) -> Value {
         if (!self.undef()) return Value(iso(now_ms()));  // Date() called as a function
         Obj *d = E.make(Kind::Date, E.date_proto);
-        if (a.empty()) d->num = now_ms();
+        if (a.empty()) d->num = E.page.restricted ? std::floor(now_ms() / 1000) * 1000 : now_ms();
         else if (a.size() == 1) {
             Value p = a[0].obj() && a[0].o->kind == Kind::Date ? Value(a[0].o->num) : E.to_primitive(a[0]);
             d->num = p.t == Value::Str ? parse_date(p.str()) : E.to_number(p);
@@ -1644,7 +1644,9 @@ void Engine::setup_builtins() {
         if (std::isfinite(d->num)) d->num = std::trunc(d->num);
         return Value(d);
     });
-    fn(Date, "now", 0, [](Engine &, Value, std::vector<Value> &) { return Value(now_ms()); });
+    fn(Date, "now", 0, [](Engine &E, Value, std::vector<Value> &) {  // restricted: only the second
+        return Value(E.page.restricted ? std::floor(now_ms() / 1000) * 1000 : now_ms());
+    });
     fn(Date, "parse", 1, [](Engine &E, Value, std::vector<Value> &a) { return Value(parse_date(E.to_string(arg(a, 0)))); });
     fn(Date, "UTC", 7, [](Engine &E, Value, std::vector<Value> &a) {
         return Value(make_time(arg_num(E, a, 0), arg_num(E, a, 1, 0), arg_num(E, a, 2, 1), arg_num(E, a, 3, 0), arg_num(E, a, 4, 0), arg_num(E, a, 5, 0), arg_num(E, a, 6, 0)));

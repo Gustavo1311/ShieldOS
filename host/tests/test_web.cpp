@@ -250,6 +250,9 @@ static void test_urls_cookies() {
     CHECK(jar.header("b.com", a).empty(), "cookies kept apart per first party");
     jar.clear();
     CHECK(jar.count() == 0, "new identity erases cookies");
+    jar.enabled = false;  // Ativar cookies off
+    jar.store("a.com", a, "sid=2; Path=/");
+    CHECK(jar.count() == 0 && jar.header("a.com", a).empty(), "cookies off: nothing kept, nothing sent");
 }
 
 // ---------------- HTTP against a local server ----------------
@@ -468,8 +471,28 @@ static void test_js_open() {
     CHECK(out == "true true\n", "and the page gets null");
 }
 
+static void test_js_restricted() {
+    // JavaScript com restrição: what is typed in a password stays with the person, and the clock says only the second
+    auto d = parse_html("<input id=p type=password><input id=t>");
+    for (bool restricted : {false, true}) {
+        js::Page pg;
+        pg.doc = d.get();
+        pg.url = "https://example.com/";
+        pg.restricted = restricted;
+        std::string out;
+        pg.log = [&](const std::string &s) { out += s + "\n"; };
+        js::Engine e(pg);
+        e.run("var p = document.getElementById('p'), t = document.getElementById('t'); p.value = 'segredo'; t.value = 'texto';"
+              "console.log(p.value, t.value, Date.now() % 1000 === 0, new Date().getTime() % 1000 === 0, performance.now() % 1000 === 0);",
+              "t.js");
+        if (restricted) CHECK(out == " texto true true true\n", "restricted: the password reads empty and the clock is in seconds");
+        else CHECK(out.compare(0, 14, "segredo texto ") == 0, "unrestricted: the password reads as typed");
+    }
+}
+
 static void test_js() {
     test_js_open();
+    test_js_restricted();
     std::string o = run_js("", R"(
         var log = console.log;
         log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);

@@ -21,7 +21,11 @@ WHAT IT DOES
   Images              blocked: tap one to load it, or use
                       Settings > Privacy > Load the images.
   JavaScript          off. Settings > Privacy > JavaScript turns it on
-                      only for the open site, until the window closes.
+                      only for the open site, until the window closes;
+                      Enable JavaScript turns it on for all: unrestricted,
+                      or restricted (only the site's own scripts,
+                      passwords read empty, the clock in seconds, no
+                      tabs nor leaving the page without a tap).
                       Scripts have no fetch, XMLHttpRequest, cookies
                       or localStorage: they cannot send anything out.
   Link tracking       utm_, fbclid, gclid and the like are removed.
@@ -69,15 +73,22 @@ MENU
 SETTINGS
   Menus by category; each one opens its screen (the search bar is
   only on the home page and on sites; the other screens have Back and
-  their name at the top).
+  their name at the top, in big letters).
   General             desktop mode and always load images.
   Home page           show Veu's shortcuts, add and edit your own.
   Search              the search engine (DuckDuckGo, Startpage,
-                      Mojeek or Brave Search) and the suggestions.
+                      Mojeek or Brave Search, each with its icon),
+                      search suggestions (asked to the engine through
+                      Tor; off at first) and history and favorites
+                      suggestions.
   Tabs                close them all, and close the anonymous ones
                       with the last normal tab.
-  Privacy             fingerprint, JavaScript, images of the page,
-                      clear history on close, new identity.
+  Privacy             at the top, the security level (Not secure,
+                      Secure, Very secure: Tor, the blocker and
+                      JavaScript count); site permissions; cookies;
+                      secure DNS (on the direct connection, names by DNS
+                      over HTTPS); fingerprint; Enable JavaScript; images
+                      of the page; clear history on close; new identity.
   Ad blocker          at the top, a chart of what was blocked in the
                       last 7 days and the sites with the most blocked
                       (anonymous tabs are not counted); block ads that

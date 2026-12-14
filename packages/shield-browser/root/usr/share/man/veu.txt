@@ -21,9 +21,13 @@ O QUE ELE FAZ
   Imagens             bloqueadas: toque numa para carregar, ou use
                       Ajustes > Privacidade > Carregar as imagens.
   JavaScript          desligado. Ajustes > Privacidade > JavaScript liga
-                      so para o site aberto, ate fechar a janela. Os
-                      scripts nao tem fetch, XMLHttpRequest, cookies
-                      nem localStorage: nao mandam nada para fora.
+                      so para o site aberto, ate fechar a janela; Ativar
+                      javascript liga para todos: sem restricao, ou com
+                      restricao (so os scripts do proprio site, senhas
+                      lidas vazias, relogio em segundos, sem abrir abas
+                      nem trocar de pagina sem um toque). Os scripts nao
+                      tem fetch, XMLHttpRequest, cookies nem
+                      localStorage: nao mandam nada para fora.
   Rastreio no link    utm_, fbclid, gclid e parecidos saem dos links.
   Abas isoladas       cada aba e um processo: se uma pagina quebrar
                       o navegador, so aquela aba fecha.
@@ -68,16 +72,23 @@ MENU
 AJUSTES
   Menus por categoria; cada um abre a sua tela (a barra de pesquisa
   so aparece na pagina inicial e nos sites; nas outras telas o topo
-  tem Voltar e o nome da tela).
+  tem Voltar e o nome da tela, em letras grandes).
   Geral               modo desktop e carregar imagens sempre.
   Pagina inicial      mostrar os atalhos do Veu, adicionar e editar
                       os seus.
-  Pesquisa            o buscador (DuckDuckGo, Startpage, Mojeek ou
-                      Brave Search) e as sugestoes da barra.
+  Pesquisa            o mecanismo de pesquisa (DuckDuckGo, Startpage,
+                      Mojeek ou Brave Search, cada um com o seu icone),
+                      sugestoes de pesquisa (pedidas ao mecanismo pelo
+                      Tor; desligadas no inicio) e sugestoes de
+                      historico e favoritos.
   Abas                fechar todas, e fechar as anonimas junto com
                       a ultima aba normal.
-  Privacidade         digital, JavaScript, imagens da pagina,
-                      apagar o historico ao fechar, nova identidade.
+  Privacidade         no topo, o nivel de seguranca (Sem seguranca,
+                      Seguro, Muito seguro: Tor, bloqueador e JavaScript
+                      contam); permissoes de sites; cookies; DNS seguro
+                      (na conexao direta, os nomes por DNS sobre HTTPS);
+                      digital; Ativar javascript; imagens da pagina;
+                      apagar o historico ao fechar; nova identidade.
   Bloqueador          no topo, um grafico do que foi bloqueado nos
                       ultimos 7 dias e os sites com mais bloqueios
                       (abas anonimas nao entram); bloquear anuncios
