@@ -95,8 +95,10 @@ AJUSTES
   Rede Tor            estado, conexao direta, pais de saida, pontes
                       e reconectar.
   Downloads           salvar sem perguntar, a pasta de download
-                      (qualquer pasta da sua pasta pessoal) e ver os
-                      arquivos baixados no app Arquivos.
+                      (escolhida no app Arquivos, dentro da sua pasta
+                      pessoal) e ver os arquivos baixados, so essa
+                      pasta, no app Arquivos. Download, no menu, lista
+                      os arquivos com a hora e o tamanho.
 
 ATUALIZACOES
   O Veu vem inteiro no pacote shield-browser, assinado pela chave do

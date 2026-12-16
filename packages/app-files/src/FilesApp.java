@@ -44,7 +44,15 @@ public final class FilesApp extends ShellApp {
     private Page outside;
     private boolean opening;
 
+    // what a program asked when it opened this app: "only:<folder>" shows that folder alone (its files and Nova
+    // pasta), "pick:<folder>" lets the person choose a folder, answered in ~/.cache/pasta-escolhida
+    private static final int ONLY = 1, PICK = 2;
+    private int mode;
+
     public FilesApp(Shell s) { super(s); }
+
+    /** A text newer than the translations of the base. */
+    private static String tr(String pt, String en) { return T.lang().equals("en") ? en : pt; }
 
     private static String mainLabel(int i) { return new String[] {T.t("Download"), T.t("Mídia"), T.t("Documentos")}[i]; }
 
@@ -59,6 +67,7 @@ public final class FilesApp extends ShellApp {
         Session.call(r -> home(), mk);
         if (dir != null) {
             String d = dir;
+            opening = outside != null;  // still the page of who opened it
             place(base);
             go(d);
         }
@@ -124,7 +133,13 @@ public final class FilesApp extends ShellApp {
     public void open(Object arg) {
         String a = String.valueOf(arg);
         opening = true;
-        if (a.startsWith("usb:")) usb(a.substring(4));
+        mode = a.startsWith("only:") ? ONLY : a.startsWith("pick:") ? PICK : 0;
+        if (mode == ONLY) place(a.substring(5));
+        else if (mode == PICK) {  // from the home, starting in the folder of now
+            String at = a.substring(5), h = shell.home();
+            place(h);
+            if (at.startsWith(h + "/")) go(at);
+        } else if (a.startsWith("usb:")) usb(a.substring(4));
         else place(a);
     }
 
@@ -254,11 +269,12 @@ public final class FilesApp extends ShellApp {
     private void place(String at) {
         base = at;
         picked.clear();
+        if (!opening) mode = 0;  // opened here, not by another program
         list = page("");
         outside = opening ? list : null;
         opening = false;
         list.action(R.drawable.ic_folder_new, T.t("Nova pasta"), v -> newFolder());
-        list.action(R.drawable.ic_plus, T.t("Adicionar"), v -> addMenu());
+        if (mode == 0) list.action(R.drawable.ic_plus, T.t("Adicionar"), v -> addMenu());
         list.onBack = () -> {
             if (!picked.isEmpty()) {
                 picked.clear();
@@ -267,6 +283,7 @@ public final class FilesApp extends ShellApp {
             }
             if (dir.equals(base)) {
                 dir = null;
+                mode = 0;
                 home();
                 return false;
             }
@@ -274,7 +291,30 @@ public final class FilesApp extends ShellApp {
             return true;
         };
         detail(list);
+        if (mode == ONLY) hideBack(list);
         go(at);
+    }
+
+    /** Without the back button in the bar: the Back of the phone still works. */
+    private void hideBack(Page p) {
+        android.view.ViewGroup bar = (android.view.ViewGroup) ((android.view.ViewGroup) p.body.getParent()).getChildAt(0);
+        for (int i = bar.getChildCount() - 1; i >= 0; i--)
+            if (T.t("Voltar").contentEquals(String.valueOf(bar.getChildAt(i).getContentDescription()))) bar.removeViewAt(i);
+    }
+
+    /** The folder on the screen is the answer: written for the program that asked, which comes back to the front. */
+    private void choose() {
+        String d = dir;
+        Session.call(r -> {
+            if (!r.ok()) {
+                shell.toast(r.error());
+                return;
+            }
+            if (mode != PICK || top() != list) return;
+            picked.clear();
+            dir = base;  // Back leaves from any folder
+            shell.back();
+        }, "write", shell.home() + "/.cache/pasta-escolhida", d);
     }
 
     @Override
@@ -304,7 +344,8 @@ public final class FilesApp extends ShellApp {
         dir = d;
         String n = d.equals("/") ? T.t("Sistema") : d.equals(shell.home()) ? T.t("Pasta pessoal") : name(d);
         for (int i = 0; i < MAIN.length; i++) if (d.equals(shell.home() + "/" + MAIN[i])) n = mainLabel(i);
-        list.title(n, d);
+        if (mode == PICK) list.title(tr("Pasta de download", "Download folder"), d.equals(shell.home()) ? n : d.substring(shell.home().length() + 1));
+        else list.title(n, d);
         Session.call(r -> {
             if (!d.equals(dir)) return;
             if (!r.ok()) {
@@ -313,6 +354,8 @@ public final class FilesApp extends ShellApp {
             }
             rows = r.rows(5);
             rows.removeIf(x -> x[0].startsWith("."));
+            // only folders can be chosen; the Vault keeps nothing while it is closed
+            if (mode == PICK) rows.removeIf(x -> !x[1].equals("d") || d.equals(shell.home()) && x[0].equals("Vault"));
             rows.sort((a, b) -> a[1].equals("d") != b[1].equals("d") ? (a[1].equals("d") ? -1 : 1) : a[0].compareToIgnoreCase(b[0]));
             fill();
         }, "ls", d);
@@ -327,19 +370,20 @@ public final class FilesApp extends ShellApp {
         LinearLayout col = Ui.column(c);
         View content;
         if (rows.isEmpty()) {
-            content = Ui.status(c, R.drawable.ic_folder, T.t("Pasta vazia"), T.t("Use os botões acima para criar pastas ou importar arquivos."));
+            content = Ui.status(c, R.drawable.ic_folder, mode == PICK ? tr("Nenhuma pasta aqui", "No folders here") : T.t("Pasta vazia"),
+                    mode == 0 ? T.t("Use os botões acima para criar pastas ou importar arquivos.") : null);
         } else {
             Ui.Group g = new Ui.Group(c, null, null);
             for (String[] x : rows) {
                 boolean d = x[1].equals("d"), sel = picked.contains(x[0]);
                 String when = DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(Long.parseLong(x[3]) * 1000));
-                View end = picked.isEmpty() ? Ui.iconButton(c, R.drawable.ic_more, T.t("Opções de %s", x[0]), Theme.dim(), v -> itemMenu(x))
+                View end = mode == PICK ? null : picked.isEmpty() ? Ui.iconButton(c, R.drawable.ic_more, T.t("Opções de %s", x[0]), Theme.dim(), v -> itemMenu(x))
                         : sel ? Ui.icon(c, R.drawable.ic_check, Theme.accentText(), 22) : null;
                 View row = Ui.row(c, iconOf(x), x[0], d ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, end, v -> {
                     if (picked.isEmpty()) openItem(x);
                     else toggle(x[0]);
                 });
-                row.setOnLongClickListener(v -> {
+                if (mode != PICK) row.setOnLongClickListener(v -> {
                     toggle(x[0]);
                     return true;
                 });
@@ -353,7 +397,8 @@ public final class FilesApp extends ShellApp {
             content = sc;
         }
         col.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (!picked.isEmpty()) col.addView(selectionBar());
+        if (mode == PICK) col.addView(chooseBar());
+        else if (!picked.isEmpty()) col.addView(selectionBar());
         else if (!clip.isEmpty()) col.addView(pasteBar());
         list.body(col);
     }
@@ -385,6 +430,14 @@ public final class FilesApp extends ShellApp {
             picked.clear();
             fill();
         }));
+        return b;
+    }
+
+    private View chooseBar() {
+        FrameLayout b = new FrameLayout(c);
+        b.setBackgroundColor(Theme.sidebar());
+        b.setPadding(Theme.dp(16), Theme.dp(8), Theme.dp(16), Theme.dp(8));
+        b.addView(Ui.button(c, tr("Usar esta pasta", "Use this folder"), Ui.SUGGESTED, v -> choose()), new FrameLayout.LayoutParams(-1, -2));
         return b;
     }
 
@@ -554,7 +607,7 @@ public final class FilesApp extends ShellApp {
     /** Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, Delete and F2 in a folder. */
     @Override
     public boolean key(android.view.KeyEvent e) {
-        if (dir == null || list == null) return false;
+        if (dir == null || list == null || mode == PICK) return false;
         int k = e.getKeyCode();
         boolean ctrl = e.isCtrlPressed();
         if (ctrl && k == android.view.KeyEvent.KEYCODE_A) {

@@ -95,9 +95,11 @@ SETTINGS
                       cookie notices.
   Tor network         status, direct connection, exit country,
                       bridges and reconnect.
-  Downloads           save without asking, the download folder (any
-                      folder of your home) and see the downloaded files
-                      in the app Files.
+  Downloads           save without asking, the download folder
+                      (chosen in the app Files, inside your home) and
+                      see the downloaded files, only that folder, in
+                      the app Files. Download, in the menu, lists the
+                      files with their time and size.
 
 UPDATES
   Veu comes whole in the shield-browser package, signed with the key of
