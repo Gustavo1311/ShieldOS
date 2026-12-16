@@ -1381,6 +1381,16 @@ const Engine ENGINES[] = {{"duckduckgo", "DuckDuckGo", "https://html.duckduckgo.
                           {"brave", "Brave Search", "https://search.brave.com/search?q=%s", "brave.png", "https://search.brave.com/api/suggest?q=%s"}};
 const char *const ICON_TAB = "path:M21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V5h10v4h8V19z";
 const char *const ICON_FOLDER = "path:M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z";
+// the formats of the files downloaded
+const char *const ICON_FILE = "path:M6,2c-1.1,0 -1.99,0.9 -1.99,2L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8l-6,-6H6zM13,9V3.5L18.5,9H13z";
+const char *const ICON_DOC = "path:M14,2H6c-1.1,0 -1.99,0.9 -1.99,2L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8l-6,-6zM16,18H8v-2h8v2zM16,14H8v-2h8v2zM13,9V3.5L18.5,9H13z";
+const char *const ICON_VIDEO = "path:M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z";
+const char *const ICON_MUSIC = "path:M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z";
+const char *const ICON_PDF = "path:M20,2H8c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM11.5,9.5c0,0.83 -0.67,1.5 -1.5,1.5H9v2H7.5V7H10c0.83,0 1.5,0.67 1.5,1.5v1zM16.5,11.5c0,0.83 -0.67,1.5 -1.5,1.5h-2.5V7H15c0.83,0 1.5,0.67 1.5,1.5v3zM20.5,8.5H19v1h1.5V11H19v2h-1.5V7h3v1.5zM9,9.5h1v-1H9v1zM4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM14,11.5h1v-3h-1v3z";
+const char *const ICON_TABLE = "path:M3,3h18v18H3zM5,5v4h6V5zM13,5v4h6V5zM5,11v3h6v-3zM13,11v3h6v-3zM5,16v3h6v-3zM13,16v3h6v-3z";
+const char *const ICON_SLIDES = "path:M2,3h20v2h-1v11c0,1.1 -0.9,2 -2,2h-5l3,4h-2.5L12,18.7 9.5,22H7l3,-4H5c-1.1,0 -2,-0.9 -2,-2V5H2zM10,7.5v6l5,-3z";
+const char *const ICON_ZIP = "path:M20.54,5.23l-1.39,-1.68C18.88,3.21 18.47,3 18,3H6c-0.47,0 -0.88,0.21 -1.16,0.55L3.46,5.23C3.17,5.57 3,6.02 3,6.5V19c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V6.5c0,-0.48 -0.17,-0.93 -0.46,-1.27zM12,17.5L6.5,12H10v-2h4v2h3.5L12,17.5zM5.12,5l0.81,-1h12l0.94,1H5.12z";
+const char *const ICON_PACKAGE = "path:M12,2l9,5v10l-9,5 -9,-5V7zM12,4.3L6.1,7.6 12,10.9l5.9,-3.3zM5,9.3v6.5l6,3.3v-6.5zM19,9.3l-6,3.3v6.5l6,-3.3z";
 const char *const ICON_SHIELD = "path:M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5l-9,-4z";
 const char *const ICON_TUNE = "path:M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z";
 // Desktop and Find in page where they cannot be used: only thin lines, almost gone on the gray circle
@@ -1449,6 +1459,7 @@ struct Window {
     bool warn_direct = false, fav_editing = false, ask_close_all = false;
     bool ask_js = false;                // Ativar javascript: the menu in the center, asked once
     bool ask_capture = false;           // Permitir captura de tela: the same
+    bool picking = false;               // the app Arquivos was opened to choose the Pasta de download
     std::string dl_browse;              // the folder shown while the Pasta de download is chosen
     // Sugestões de pesquisa: what the search engine suggested, by what was typed (a few kept), and the ones swiped away
     std::map<std::string, std::vector<std::string>> web_suggest;
@@ -1769,17 +1780,6 @@ struct Window {
         int n = (b.direct && !b.anon ? (flag("dns_seguro", true) ? 1 : 0) : 2) + (b.block_on ? 1 : 0) + (!b.all_js || b.js_restricted ? 1 : 0);
         return n <= 1 ? 0 : n <= 3 ? 1 : 2;
     }
-    // what lowers it, in a line
-    std::string safety_hint() const {
-        std::vector<std::string> why;
-        if (b.direct && !b.anon) why.push_back(flag("dns_seguro", true) ? u::tr("conexão direta") : u::tr("conexão direta sem DNS seguro"));
-        if (!b.block_on) why.push_back(u::tr("bloqueador desligado"));
-        if (b.all_js && !b.js_restricted) why.push_back(u::tr("JavaScript sem restrição"));
-        if (why.empty()) return u::tr("Tor, bloqueador ligado e JavaScript protegido.");
-        std::string s = u::tr("Baixam a segurança: ");
-        for (size_t i = 0; i < why.size(); i++) s += (i ? ", " : "") + why[i];
-        return s + ".";
-    }
     // the bar of the level: red, yellow and green; the one of now in its color, the others faded
     static std::string level_picture(int level, int W, int H, bool dark) {
         std::vector<uint16_t> px((size_t)W * H);
@@ -1802,10 +1802,57 @@ struct Window {
         for (size_t i = 0; i < px.size(); i++) raw[2 * i] = (char)(px[i] & 0xFF), raw[2 * i + 1] = (char)(px[i] >> 8);
         return base64_encode(raw);
     }
+    // "2 B", "1.5 MB": as the app Arquivos shows it
+    static std::string size_text(uint64_t n) {
+        std::string t = u::human_size(n);
+        char unit = t.back();
+        t.pop_back();
+        return t + " " + (unit == 'B' ? "B" : std::string(1, unit) + "B");
+    }
+    // the icon of a file, by its format
+    static const char *file_icon(const std::string &name) {
+        size_t dot = name.rfind('.');
+        std::string e = dot == std::string::npos ? "" : name.substr(dot + 1);
+        for (auto &c : e) c = (char)tolower((unsigned char)c);
+        static const struct {
+            const char *icon, *formats;
+        } kinds[] = {
+            {ICON_IMAGE, " jpg jpeg png gif webp bmp svg heic heif ico avif "},
+            {ICON_VIDEO, " mp4 mkv webm mov m4v 3gp avi "},
+            {ICON_MUSIC, " mp3 ogg oga opus wav m4a flac aac mid midi "},
+            {ICON_PDF, " pdf "},
+            {ICON_DOC, " txt md doc docx odt rtf epub log "},
+            {ICON_TABLE, " xls xlsx ods csv tsv "},
+            {ICON_SLIDES, " ppt pptx odp "},
+            {ICON_ZIP, " zip tar gz tgz xz bz2 7z rar zst "},
+            {ICON_PACKAGE, " spi apk deb rpm exe iso img "},
+            {ICON_CODE, " html htm xml json js css c cpp h java py sh "},
+        };
+        if (!e.empty() && e.find(' ') == std::string::npos)
+            for (auto &k : kinds)
+                if (strstr(k.formats, (" " + e + " ").c_str())) return k.icon;
+        return ICON_FILE;
+    }
     // a folder of the person: inside the home, without ".."
     static bool inside_home(const std::string &p) {
         std::string h = u::home();
         return p.find("/..") == std::string::npos && (p == h || u::starts_with(p, h + "/")) && u::is_dir(p);
+    }
+    // where the app Arquivos writes the folder chosen in it ("pick:")
+    static std::string picked_file() { return u::home() + "/.cache/pasta-escolhida"; }
+    void use_folder(const std::string &dir) {
+        set_setting("pasta_download", dir);
+        apply_settings();
+        b.notice = u::fmt(u::tr("Os arquivos vão para %s."), home_path(dir).c_str());
+    }
+    // back from the app Arquivos: the folder chosen there, if one was
+    void take_picked() {
+        std::string dir;
+        if (!picking || u::read_file(picked_file(), dir) < 0) return;
+        picking = false;
+        sys_unlink(picked_file().c_str());
+        while (!dir.empty() && dir.back() == '\n') dir.pop_back();
+        if (inside_home(dir)) use_folder(dir);
     }
     // how a folder is shown: from the home ("Download", "Documentos/Livros"), the home itself as "~"
     static std::string home_path(const std::string &p) {
@@ -1953,7 +2000,6 @@ struct Window {
             el("grid", -1, "", "7");
             for (auto &d : days) el("text", -1, d.label, "");
             el("end", -1, "", "");
-            el("text", -1, u::tr("Verde: anúncios e rastreadores · verde-claro: abas de anúncio"), "");
         }
         el("text", -1, u::tr("Estatísticas"), "");
         if (compact) el("list", -1, "", "");
@@ -2206,8 +2252,6 @@ struct Window {
             el("switch", ID_SET_SUGGEST_WEB, u::tr("Sugestões de pesquisa"), on(web_suggestions_on(), ICON_SEARCH));
             el("switch", ID_SET_SUGGEST, u::tr("Sugestões de histórico e favoritos"), on(flag("sugestoes", true), ICON_HISTORY));
             card_end();
-            if (web_suggestions_on()) el("text", -1, u::tr("As sugestões de pesquisa enviam o que você digita ao mecanismo de pesquisa, pelo Tor."), "");
-            el("text", -1, u::tr("Todos funcionam sem JavaScript e pelo Tor."), "");
             return o;
         }
         if (screen == "set-privacidade") {
@@ -2239,18 +2283,16 @@ struct Window {
             el("grid", -1, "", "3");
             for (auto *n : levels) el("text", -1, u::tr(n), "");
             el("end", -1, "", "");
-            el("text", -1, u::fmt(u::tr("Nível: %s. %s"), u::tr(levels[level]), safety_hint().c_str()), "");
             card(u::tr("Sites"));
             el("item", ID_SET_PERMS, u::tr("Permissões de sites"), icon(ICON_LIST));
             el("switch", ID_SET_COOKIES_ON, u::tr("Ativar cookies"), on(flag("cookies", true), ICON_INFO));
             el("switch", ID_SET_DNS, u::tr("DNS seguro"), on(flag("dns_seguro", true), ICON_SHIELD));
             el("switch", ID_SET_HTTPS_ONLY, u::tr("Modo somente HTTPS"), on(flag("somente_https"), ICON_LOCK));
             card_end();
-            if (!b.direct || b.anon) el("text", -1, u::tr("Pelo Tor, os endereços dos sites já são resolvidos com segurança. O DNS seguro vale para a conexão direta."), "");
             if (ui >= UI_AUTH) {
                 card(u::tr("Digital"));
                 el("switch", ID_SET_FP_VEU, u::tr("Ativar digital ao abrir o navegador"), on(flag("digital_veu"), ICON_LOCK));
-                el("switch", ID_SET_FP_ANON, u::tr("Ativar a digital nas abas anônimas"), on(flag("digital_anon"), ICON_LOCK));
+                el("switch", ID_SET_FP_ANON, u::tr("Ativar digital nas abas anônimas"), on(flag("digital_anon"), ICON_LOCK));
                 card_end();
             }
             card(u::tr("Páginas"));
@@ -2382,18 +2424,41 @@ struct Window {
             el("text", -1, u::tr("Contas em breve."), "");
             return o;
         }
-        if (screen == "down") {  // what was saved in the Download folder
+        if (screen == "down") {  // the files of the Pasta de download, the newest at the top
             heading(el, u::tr("Download"));
-            std::vector<kdirent_t> files;
-            size_t shown = 0;
-            if (u::list_dir(b.downloads(), files) >= 0)
-                for (auto &d : files) {
+            struct File {
+                std::string name;
+                uint64_t size;
+                int64_t when;
+            };
+            std::vector<File> files;
+            std::vector<kdirent_t> all;
+            if (u::list_dir(b.downloads(), all) >= 0)
+                for (auto &d : all) {
                     std::string n = d.name;
-                    if (n == "." || n == ".." || shown >= 300) continue;
-                    el("item", -1, clean_text(n).substr(0, 200), "");
-                    shown++;
+                    kstat_t st;
+                    if (n.empty() || n[0] == '.' || sys_stat((b.downloads() + "/" + n).c_str(), &st) < 0 || st.type != KT_REG) continue;
+                    files.push_back({n, st.size, st.mtime});
                 }
-            if (!shown) el("text", -1, u::tr("Nenhum arquivo baixado."), "");
+            if (files.empty()) {  // an icon and a line, in the middle
+                if (ui >= UI_DOCK) {
+                    el("text", -1, "\n\n\n\n\n\n", "");
+                    el("grid", -1, "", "1");
+                    el("icon", -1, u::tr("Nenhum download baixado"), ICON_DOWNLOAD);
+                    el("text", -1, u::tr("Nenhum download baixado"), "");
+                    el("end", -1, "", "");
+                } else el("text", -1, u::tr("Nenhum download baixado"), "center");
+                return o;
+            }
+            std::stable_sort(files.begin(), files.end(), [](const File &x, const File &y) { return x.when > y.when; });
+            if (files.size() > 300) files.resize(300);
+            std::string today = u::time_string(time(nullptr), "%Y%m%d");
+            if (compact) el("list", -1, "", "");
+            for (auto &f : files) {
+                std::string when = u::time_string(f.when, u::time_string(f.when, "%Y%m%d") == today ? "%H:%M" : "%d/%m/%Y %H:%M");
+                el("item", -1, clean_text(f.name).substr(0, 200) + "\n" + when + "  ·  " + size_text(f.size), icon(file_icon(f.name)));
+            }
+            if (compact) el("end", -1, "", "");
             return o;
         }
         if (screen == "fav") {
@@ -2873,7 +2938,10 @@ struct Window {
             case ID_SET_SAVE_DIRECT: set_setting("salvar_direto", one), b.save_direct = v; return true;
             case ID_SET_BLOCK_TABS: set_setting("bloquear_abas", one), b.block_tabs = v; return true;
             case ID_SET_SUGGEST: set_setting("sugestoes", one); return true;
-            case ID_SET_SUGGEST_WEB: set_setting("sugestoes_pesquisa", one); return true;
+            case ID_SET_SUGGEST_WEB:
+                set_setting("sugestoes_pesquisa", one);
+                if (v) b.notice = u::tr("As sugestões de pesquisa enviam o que você digita ao mecanismo de pesquisa, pelo Tor.");
+                return true;
             case ID_SET_DNS:
                 set_setting("dns_seguro", one);
                 apply_settings();
@@ -2990,9 +3058,17 @@ struct Window {
             set_setting("pesquisa", ENGINES[id - ID_ENGINE].key);
             b.notice = u::fmt(u::tr("Pesquisas no %s."), ENGINES[id - ID_ENGINE].name);
         } else if (id == ID_SET_DL_DIR) {
-            dl_browse = b.downloads();
-            if (!inside_home(dl_browse)) dl_browse = u::home();
-            open_screen("pasta");
+            if (ui >= UI_APP) {  // chosen in the app Arquivos, which leaves the answer in a file; read when Véu is back
+                u::mkdir_p(b.downloads());
+                u::mkdir_p(u::dirname(picked_file()));
+                sys_unlink(picked_file().c_str());
+                picking = true;
+                actions.push_back("launch files pick:" + b.downloads());
+            } else {
+                dl_browse = b.downloads();
+                if (!inside_home(dl_browse)) dl_browse = u::home();
+                open_screen("pasta");
+            }
         } else if (id == ID_DL_DIR_UP) {
             if (dl_browse != u::home()) dl_browse = u::dirname(dl_browse);
         } else if (id >= ID_DL_DIR_ITEM && id < ID_DL_DIR_ITEM + 200) {
@@ -3000,9 +3076,7 @@ struct Window {
             if (i < dl_folders.size()) dl_browse += "/" + dl_folders[i];
         } else if (id == ID_DL_DIR_USE) {
             if (inside_home(dl_browse)) {
-                set_setting("pasta_download", dl_browse);
-                apply_settings();
-                b.notice = u::fmt(u::tr("Os arquivos vão para %s."), home_path(dl_browse).c_str());
+                use_folder(dl_browse);
             }
             go_back();
         } else if (id == ID_STATS_RESET) {
@@ -3022,7 +3096,7 @@ struct Window {
         } else if (id == ID_SET_DOWNLOADS) {  // the app Arquivos, in the folder; older windows have the list of Véu
             if (ui >= UI_APP) {
                 u::mkdir_p(b.downloads());
-                actions.push_back("launch files " + b.downloads());
+                actions.push_back("launch files only:" + b.downloads());
             } else open_screen("down");
         }
         else if (id == ID_BRIDGE_ADD) add_bridge();
@@ -3127,6 +3201,7 @@ struct Window {
             }
             if (kind == "resume") {  // other tabs may have opened or closed meanwhile
                 lock_if_away();
+                take_picked();
                 post();
                 continue;
             }

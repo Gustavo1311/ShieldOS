@@ -517,12 +517,28 @@ int main(int argc, char **argv) {
             event("tap", 4, "");
             wait("Olá");
         }
-        sh("mkdir -p Download");
-        call({"write", "/home/ana/Download/baixado.txt", "x"});
+        sh("rm -rf Download; mkdir -p Download/pasta");
         tap("Menu");
         wait("Download");
         tap("Download");
-        check(wait(std::string("item") + '\0' + "-1" + '\0' + "baixado.txt"), "Download lists the files of the Download folder");
+        check(wait("Nenhum download baixado") && frame.find("pasta") == std::string::npos, "Download empty: says so, and no folders");
+        sh("echo x > Download/baixado.txt; echo x > Download/Foto.JPG; echo x > Download/a.pdf; echo x > Download/.oculto");
+        tap("Menu");
+        wait("Ajustes");
+        tap("Download");
+        check(wait(std::string("item") + '\0' + "-1" + '\0' + "baixado.txt\n") && frame.find("Foto.JPG\n") != std::string::npos && frame.find("a.pdf\n") != std::string::npos &&
+                  frame.find("  ·  2 B") != std::string::npos && frame.find("pasta") == std::string::npos && frame.find(".oculto") == std::string::npos,
+              "Download lists the files, with the time and the size, and no folders");
+        {
+            auto icon_of = [&](const std::string &name) {
+                size_t at = frame.find(name + "\n");
+                if (at == std::string::npos) return std::string();
+                at = frame.find('\0', at) + 1;
+                return frame.substr(at, frame.find('\0', at) - at);
+            };
+            std::string t = icon_of("baixado.txt"), j = icon_of("Foto.JPG"), d = icon_of("a.pdf");
+            check(!t.empty() && !j.empty() && !d.empty() && t != j && j != d && t != d, "an icon for each format");
+        }
         tap("Menu");
         wait("Ajustes");
         tap("Ajustes");
@@ -622,7 +638,7 @@ int main(int argc, char **argv) {
             wait(std::string("item") + '\0' + "92");
             event("tap", 92, "");
             event("ui", -1, "6");
-            check(wait("Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar a digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
+            check(wait("Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar digital nas abas anônimas"), "with a window that can ask, the two fingerprint switches");
             event("value", 66, "1");
             check(wait(std::string("action") + '\0' + "-1" + '\0' + "auth ") && !saved("digital_veu\t1"), "turning the fingerprint on asks the phone first");
             event("auth", -1, "fail");
@@ -713,6 +729,7 @@ int main(int argc, char **argv) {
             check(has("bloquear_abas\t0"), "the tabs switch is kept");
             event("tap", 8504, "");
             check(wait("Estatísticas zeradas.") && in("title", "-1", "0 bloqueados"), "Zerar estatísticas");
+            check(frame.find("Verde:") == std::string::npos, "no legend over Estatísticas");
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "90");
             event("tap", 90, "");
@@ -736,6 +753,12 @@ int main(int argc, char **argv) {
                     for (size_t at = frame.find(k); at != std::string::npos; at = frame.find(k, at + 1)) n++;
                     return n;
                 };
+                // the picture of the level of safety: another one for each level
+                auto level = [&] {
+                    std::string k = std::string("canvas") + '\0' + "8507" + '\0' + "700x28" + '\0';
+                    size_t at = frame.find(k);
+                    return at == std::string::npos ? std::string() : frame.substr(at + k.size(), frame.find('\0', at + k.size()) - at - k.size());
+                };
                 event("ui", -1, "8 light");
                 tap("Menu");
                 wait("Ajustes");
@@ -747,6 +770,7 @@ int main(int argc, char **argv) {
                 check(wait("Mecanismo de pesquisa") && in("item", "8400", "DuckDuckGo", "img:") && in("item", "8401", "✓ Startpage", "img:") &&
                           in("item", "8402", "Mojeek", "img:") && in("item", "8403", "Brave Search", "img:") && frame.find("Buscador") == std::string::npos,
                       "Pesquisa: Mecanismo de pesquisa, each engine with its icon");
+                check(frame.find("Todos funcionam") == std::string::npos, "and no text at the end");
                 check(in("switch", "8506", "Sugestões de pesquisa", " path:M15.5") && in("switch", "99", "Sugestões de histórico e favoritos") &&
                           count(std::string("title") + '\0' + "-1" + '\0' + "Pesquisa" + '\0') == 1,
                       "Barra de pesquisa: search suggestions (off) and history and favorites suggestions");
@@ -754,31 +778,32 @@ int main(int argc, char **argv) {
                 wait(std::string("item") + '\0' + "92");
                 event("tap", 92, "");
                 check(wait(std::string("canvas") + '\0' + "8507" + '\0' + "700x28") && in("text", "-1", "Sem segurança") && in("text", "-1", "Seguro") &&
-                          in("text", "-1", "Muito seguro") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                          in("text", "-1", "Muito seguro") && frame.find("Nível:") == std::string::npos && frame.find("Pelo Tor, os endereços") == std::string::npos,
                       "Privacidade e segurança: the level at the top, very safe with Tor, the blocker and no JavaScript");
                 check(in("item", "8508", "Permissões de sites") && in("switch", "8510", "Ativar cookies", "1 path:M12,2") && in("switch", "8509", "DNS seguro", "1 path:M12,1") &&
-                          in("switch", "66", "Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar a digital nas abas anônimas") &&
+                          in("switch", "66", "Ativar digital ao abrir o navegador") && in("switch", "67", "Ativar digital nas abas anônimas") &&
                           in("switch", "8511", "Ativar javascript", " path:M9.4"),
                       "the options of Privacidade e segurança");
+                const std::string very_safe = level();
                 event("value", 8511, "1");
                 check(wait(std::string("choose") + '\0' + "8512" + '\0' + "Ativar javascript" + '\0' + "Sem restrição\x1f") &&
                           frame.find("\tCom restrição\x1f") != std::string::npos && !saved("javascript\t"),
                       "Ativar javascript asks how, in the center, and is not on yet");
                 event("dialog", 8512, "1");
-                check(wait("Ativar javascript: com restrição") && saved("javascript\trestrito") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                check(wait("Ativar javascript: com restrição") && saved("javascript\trestrito") && !very_safe.empty() && level() == very_safe,
                       "with restriction: JavaScript on, and still very safe");
                 event("value", 8511, "1");
                 wait(std::string("choose") + '\0' + "8512");
                 event("dialog", 8512, "0");
-                check(wait("Ativar javascript: sem restrição") && saved("javascript\tcompleto") && frame.find("Nível: Seguro. Baixam a segurança: JavaScript sem restrição.") != std::string::npos,
-                      "without restriction: the level goes down to Seguro and says why");
+                check(wait("Ativar javascript: sem restrição") && saved("javascript\tcompleto") && !level().empty() && level() != very_safe,
+                      "without restriction: the level goes down to Seguro");
                 event("value", 8511, "1");
                 wait(std::string("choose") + '\0' + "8512");
                 event("dialog", 8512, "-1");
                 usleep(200000);
                 check(saved("javascript\tcompleto"), "cancelled, the choice stays");
                 event("value", 8511, "0");
-                check(wait(std::string("switch") + '\0' + "8511" + '\0' + "Ativar javascript" + '\0' + " ") && frame.find("Nível: Muito seguro.") != std::string::npos,
+                check(wait(std::string("switch") + '\0' + "8511" + '\0' + "Ativar javascript" + '\0' + " ") && level() == very_safe,
                       "JavaScript off at once");
                 event("value", 8510, "0");
                 check(wait(std::string("switch") + '\0' + "8510" + '\0' + "Ativar cookies" + '\0' + " ") && saved("cookies\t0"), "Ativar cookies off is kept");
@@ -811,7 +836,19 @@ int main(int argc, char **argv) {
                 check(wait(std::string("item") + '\0' + "8516" + '\0' + "Pasta de download: Download") && frame.find("Os arquivos vão para Download.") != std::string::npos,
                       "Downloads: the folder, Download at first");
                 event("tap", 80, "");
-                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files /home/ana/Download"), "Ver arquivos baixados opens the app Arquivos in the folder");
+                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files only:/home/ana/Download"), "Ver arquivos baixados opens the app Arquivos in the folder");
+                event("tap", 8516, "");
+                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files pick:/home/ana/Download"), "Pasta de download opens the app Arquivos to choose");
+                call({"write", "/home/ana/.cache/pasta-escolhida", "/etc"});
+                event("resume", -1, "");
+                usleep(300000);
+                check(!saved("pasta_download\t/etc") && call({"exists", "/home/ana/.cache/pasta-escolhida"}) != 0, "an answer outside the home is refused");
+                event("tap", 8516, "");
+                usleep(300000);
+                call({"write", "/home/ana/.cache/pasta-escolhida", "/home/ana/Livros"});
+                event("resume", -1, "");
+                check(wait("Pasta de download: Livros") && saved("pasta_download\t/home/ana/Livros\n"), "the folder chosen there is kept, and shown");
+                event("ui", -1, "8 light");  // an older window: the folders in Véu itself
                 event("tap", 8516, "");
                 wait(std::string("button") + '\0' + "8518");
                 event("tap", 8517, "");
@@ -822,8 +859,9 @@ int main(int argc, char **argv) {
                 wait(std::string("text") + '\0' + "-1" + '\0' + "Livros/Contos" + '\0');
                 event("tap", 8518, "");
                 check(wait("Pasta de download: Livros/Contos") && saved("pasta_download\t/home/ana/Livros/Contos"), "Usar esta pasta: kept, and shown");
+                event("ui", -1, "9 light");
                 event("tap", 80, "");
-                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files /home/ana/Livros/Contos"), "and the app Arquivos opens there");
+                check(wait(std::string("action") + '\0' + "-1" + '\0' + "launch files only:/home/ana/Livros/Contos"), "and the app Arquivos opens there");
                 event("tap", 87, "");
                 wait(std::string("item") + '\0' + "92");
                 event("tap", 92, "");
