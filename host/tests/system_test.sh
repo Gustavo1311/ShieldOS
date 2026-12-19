@@ -9,7 +9,7 @@ mkdir -p "$WORK/dex"; echo codigo > "$WORK/dex/app-calculator.dex"; echo modulo 
 # Véu and Shield GL: libraries of their packages, built for this computer (programs/CMakeLists.txt)
 case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; arm*) ARCH=arm ;; *) ARCH=x64 ;; esac
 mkdir -p "$WORK/dex/native/$ARCH"
-for l in sxweb sxgl sxjava sxpython; do gzip -1nc "$(dirname "$HOST")/programs/$l.so" > "$WORK/dex/native/$ARCH/$l.so.gz"; done
+for l in sxweb sxgl sxjava sxpython shieldkernel; do gzip -1nc "$(dirname "$HOST")/programs/$l.so" > "$WORK/dex/native/$ARCH/$l.so.gz"; done
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 mkdir -p "$WORK/data/private"; cut -c1-64 "$WORK/keys/shield-official.pub" > "$WORK/data/private/appkey"  # the key of the "APK"
 
@@ -213,7 +213,7 @@ expect out2.txt "^1$" "sudo reads /etc/shadow with PBKDF2 hash"
 expect out2.txt "R:jail=/" "path jail"
 expect out2.txt "R:meta=1" "meta.db is inaccessible"
 expect out2.txt "R:audit_write=1" "audit log is immutable even for root"
-expect out2.txt "R:pkgs= *15 *$" "spi list"
+expect out2.txt "R:pkgs= *16 *$" "spi list"
 expect out2.txt "R:hello=ok" "program from a .spi package"
 expect out2.txt "R:cap_denied=ok" "package without permission cannot read sensors"
 expect out2.txt "R:location=1" "location off for privacy"
