@@ -33,6 +33,13 @@ add_executable(test_crypto tests/test_crypto.c ${SHIELD_CPP}/kernel/crypto/sha.c
                ${SHIELD_CPP}/kernel/crypto/chacha20poly1305.c ${SHIELD_CPP}/kernel/crypto/ed25519.c)
 target_include_directories(test_crypto PRIVATE ${SHIELD_CPP}/kernel/include)
 
+# the loader of the kernel (the part of the APK that picks the kernel of the package) and the kernel library
+add_executable(test_kernel_loader tests/test_kernel_loader.c ${SHIELD_CPP}/loader/kernel_loader.c
+               ${SHIELD_CPP}/kernel/crypto/sha.c ${SHIELD_CPP}/kernel/crypto/ed25519.c)
+target_include_directories(test_kernel_loader PRIVATE ${SHIELD_CPP}/kernel/include ${SHIELD_CPP}/loader)
+target_link_libraries(test_kernel_loader z ${CMAKE_DL_LIBS})
+add_dependencies(test_kernel_loader shieldkernel)
+
 add_executable(test_spi tests/test_spi.cpp)
 target_link_libraries(test_spi shield_toolcore)
 
@@ -58,6 +65,7 @@ add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}
 set_tests_properties(web PROPERTIES TIMEOUT 300)
 add_test(NAME abi COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/gen_abi.py --check)
 add_test(NAME crypto COMMAND test_crypto)
+add_test(NAME kernel_loader COMMAND test_kernel_loader $<TARGET_FILE:shieldkernel> ${CMAKE_BINARY_DIR}/kloader)
 add_test(NAME spi_format COMMAND test_spi)
 add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh
          $<TARGET_FILE:shieldos-host> $<TARGET_FILE:mkrootfs> ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_BINARY_DIR}/systest)

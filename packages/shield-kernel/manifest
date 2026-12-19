@@ -1,0 +1,10 @@
+name=shield-kernel
+version=1.0.@BUILD@
+title=Núcleo do Shield OS
+author=Shield OS Team
+license=MIT
+description=O núcleo do sistema e os comandos básicos. O app só carrega este pacote, conferido pela assinatura; vale depois de reiniciar
+relocatable=no
+native=shieldkernel
+title.en=Shield OS kernel
+description.en=The kernel of the system and the basic commands. The app only loads this package, checked by its signature; it applies after restarting

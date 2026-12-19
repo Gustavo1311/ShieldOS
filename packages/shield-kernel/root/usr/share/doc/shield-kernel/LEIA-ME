@@ -1,0 +1,9 @@
+Núcleo do Shield OS
+
+O Shield App (APK) só leva um carregador: a ponte com o Android e o que só o Android tem (permissões,
+câmera, digital, USB, conexões com o TLS do sistema). O núcleo e os comandos básicos vêm neste pacote,
+assinados com a chave do app, e são atualizados como qualquer outro pacote, pela central de atualizações.
+
+Um núcleo novo vale depois de reiniciar (sudo reboot). Se ele não iniciar, o app volta sozinho para a
+cópia do núcleo que leva dentro dele, e só tenta o do pacote de novo quando chegar outra versão.
+Configurações > Sobre mostra qual está em uso.
