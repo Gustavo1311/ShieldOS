@@ -1,0 +1,9 @@
+name=shield-base
+version=1.0.@BUILD@
+title=Base da interface
+author=Shield OS Team
+license=MIT
+description=Os ícones e as traduções da interface. O app guarda uma cópia, usada até este pacote ser instalado
+relocatable=no
+title.en=Interface base
+description.en=The icons and the translations of the interface. The app keeps a copy, used until this package is installed
