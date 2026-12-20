@@ -29,7 +29,7 @@ add_executable(shieldos-host main.cpp ${SHIELD_CPP}/hal/hal_host.c)
 target_include_directories(shieldos-host PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../tools)
 target_link_libraries(shieldos-host shieldos shield_toolcore Threads::Threads)
 
-add_executable(test_crypto tests/test_crypto.c ${SHIELD_CPP}/kernel/crypto/sha.c
+add_executable(test_crypto tests/test_crypto.c ${SHIELD_CPP}/kernel/crypto/sha.c ${SHIELD_CPP}/kernel/crypto/sha1.c
                ${SHIELD_CPP}/kernel/crypto/chacha20poly1305.c ${SHIELD_CPP}/kernel/crypto/ed25519.c)
 target_include_directories(test_crypto PRIVATE ${SHIELD_CPP}/kernel/include)
 

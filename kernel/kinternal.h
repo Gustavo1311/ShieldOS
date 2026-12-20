@@ -241,6 +241,8 @@ int security_net_check(const char *url);
 int security_official_check(void);
 int security_download_check(const char *url, int tor);
 int security_conn_check(const char *host, int tls, int tor);
+int security_p2p_check(const char *host);
+void net_count(const char *who, long long bytes);
 int keyring_set(uint32_t uid, const char *name, const void *data, size_t len);
 int keyring_get(uint32_t uid, const char *name, void *out, size_t max);
 int keyring_clear(uint32_t uid, const char *name);
