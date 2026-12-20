@@ -1,0 +1,9 @@
+name=Interface
+icon=grid
+color=3584E4
+package=shield-shell
+module=shell
+module.class=com.shield.app.ui.Shell
+host=1
+hidden=yes
+name.en=Interface
