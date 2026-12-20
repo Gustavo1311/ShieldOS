@@ -1106,7 +1106,7 @@ int sys_keyring_clear_uid(int uid, const char *name) {
 #define NET_USAGE "/var/lib/net-usage"
 static pthread_mutex_t usage_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void net_count(const char *who, long long bytes) {
+void net_count(const char *who, long long bytes) {
     char *data = NULL, *ln, *save = NULL, out[8192];
     size_t len, o = 0;
     int found = 0;

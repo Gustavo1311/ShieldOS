@@ -86,6 +86,8 @@ the base system) and backup copies. The rest comes in packages and is updated by
 | Package | What | Notes |
 |---|---|---|
 | `shield-kernel` | the kernel and the userland (`usr/lib/native/shieldkernel-<arch>.so.gz`) | contract in `kernel/include/shield/kernel_abi.h`; applies after restarting; the APK goes back to its copy if it does not start |
+| `shield-shell` | the interface: windows, bar, lock screen, programs with a window (`com.shield.app.ui`) | loaded once the kernel runs; the APK keeps a copy (same sources) for the boot screens and for when the package cannot be used; contract in Shield App `host/` |
+| `app-settings`, `app-installer` | Settings and Installer | the APK keeps a copy, used if the package is missing |
 | `shield-base` | the translations (`/usr/share/shield/i18n/*.tsv`) and the icons of the interface (`/usr/share/shield/icons/*.icon`) | read by the app before login; a package may add `<package>.tsv` and its own icons |
 
 An `.icon` file is a drawing in lines: `viewport 24`, then `stroke <width> <cap> <join> <SVG path>` or

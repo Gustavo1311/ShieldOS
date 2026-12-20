@@ -52,6 +52,9 @@ int aead_decrypt(const uint8_t key[32], const uint8_t nonce[12],
                  const uint8_t *aad, size_t aadlen,
                  const uint8_t *ct, size_t len, const uint8_t tag[16], uint8_t *pt);
 
+/* SHA-1: only for BitTorrent (info hash and pieces), never to protect data. */
+void sha1(const void *data, size_t len, uint8_t out[20]);
+
 /* Ed25519: sk has 64 bytes (seed || public key). verify returns 0 if valid. */
 void ed25519_keypair(uint8_t pk[32], uint8_t sk[64], const uint8_t seed[32]);
 int ed25519_sign(uint8_t sig[64], const uint8_t *msg, size_t len, const uint8_t sk[64]);

@@ -7,3 +7,6 @@ PRIVACY - INTERRUPTORES DE PRIVACIDADE
   sudo privacy vibrator on|off
 
   Desligado vale para todos os programas, inclusive os do usuario.
+
+  O torrent (comando torrent, Veu) e sempre direto: os outros participantes
+  veem o seu IP. privacy net off o desliga junto; so ele: sudo fw p2p off.

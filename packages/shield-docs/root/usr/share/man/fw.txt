@@ -6,5 +6,6 @@ FW - FIREWALL DE SAIDA
   sudo fw remove host      apaga a regra
   sudo fw default allow|deny
   sudo fw https-only on|off
+  sudo fw p2p on|off       torrent (sempre direto, sem o Tor) para todos
 
   Toda conexao (comando fetch) passa pelo firewall e fica no log de auditoria.
