@@ -42,6 +42,16 @@ int main(void) {
         sha256(m, strlen(m), out);
         check("sha256(448 bits)", out, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
     }
+    /* SHA-1 (only for BitTorrent): FIPS 180 examples */
+    sha1("abc", 3, out);
+    check("sha1(abc)", out, "a9993e364706816aba3e25717850c26c9cd0d89d");
+    sha1("", 0, out);
+    check("sha1(\"\")", out, "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    {
+        const char *m = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        sha1(m, strlen(m), out);
+        check("sha1(448 bits)", out, "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+    }
     sha512("abc", 3, out);
     check("sha512(abc)", out,
           "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"

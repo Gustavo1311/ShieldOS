@@ -5,3 +5,6 @@ PRIVACY - PRIVACY SWITCHES
   sudo privacy sensors on|off     accelerometer, gyroscope, light, magnetometer
   sudo privacy net on|off         all network access
   sudo privacy vibrator on|off
+
+  Torrent (torrent command, Veu) is always direct: the other participants
+  see your IP. privacy net off turns it off too; only it: sudo fw p2p off.

@@ -402,17 +402,31 @@ public final class SettingsApp extends ShellApp {
             // the kernel: the one of the package shield-kernel, or the copy inside the app (and why)
             String[] k = (com.shield.app.ShieldNative.kernel() + "    ").split(" ");
             boolean fresh = k.length > 3 && k[3].equals("novo");
-            String why = k[2].equals("ausente") ? T.t("o pacote ainda não está instalado") : k[2].equals("assinatura") ? T.t("assinatura inválida")
-                    : k[2].equals("danificado") ? T.t("arquivo danificado") : k[2].equals("falhou") ? T.t("não terminou de iniciar")
-                    : k[2].equals("incompativel") ? T.t("não combina com este app") : k[2];
+            String why = reason(k[2]);
             Ui.Group kernel = new Ui.Group(c, T.t("Núcleo"), fresh ? T.t("Um núcleo novo foi instalado. Ele vale depois de reiniciar.") : null)
                     .add(Ui.row(c, R.drawable.ic_package, k[0].equals("pacote") ? T.t("Do pacote shield-kernel") : T.t("Cópia de reserva do app"),
                             k[0].equals("pacote") ? T.t("Versão %s", k[1]) : T.t("Em uso porque: %s", why), null, null));
+            // the interface: the one of the package shield-shell, or the copy of the APK (and why)
+            String ui = com.shield.app.host.ShellLoader.origin();
+            kernel.add(Ui.row(c, R.drawable.ic_grid, ui.equals("pacote") ? T.t("Interface do pacote shield-shell") : T.t("Interface: cópia de reserva do app"),
+                    ui.equals("pacote") ? null : T.t("Em uso porque: %s", reason(ui.substring(Math.min(ui.length(), 8)))), null, null));
             if (fresh) kernel.add(Ui.nextRow(c, R.drawable.ic_restart, T.t("Reiniciar para usar o núcleo novo"), null, v -> shell.confirmPower()));
             p.body(Ui.page(c, Ui.status(c, R.drawable.ic_shield, "Shield OS", r.text().trim()), kernel, dev,
                     Ui.button(c, T.t("Desligar ou reiniciar"), Ui.FLAT, v -> shell.confirmPower()),
                     shell.isAdmin() ? Ui.button(c, T.t("Apagar tudo e reinstalar"), Ui.DESTRUCTIVE, v -> shell.confirmReset()) : null));
         }, "read", "/sys/kernel/version");
+    }
+
+    /** Why the copy of the APK runs, from the code the loader gives. */
+    private static String reason(String code) {
+        switch (code) {
+            case "ausente": return T.t("o pacote ainda não está instalado");
+            case "assinatura": return T.t("assinatura inválida");
+            case "danificado": return T.t("arquivo danificado");
+            case "falhou": return T.t("não terminou de iniciar");
+            case "incompativel": return T.t("não combina com este app");
+            default: return code;
+        }
     }
 
     private void info(Ui.Group list, int icon, String title, String sub, Supplier<DeviceInfo.Rows> read) {

@@ -1200,3 +1200,5 @@ Do pacote shield-kernel	From the package shield-kernel
 Cópia de reserva do app	Backup copy in the app
 Em uso porque: %s	In use because: %s
 Reiniciar para usar o núcleo novo	Restart to use the new kernel
+Interface do pacote shield-shell	Interface from the package shield-shell
+Interface: cópia de reserva do app	Interface: backup copy in the app
