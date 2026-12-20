@@ -1,0 +1,3 @@
+# Shield OS icon "disk": the paths of a 24x24 drawing, painted in the color of where it is
+viewport 24
+stroke 2 round round M4,5h16a1,1 0,0 1,1 1v12a1,1 0,0 1,-1 1h-16a1,1 0,0 1,-1 -1v-12a1,1 0,0 1,1 -1zM3,14h18M17,16.5h0.01M7,9h4

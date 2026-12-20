@@ -42,3 +42,18 @@ shield_program(sxgl ${CMAKE_CURRENT_LIST_DIR}/sxgl.cpp ${U}/gl_cmds.cpp ${U}/sgl
 shield_program(sxjava ${CMAKE_CURRENT_LIST_DIR}/sxjava.cpp)
 file(GLOB PY_SRC ${U}/python/*.cpp)
 shield_program(sxpython ${CMAKE_CURRENT_LIST_DIR}/sxpython.cpp ${PY_SRC})
+
+# the kernel itself, for the package shield-kernel (kernel/include/shield/kernel_abi.h): the APK only has a
+# loader and a copy of it for when the package cannot be used
+include(${SHIELD_CPP}/kernel/entry/kernel_lib.cmake)
+shield_kernel_library(shieldkernel ${SHIELD_CPP})
+target_compile_options(shieldkernel PRIVATE -Wall -Wno-unused-parameter -Wno-format-truncation -fstack-protector-strong -D_FORTIFY_SOURCE=2)
+target_link_options(shieldkernel PRIVATE -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,max-page-size=16384)
+set_target_properties(shieldkernel PROPERTIES PREFIX "")
+if(ANDROID)
+  target_link_options(shieldkernel PRIVATE -s)
+  target_link_libraries(shieldkernel ZLIB::ZLIB log dl)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(shieldkernel ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS})
+endif()

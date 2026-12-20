@@ -26,3 +26,8 @@ shield-disks
 app-mail
 shield-mesa
 shield-browser
+shield-kernel
+shield-base
+app-settings
+app-installer
+shield-shell

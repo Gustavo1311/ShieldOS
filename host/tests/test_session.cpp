@@ -68,6 +68,15 @@ int main(int argc, char **argv) {
         check(call({"module", "shield-security", std::string(64, 'a')}) < 0, "part of the system with another key is refused");
         check(call({"module", "../etc/shadow", key}) < 0, "module only accepts package names");
     }
+    {
+        // the translations and the icons of the interface come from the system (package shield-base), before login
+        check(call({"base", "i18n"}) == 0 && out.find("Configurações\tSettings") != std::string::npos
+                  && out.find("Do pacote shield-kernel\t") != std::string::npos, "translations of the system, before login");
+        check(call({"base", "icons"}) == 0 && out.find(std::string("folder") + '\0') != std::string::npos
+                  && out.find("viewport 24") != std::string::npos && out.find("stroke 2 round round") != std::string::npos,
+              "icons of the system, before login");
+        check(call({"base", "../etc"}) == -EINVAL, "base only knows translations and icons");
+    }
     check(call({"setup", "ana", "segredo1"}) == 0, "creates the first account");
     check(call({"setup", "eva", "segredo2"}) == -EPERM, "a second account cannot be created without login");
     check(call({"login", "ana", "errada"}) < 0, "wrong password refused");

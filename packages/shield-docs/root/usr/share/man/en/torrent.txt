@@ -1,0 +1,29 @@
+TORRENT - DOWNLOADS AND SHARES FILES WITH BITTORRENT
+
+  torrent get <magnet | file.torrent>      downloads to the current folder
+      -d folder         another folder
+      --down KB/s       download limit         --up KB/s   upload limit
+      --peers N         maximum connections (1 to 100, starts at 30)
+      --share           uploads pieces while downloading
+      --seed            keeps uploading after it finishes, until stopped
+      --no-dht          without the DHT (only trackers and given peers)
+      --peer ip:port    one more participant
+      --status file     writes the state (Veu reads this file)
+  torrent info <magnet | file.torrent>     name, size and files
+  torrent create <file> -o x.torrent [--tracker address]
+
+  ALWAYS DIRECT
+  Torrent never goes through Tor: the other participants see your IP.
+  The network switch (privacy net), the firewall 'deny' and the rule
+  'sudo fw p2p off', which turns torrent off for everyone,
+  apply. The audit log records the use once per program (p2p mode=direct).
+
+  CHECKED
+  Every piece is checked by the SHA-1 of the torrent before it is saved.
+  When it starts again, what is already in the folder is checked again
+  and it goes on from there. Magnet links ask the participants for the
+  torrent data (BEP 9), and the hash confirms it is the right one.
+  HTTP, HTTPS and UDP trackers; the DHT only looks for participants and
+  never stores anything for others.
+
+  See also: veu, fw, privacy.

@@ -1,0 +1,9 @@
+name=app-installer
+version=1.0.@BUILD@
+title=Instalador
+author=Shield OS Team
+license=MIT
+description=Instala pacotes .spi abertos pelo Arquivos ou pelo E-mail. O app guarda uma cópia, usada se este pacote faltar
+relocatable=no
+title.en=Installer
+description.en=Installs .spi packages opened from Files or Mail. The app keeps a copy, used if this package is missing

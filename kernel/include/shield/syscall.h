@@ -208,6 +208,20 @@ int sys_conn_open(const char *host, int port, int tls, int tor, const char *isol
 int sys_conn_read(int h, void *buf, size_t n, int timeout_ms); /* 0 at the end, -ETIMEDOUT */
 int sys_conn_write(int h, const void *buf, size_t n);
 int sys_conn_close(int h);
+
+/* Torrent (p2p.c): plain TCP and UDP, always direct, without blocking. Allowed by the permission "net" of the
+ * package, the network switch and the firewall ("p2p no" turns it off). Only IPv4.
+ * sys_p2p_wait: want/got bits 1 to read, 2 to write (a TCP connection is ready when writable), 4 error. */
+int sys_p2p_tcp(const char *host, int port);
+int sys_p2p_udp(void);
+int sys_p2p_listen(int port);
+int sys_p2p_accept(int h, char *from, size_t n);                              /* -EAGAIN when nobody */
+int sys_p2p_send(int h, const void *buf, size_t n, const char *host, int port); /* UDP: host and port */
+int sys_p2p_recv(int h, void *buf, size_t n, char *from, size_t fn);           /* 0 closed, -EAGAIN */
+int sys_p2p_wait(const int *hs, const int *want, int *got, int count, int timeout_ms);
+int sys_p2p_port(int h);
+int sys_p2p_error(int h);
+int sys_p2p_close(int h);
 int sys_tool_run(const char *dex, size_t n, const char *req, size_t rn, char **out, size_t *len); /* free() */
 /* runs Java code in an isolated Android process; sock is the only thing it has. Then sys_java_stop */
 int sys_java_start(const char *code, size_t n, int *sock);

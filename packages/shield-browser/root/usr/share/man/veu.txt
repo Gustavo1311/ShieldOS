@@ -99,6 +99,17 @@ AJUSTES
                       pessoal) e ver os arquivos baixados, so essa
                       pasta, no app Arquivos. Download, no menu, lista
                       os arquivos com a hora e o tamanho.
+  Torrent             ativar (com o aviso), limites de download e de
+                      upload, maximo de conexoes, enviar enquanto
+                      baixa, DHT e abrir um link magnet.
+
+TORRENT
+  Links magnet e arquivos .torrent baixam pelo comando torrent, para a
+  pasta de download. Download mostra o progresso: toque para pausar ou
+  continuar; arraste para tirar da lista (o que ja baixou fica).
+  O torrent e sempre direto, nunca pelo Tor: os outros participantes
+  veem o seu IP. Por isso comeca desligado, nao abre no modo anonimo e
+  o firewall pode proibir (sudo fw p2p off).
 
 ATUALIZACOES
   O Veu vem inteiro no pacote shield-browser, assinado pela chave do
@@ -110,4 +121,4 @@ O QUE ELE NAO FAZ
   O Tor esconde o seu endereco, mas o que voce digita num site vai
   para ele. Downloads so com o seu toque, para ~/Download.
 
-  Veja tambem: sxweb, hdownload, fw.
+  Veja tambem: sxweb, hdownload, torrent, fw.
