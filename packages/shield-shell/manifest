@@ -1,0 +1,9 @@
+name=shield-shell
+version=1.0.@BUILD@
+title=Interface do Shield OS
+author=Shield OS Team
+license=MIT
+description=As janelas, a barra, a tela de bloqueio, os avisos e os programas com janela. O app guarda uma cópia, usada até o sistema iniciar ou se este pacote faltar; vale depois de reiniciar
+relocatable=no
+title.en=Shield OS interface
+description.en=The windows, the bar, the lock screen, the notices and the programs with a window. The app keeps a copy, used until the system starts or if this package is missing; it applies after restarting

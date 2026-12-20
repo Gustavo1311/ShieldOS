@@ -1,0 +1,28 @@
+TORRENT - BAIXA E COMPARTILHA ARQUIVOS POR BITTORRENT
+
+  torrent get <magnet | arquivo.torrent>   baixa para a pasta atual
+      -d pasta          outra pasta
+      --down KB/s       limite de download     --up KB/s   limite de upload
+      --peers N         maximo de conexoes (1 a 100, comeca com 30)
+      --share           envia pecas enquanto baixa
+      --seed            continua enviando depois de terminar, ate parar
+      --no-dht          sem a DHT (so rastreadores e participantes dados)
+      --peer ip:porta   um participante a mais
+      --status arquivo  grava o estado (o Veu le este arquivo)
+  torrent info <magnet | arquivo.torrent>  nome, tamanho e arquivos
+  torrent create <arquivo> -o x.torrent [--tracker endereco]
+
+  SEMPRE DIRETO
+  O torrent nunca passa pelo Tor: os outros participantes veem o seu IP.
+  Vale o interruptor da rede (privacy net), o 'deny' do firewall e a
+  regra 'sudo fw p2p off', que desliga o torrent de todos.
+  O log de auditoria registra o uso uma vez por programa (p2p mode=direct).
+
+  CONFERIDO
+  Cada peca e conferida pelo SHA-1 do torrent antes de ser gravada. Ao
+  recomecar, o que ja esta na pasta e conferido de novo e continua dali.
+  Links magnet pedem os dados do torrent aos participantes (BEP 9), e o
+  hash confirma que sao os certos. Rastreadores HTTP, HTTPS e UDP; a DHT
+  so busca participantes, nunca guarda nada para os outros.
+
+  Veja tambem: veu, fw, privacy.

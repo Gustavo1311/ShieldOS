@@ -1,0 +1,3 @@
+# Shield OS icon "sun": the paths of a 24x24 drawing, painted in the color of where it is
+viewport 24
+stroke 2 round round M12,8 a4,4 0 1,0 0.01,0 M12,2 v2 M12,20 v2 M2,12 h2 M20,12 h2 M5,5 l1.4,1.4 M17.6,17.6 l1.4,1.4 M19,5 l-1.4,1.4 M6.4,17.6 l-1.4,1.4

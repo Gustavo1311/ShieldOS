@@ -249,6 +249,7 @@ public:
     Page page;
     std::vector<std::string> back_list, forward_list;
     std::string notice, error_title, error_text;
+    std::string magnet;  // a magnet link tapped on the page, for the window to download
     float width = 400;
     int next_image = 1, tokens = 0;
     int64_t win = 0;
@@ -1179,6 +1180,10 @@ public:
         if (link) {
             std::string href = link->get("href");
             if (u::starts_with(lower(trim(href)), "javascript:")) return nullptr;
+            if (u::starts_with(lower(trim(href)), "magnet:")) {  // for the torrent of the window (Ajustes > Torrent)
+                magnet = trim(href);
+                return nullptr;
+            }
             Url to = parse_url(href, &page.u);
             if (to.valid && (to.scheme == "mailto" || to.scheme == "tel")) {
                 notice = to.str();
@@ -1306,7 +1311,9 @@ enum {
     ID_SET_PERMS = 8508, ID_SET_DNS = 8509, ID_SET_COOKIES_ON = 8510, ID_SET_JS = 8511, ID_JS_CHOOSE = 8512, ID_PERM_JS_DEL = 8600,
     ID_SET_HTTPS_ONLY = 8513, ID_SET_CAPTURE = 8514, ID_CAPTURE_CHOOSE = 8515, ID_SET_DL_DIR = 8516, ID_DL_DIR_UP = 8517, ID_DL_DIR_USE = 8518,
     ID_DL_DIR_ITEM = 8700, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
-    ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
+    ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_PERM_SW_JS = 8519, ID_PERM_SW_ADS = 8520, ID_PERM_SITE = 8900, ID_DOWN_FILE = 9000,
+    ID_CAT_TORRENT = 8521, ID_SET_TORRENT = 8522, ID_TORRENT_WARN = 8523, ID_TORRENT_DOWN = 8524, ID_TORRENT_UP = 8525, ID_TORRENT_PEERS = 8526,
+    ID_SET_TORRENT_SHARE = 8527, ID_SET_TORRENT_DHT = 8528, ID_MAGNET_INPUT = 8529, ID_MAGNET_OPEN = 8530, ID_DOWN_TORRENT = 9400, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
 const size_t MAX_TABS = 8;  // of each kind
@@ -1492,6 +1499,14 @@ struct Window {
     std::string edit_value, sc_name, sc_url;
     std::set<int> acked;  // images the window already has
     std::vector<std::vector<std::string>> listed;  // the favorites or history on the screen, in order
+    std::vector<std::string> down_files;           // the files of Download on the screen, in order
+    std::vector<std::string> down_torrents;        // the torrents of Download on the screen, in order (their ids)
+    std::map<std::string, int> torrent_pid;        // torrents running, started by this window
+    bool ask_torrent = false;                      // Ativar torrent: the warning first
+    std::string magnet_input;                      // Abrir magnet, in Ajustes > Torrent
+    int64_t torrent_drawn = 0;
+    std::vector<std::string> perm_sites;           // the sites of Permissões de sites on the screen, in order
+    std::string perm_site;                         // the site whose permissions are open
 
     static std::string host_of(const std::string &url) {
         Url x = parse_url(url);
@@ -1657,7 +1672,7 @@ struct Window {
         if (ui >= UI_APP && capture_allowed()) s += "capture=1;";
         if (b.anon) return s + "foot=#2A2A30;off=#4A4A52;officon=#56565E";
         s += phone_dark ? "foot=#2A2A30;" : "foot=#E8EAED;";
-        if (ui >= UI_APP && focused && !phone_dark) s += "gray=#FFFFFF;pill=#EEF0F2;entrytext=#000000;entrydim=#3C4043;text=#000000;status=#FFFFFF;";
+        if (ui >= UI_APP && focused && !phone_dark) s += "gray=#FFFFFF;pill=#EEF0F2;entrytext=#000000;entrydim=#000000;text=#000000;status=#FFFFFF;";
         return s + "sheet=#FFFFFF;sheettext=#2E2E33;off=#9AA0A6;officon=#A7ACB1";
     }
     // Permitir captura de tela: "abas", "anonimas" or "ambas"; in the tab manager, the kind it shows
@@ -1685,9 +1700,10 @@ struct Window {
         static const std::pair<const char *, const char *> names[] = {
             {"ajustes", "Ajustes"}, {"set-geral", "Geral"}, {"set-inicio", "Página inicial"}, {"set-pesquisa", "Pesquisa"}, {"set-abas", "Abas"},
             {"set-privacidade", "Privacidade e segurança"}, {"bloqueador", "Bloqueador de anúncios"}, {"set-tor", "Rede Tor"},
-            {"set-downloads", "Downloads"}, {"pais", "País de saída"}, {"pontes", "Pontes"}, {"permitidos", "Sites permitidos"},
-            {"meus-bloqueios", "Meus bloqueios"}, {"permissoes", "Permissões de sites"}, {"pasta", "Pasta de download"}, {"fav", "Favoritos"}, {"hist", "Histórico"}, {"down", "Download"}, {"conta", "Conta"},
+            {"set-downloads", "Downloads"}, {"set-torrent", "Torrent"}, {"pais", "País de saída"}, {"pontes", "Pontes"}, {"permitidos", "Sites permitidos"},
+            {"meus-bloqueios", "Meus bloqueios"}, {"permissoes", "Permissões de sites"}, {"permissao-site", ""}, {"pasta", "Pasta de download"}, {"fav", "Favoritos"}, {"hist", "Histórico"}, {"down", "Download"}, {"conta", "Conta"},
             {"add", "Novo atalho"}, {"edit", "Editar atalhos"}};
+        if (screen == "permissao-site") return perm_site;
         for (auto &n : names)
             if (screen == n.first) return u::tr(n.second);
         return "Véu";
@@ -1697,6 +1713,23 @@ struct Window {
     template <class El>
     void heading(El &el, const std::string &name) {
         if (ui < UI_TITLE) el("title", -1, name, "");
+    }
+    // a screen with nothing to show: an icon (if any) and a line, in the middle
+    template <class El>
+    void empty_state(El &el, const std::string &text, const char *ic) {
+        if (ui < UI_DOCK) {
+            el("text", -1, text, "center");
+            return;
+        }
+        el("text", -1, "\n\n\n\n\n\n", "");
+        if (!ic) {
+            el("text", -1, text, "center");
+            return;
+        }
+        el("grid", -1, "", "1");
+        el("icon", -1, text, ic);
+        el("text", -1, text, "");
+        el("end", -1, "", "");
     }
 
     // ----- Pesquisa -----
@@ -1776,28 +1809,44 @@ struct Window {
     // ----- Privacidade e segurança: how safe the Ajustes leave the person -----
     // Tor 2 (direct with DNS seguro 1), the ad blocker 1, JavaScript off or restricted 1:
     // 0-1 Sem segurança, 2-3 Seguro, 4 Muito seguro
-    int safety() const {
-        int n = (b.direct && !b.anon ? (flag("dns_seguro", true) ? 1 : 0) : 2) + (b.block_on ? 1 : 0) + (!b.all_js || b.js_restricted ? 1 : 0);
-        return n <= 1 ? 0 : n <= 3 ? 1 : 2;
+    // the level counts every option that protects: how much of them is on, from 0 to 100. Tor counts twice
+    // (it hides who is browsing); outside it, the DNS seguro counts once
+    int safety_score() const {
+        bool tor = !b.direct || b.anon;
+        std::string capture = setting("captura");
+        const bool on[] = {
+            tor, tor || flag("dns_seguro", true),
+            b.block_on, b.block_tabs,
+            !b.all_js || b.js_restricted,
+            !flag("cookies", true),
+            flag("somente_https"),
+            flag("digital_veu"), flag("digital_anon"),
+            capture.empty() || capture == "nenhuma",
+            !web_suggestions_on(),
+            flag("apagar_ao_sair"), flag("fechar_anon"),
+        };
+        int n = 0, all = (int)(sizeof on / sizeof on[0]);
+        for (bool v : on) n += v;
+        return n * 100 / all;
     }
-    // the bar of the level: red, yellow and green; the one of now in its color, the others faded
-    static std::string level_picture(int level, int W, int H, bool dark) {
+    // the bar of the level: it fills up as options are turned on, in the color of the level (red, yellow, green);
+    // the rest of it the same color, faded
+    static std::string level_picture(int score, int W, int H, bool dark) {
         std::vector<uint16_t> px((size_t)W * H);
         auto rgb = [](uint32_t c) { return (uint16_t)((((c >> 16) & 0xFF) >> 3) << 11 | (((c >> 8) & 0xFF) >> 2) << 5 | ((c & 0xFF) >> 3)); };
         uint16_t bg = rgb(dark ? 0x222226 : 0xFAFAFB);
         for (auto &p : px) p = bg;
         static const uint32_t full[] = {0xD93025, 0xF9AB00, 0x1E8E3E}, faded[] = {0xF6CBC8, 0xFDE6B0, 0xBFE0C8}, faded_dark[] = {0x5A2E2C, 0x5C4A1E, 0x23452E};
-        int gap = 12, seg = (W - 2 * gap) / 3, r = H / 2;
-        for (int k = 0; k < 3; k++) {
-            int x0 = k * (seg + gap), x1 = x0 + seg;
-            uint16_t c = rgb(k == level ? full[k] : dark ? faded_dark[k] : faded[k]);
-            for (int y = 0; y < H; y++)
-                for (int x = x0; x < x1; x++) {
-                    int cx = x < x0 + r ? x0 + r : x >= x1 - r ? x1 - r - 1 : x;  // round ends
-                    if ((x - cx) * (x - cx) + (y - r) * (y - r) > r * r) continue;
-                    px[(size_t)y * W + x] = c;
-                }
-        }
+        int level = score < 40 ? 0 : score < 70 ? 1 : 2, r = H / 2;
+        score = score < 0 ? 0 : score > 100 ? 100 : score;
+        int filled = score == 0 ? 0 : std::max(H, W * score / 100);  // a little dot even with one option on
+        uint16_t c = rgb(full[level]), rest = rgb(dark ? faded_dark[level] : faded[level]);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int cx = x < r ? r : x >= W - r ? W - r - 1 : x;  // round ends
+                if ((x - cx) * (x - cx) + (y - r) * (y - r) > r * r) continue;
+                px[(size_t)y * W + x] = x < filled ? c : rest;
+            }
         std::string raw(px.size() * 2, '\0');
         for (size_t i = 0; i < px.size(); i++) raw[2 * i] = (char)(px[i] & 0xFF), raw[2 * i + 1] = (char)(px[i] >> 8);
         return base64_encode(raw);
@@ -2229,6 +2278,7 @@ struct Window {
             card_end();
             card(u::tr("Arquivos e informações"));
             el("item", ID_CAT_DOWN, u::tr("Downloads"), icon(ICON_DOWNLOAD));
+            el("item", ID_CAT_TORRENT, u::tr("Torrent"), icon(ICON_BRIDGE));
             el("item", ID_ABOUT, u::tr("Sobre o Véu"), icon(ICON_INFO));
             card_end();
             return o;
@@ -2276,10 +2326,9 @@ struct Window {
                 else el("dialog", ID_JS_CHOOSE, u::tr("Ativar javascript"), std::string(u::tr("Cancelar")) + "\t" + full + "\t" + part);
                 ask_js = false;
             }
-            // the level, at the top: a bar of three colors and their names
-            int level = safety();
+            // the level, at the top: a bar that fills up with the options on, in the color of the level, and the names
             static const char *levels[] = {"Sem segurança", "Seguro", "Muito seguro"};
-            el("canvas", ID_SEC_LEVEL, "700x28", level_picture(level, 700, 28, phone_dark));
+            el("canvas", ID_SEC_LEVEL, "700x28", level_picture(safety_score(), 700, 28, phone_dark));
             el("grid", -1, "", "3");
             for (auto *n : levels) el("text", -1, u::tr(n), "");
             el("end", -1, "", "");
@@ -2339,6 +2388,32 @@ struct Window {
             el("text", -1, u::fmt(u::tr("Os arquivos vão para %s."), home_path(b.downloads()).c_str()), "");
             return o;
         }
+        if (screen == "set-torrent") {  // always direct, never through Tor: on only after the warning
+            heading(el, u::tr("Torrent"));
+            if (ask_torrent) {
+                el("dialog", ID_TORRENT_WARN, u::tr("Os outros participantes do torrent veem o seu IP: ele é sempre direto, sem o Tor. Ativar?"),
+                   std::string(u::tr("Ativar")) + "\t" + u::tr("Cancelar"));
+                ask_torrent = false;
+            }
+            card(u::tr("Torrent"));
+            el("switch", ID_SET_TORRENT, u::tr("Ativar torrent"), on(flag("torrent"), ICON_BRIDGE));
+            card_end();
+            el("text", -1, u::tr("O torrent é sempre direto, sem o Tor: os outros participantes veem o seu IP."), "");
+            if (!flag("torrent")) return o;
+            std::string down = speed_limit(setting("torrent_down", "0")), up = speed_limit(setting("torrent_up", "0")), most = setting("torrent_conexoes", "30");
+            card(u::tr("Velocidade"));
+            el("item", ID_TORRENT_DOWN, u::fmt(u::tr("Limite de download: %s"), down.c_str()), icon(ICON_DOWNLOAD));
+            el("item", ID_TORRENT_UP, u::fmt(u::tr("Limite de upload: %s"), up.c_str()), icon(ICON_UP));
+            el("item", ID_TORRENT_PEERS, u::fmt(u::tr("Máximo de conexões: %s"), most.c_str()), icon(ICON_LIST));
+            card_end();
+            card(u::tr("Compartilhar"));
+            el("switch", ID_SET_TORRENT_SHARE, u::tr("Enviar enquanto baixa"), on(flag("torrent_enviar", true), ICON_UP));
+            el("switch", ID_SET_TORRENT_DHT, u::tr("Achar participantes sem rastreador (DHT)"), on(flag("torrent_dht", true), ICON_DIRECT));
+            card_end();
+            el("input", ID_MAGNET_INPUT, u::tr("Link magnet (magnet:?xt=...)"), magnet_input);
+            el("button", ID_MAGNET_OPEN, u::tr("Abrir magnet"), "");
+            return o;
+        }
         if (screen == "pasta") {  // Pasta de download: the folders inside the home, one level at a time
             heading(el, u::tr("Pasta de download"));
             if (dl_browse.empty() || !inside_home(dl_browse)) dl_browse = u::home();
@@ -2382,23 +2457,30 @@ struct Window {
             for (size_t i = 0; i < bridges.size(); i++) el("item", ID_BRIDGE_DEL + (int)i, u::fmt(u::tr("Remover: %s"), bridges[i].c_str()), "");
             return o;
         }
-        if (screen == "permissoes") {  // what each site may do beyond the rules: JavaScript and ads
+        if (screen == "permissoes") {  // the sites allowed something beyond the rules: JavaScript or ads
             heading(el, u::tr("Permissões de sites"));
-            el("text", -1, u::tr("Toque num site para tirar a permissão."), "");
-            std::vector<std::string> js(b.js_sites.begin(), b.js_sites.end());
-            auto ads = column("bloqueio-excecoes");
-            if (!js.empty()) {
-                card(u::tr("JavaScript permitido"));
-                for (size_t i = 0; i < js.size() && i < 100; i++) el("item", ID_PERM_JS_DEL + (int)i, js[i], icon(ICON_CODE));
-                card_end();
+            perm_sites = allowed_sites();
+            if (perm_sites.empty()) {
+                empty_state(el, u::tr("Nenhum site com permissões permitidas"), nullptr);
+                return o;
             }
-            if (!ads.empty()) {
-                card(u::tr("Anúncios permitidos"));
-                for (size_t i = 0; i < ads.size() && i < 100; i++) el("item", ID_ALLOWED_DEL + (int)i, ads[i], icon(ICON_BLOCK));
-                card_end();
+            if (compact) el("list", -1, "", "");
+            for (size_t i = 0; i < perm_sites.size() && i < 100; i++) {
+                bool js = b.js_sites.count(perm_sites[i]) > 0, ads = b.block_allowed.count(perm_sites[i]) > 0;
+                std::string what = js && ads ? u::tr("JavaScript e anúncios") : js ? u::tr("JavaScript") : u::tr("Anúncios");
+                el("item", ID_PERM_SITE + (int)i, perm_sites[i] + "\n" + what, icon(ICON_DIRECT));
             }
-            if (js.empty() && ads.empty()) el("text", -1, u::tr("Nenhum site com permissão."), "");
+            if (compact) el("end", -1, "", "");
             if (!js_mode().empty()) el("text", -1, u::tr("O JavaScript está ligado para todos os sites em Ativar javascript."), "");
+            return o;
+        }
+        if (screen == "permissao-site") {  // what one site was allowed, each with a switch: off, it is gone
+            heading(el, perm_site);
+            bool js = b.js_sites.count(perm_site) > 0, ads = b.block_allowed.count(perm_site) > 0;
+            if (compact) el("list", -1, "", "");
+            if (js) el("switch", ID_PERM_SW_JS, u::tr("JavaScript"), on(true, ICON_CODE));
+            if (ads) el("switch", ID_PERM_SW_ADS, u::tr("Anúncios"), on(true, ICON_BLOCK));
+            if (compact) el("end", -1, "", "");
             return o;
         }
         if (screen == "permitidos") {
@@ -2440,31 +2522,65 @@ struct Window {
                     if (n.empty() || n[0] == '.' || sys_stat((b.downloads() + "/" + n).c_str(), &st) < 0 || st.type != KT_REG) continue;
                     files.push_back({n, st.size, st.mtime});
                 }
-            if (files.empty()) {  // an icon and a line, in the middle
-                if (ui >= UI_DOCK) {
-                    el("text", -1, "\n\n\n\n\n\n", "");
-                    el("grid", -1, "", "1");
-                    el("icon", -1, u::tr("Nenhum download baixado"), ICON_DOWNLOAD);
-                    el("text", -1, u::tr("Nenhum download baixado"), "");
-                    el("end", -1, "", "");
-                } else el("text", -1, u::tr("Nenhum download baixado"), "center");
+            down_files.clear();
+            // the torrents first, with their progress; their files only once they are done
+            down_torrents.clear();
+            std::vector<std::vector<std::string>> rows;
+            auto saved = store.read("torrents");
+            std::set<std::string> busy_names;
+            for (auto &r : saved) {
+                if (r.size() < 3) continue;
+                auto st = torrent_state(r[0]);
+                bool running = torrent_running(r[0]);
+                uint64_t size = strtoull(st["size"].c_str(), nullptr, 10), done = strtoull(st["done"].c_str(), nullptr, 10);
+                if (!running && size && done == size) continue;  // done: it is a file of the folder now
+                rows.push_back(r);
+                std::string name = st["name"].empty() ? r[2] : st["name"];
+                busy_names.insert(name);
+                std::string pct = size ? u::fmt("%d%%", (int)(done * 100 / size)) : "";
+                std::string line;
+                std::string error = st["error"], state = st["state"], peers = st["peers"].empty() ? std::string("0") : st["peers"];
+                std::string down = size_text(atol(st["down"].c_str())), up = size_text(atol(st["up"].c_str()));
+                if (!running) line = error.empty() ? u::tr("Pausado · toque para continuar") : u::fmt(u::tr("Parado: %s"), error.c_str());
+                else if (state == "conferindo") line = u::tr("Conferindo o que já foi baixado");
+                else if (state == "enviando") line = u::fmt(u::tr("Enviando · %s/s"), up.c_str());
+                else if (state == "baixando") line = u::fmt(u::tr("Baixando · %s/s · %s participantes"), down.c_str(), peers.c_str());
+                else line = u::tr("Procurando participantes");
+                std::string title = clean_text(name).substr(0, 200);
+                if (ui >= UI_DOCK) el("entry", ID_DOWN_TORRENT + (int)down_torrents.size(), title + "\t" + line, pct + "\t" + std::string(ICON_BRIDGE));
+                else el("item", ID_DOWN_TORRENT + (int)down_torrents.size(), title + "\n" + line + (pct.empty() ? "" : "  ·  " + pct), icon(ICON_BRIDGE));
+                down_torrents.push_back(r[0]);
+            }
+            if (rows.size() != saved.size()) store.write("torrents", rows);
+            files.erase(std::remove_if(files.begin(), files.end(), [&](const File &f) { return busy_names.count(f.name) > 0; }), files.end());
+            if (files.empty()) {
+                if (down_torrents.empty()) empty_state(el, u::tr("Nenhum download baixado"), ICON_DOWNLOAD);
                 return o;
             }
             std::stable_sort(files.begin(), files.end(), [](const File &x, const File &y) { return x.when > y.when; });
             if (files.size() > 300) files.resize(300);
             std::string today = u::time_string(time(nullptr), "%Y%m%d");
-            if (compact) el("list", -1, "", "");
+            // from UI_DOCK on, a file swiped to either side goes to the Lixeira, like a visit in the search bar
+            if (compact && ui < UI_DOCK) el("list", -1, "", "");
             for (auto &f : files) {
                 std::string when = u::time_string(f.when, u::time_string(f.when, "%Y%m%d") == today ? "%H:%M" : "%d/%m/%Y %H:%M");
-                el("item", -1, clean_text(f.name).substr(0, 200) + "\n" + when + "  ·  " + size_text(f.size), icon(file_icon(f.name)));
+                if (ui >= UI_DOCK) {
+                    el("entry", ID_DOWN_FILE + (int)down_files.size(), clean_text(f.name).substr(0, 200) + "\t" + size_text(f.size), when + "\t" + std::string(file_icon(f.name)));
+                    down_files.push_back(f.name);
+                } else {
+                    el("item", -1, clean_text(f.name).substr(0, 200) + "\n" + when + "  ·  " + size_text(f.size), icon(file_icon(f.name)));
+                }
             }
-            if (compact) el("end", -1, "", "");
+            if (compact && ui < UI_DOCK) el("end", -1, "", "");
             return o;
         }
         if (screen == "fav") {
             heading(el, u::tr("Favoritos"));
             listed = store.read("favoritos");
-            if (listed.empty()) el("text", -1, u::tr("Nenhum favorito ainda. No menu, toque em Adicionar aos favoritos."), "");
+            if (listed.empty()) {
+                empty_state(el, u::tr("Nenhum favorito salvo"), ICON_STAR_OUTLINE);
+                return o;
+            }
             for (size_t i = 0; i < listed.size() && i < MAX_FAVORITES; i++) {
                 auto &f = listed[i];
                 if (f.size() < 2) continue;
@@ -2655,6 +2771,11 @@ struct Window {
     }
 
     void post(const std::string &loading = "") {
+        if (!b.magnet.empty()) {
+            std::string m = b.magnet;
+            b.magnet.clear();
+            start_torrent(m);
+        }
         count_blocked();
         appwin::post(win, frame(loading));
     }
@@ -2773,8 +2894,52 @@ struct Window {
         show_found();
     }
 
-    // swiping a suggestion or a visit away: a favorite leaves the favorites, an address leaves the history
+    // the sites allowed JavaScript or ads, in order
+    std::vector<std::string> allowed_sites() const {
+        std::set<std::string> all(b.js_sites.begin(), b.js_sites.end());
+        all.insert(b.block_allowed.begin(), b.block_allowed.end());
+        all.erase("");
+        return std::vector<std::string>(all.begin(), all.end());
+    }
+
+    // a file of Download to the Lixeira (~/.Lixeira, the same as Files): it can be restored there for 30 days
+    void to_trash(const std::string &name) {
+        std::string path = b.downloads() + "/" + name, home = u::home(), t = home + "/.Lixeira";
+        if (name.empty() || name.find('/') != std::string::npos || name == "." || name == "..") return;
+        bool keeps = u::starts_with(path, home + "/") && !u::starts_with(path, home + "/Vault/") && !u::starts_with(path, t + "/");
+        if (!keeps) {  // outside the home (or in the vault): deleted, as Files does
+            sys_unlink(path.c_str());
+            return;
+        }
+        sys_mkdir(t.c_str(), 0700);
+        sys_mkdir((t + "/files").c_str(), 0700);
+        sys_mkdir((t + "/info").c_str(), 0700);
+        static int next = 0;
+        long long ms = (long long)time(nullptr) * 1000;
+        std::string id = std::to_string(ms) + "-v" + std::to_string(next++) + "-" + name;
+        if (u::write_file(t + "/info/" + id, path + "\n" + std::to_string(ms) + "\n") < 0) return;
+        if (sys_rename(path.c_str(), (t + "/files/" + id).c_str()) < 0) sys_unlink((t + "/info/" + id).c_str());
+    }
+
+    // swiping a suggestion or a visit away: a favorite leaves the favorites, an address leaves the history;
+    // a file of Download goes to the Lixeira
     void remove_listed(int id) {
+        if (id >= ID_DOWN_TORRENT && id < ID_DOWN_TORRENT + 100) {  // stopped and out of the list; what was downloaded stays
+            size_t i = (size_t)(id - ID_DOWN_TORRENT);
+            if (i >= down_torrents.size()) return;
+            std::string tid = down_torrents[i];
+            stop_torrent(tid);
+            auto rows = store.read("torrents");
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const std::vector<std::string> &r) { return !r.empty() && r[0] == tid; }), rows.end());
+            store.write("torrents", rows);
+            sys_unlink(torrent_status(tid).c_str());
+            return;
+        }
+        if (id >= ID_DOWN_FILE && id < ID_DOWN_FILE + 300) {
+            size_t i = (size_t)(id - ID_DOWN_FILE);
+            if (i < down_files.size()) to_trash(down_files[i]);
+            return;
+        }
         if (id >= ID_SUGGEST && id < ID_SUGGEST + 100) {
             size_t i = (size_t)(id - ID_SUGGEST);
             if (i >= suggested.size()) return;
@@ -2863,6 +3028,11 @@ struct Window {
 
     void navigate(const std::string &typed) {
         if (trim(typed).empty()) return;
+        if (u::starts_with(lower(trim(typed)), "magnet:")) {
+            screen.clear();
+            start_torrent(trim(typed));
+            return;
+        }
         std::string to = address_from_input(typed, search_url());
         screen.clear();
         busy([&] { b.go(to); });
@@ -2915,11 +3085,35 @@ struct Window {
                 return true;
             }
             case ID_SET_CLEAR_EXIT: set_setting("apagar_ao_sair", one); return true;
+            case ID_SET_TORRENT:
+                if (v) ask_torrent = true;  // on only after the warning
+                else {
+                    set_setting("torrent", "0");
+                    for (auto it = torrent_pid.begin(); it != torrent_pid.end();) stop_torrent((it++)->first);
+                }
+                return true;
+            case ID_SET_TORRENT_SHARE: set_setting("torrent_enviar", one); return true;
+            case ID_SET_TORRENT_DHT: set_setting("torrent_dht", one); return true;
             case ID_SET_BLOCK:
                 set_setting("bloquear", one);
                 apply_settings();
                 reload_site();
                 return true;
+            case ID_PERM_SW_JS:
+            case ID_PERM_SW_ADS: {  // Permissões de sites: a permission of the open site; the last one off, it is gone
+                if (id == ID_PERM_SW_JS) {
+                    if (v) b.js_sites.insert(perm_site);
+                    else b.js_sites.erase(perm_site);
+                } else {
+                    auto sites = column("bloqueio-excecoes");
+                    sites.erase(std::remove(sites.begin(), sites.end(), perm_site), sites.end());
+                    if (v && !perm_site.empty()) sites.push_back(perm_site);
+                    write_column("bloqueio-excecoes", sites);
+                    apply_settings();
+                }
+                if (!b.js_sites.count(perm_site) && !b.block_allowed.count(perm_site)) go_back();
+                return true;
+            }
             case ID_SET_ALLOW_SITE: {
                 std::string site = b.page.first_party;
                 auto sites = column("bloqueio-excecoes");
@@ -3022,22 +3216,161 @@ struct Window {
         b.notice = u::fmt(u::tr("%s será bloqueado."), x.c_str());
     }
 
+    void open_magnet() {
+        std::string m = trim(magnet_input);
+        if (!u::starts_with(lower(m), "magnet:?")) {
+            b.notice = u::tr("Cole um link magnet (magnet:?xt=...).");
+            return;
+        }
+        magnet_input.clear();
+        start_torrent(m);
+    }
+
     static void erase_at(std::vector<std::string> &v, size_t i) {
         if (i < v.size()) v.erase(v.begin() + (long)i);
     }
 
     // a tap of the Ajustes and their screens; false if the id is not one of them
+    // ----- torrent: the command torrent in the background, always direct; its state in a file of Véu -----
+    std::string torrent_status(const std::string &id) const { return store.dir + "/torrent-" + id; }
+    std::map<std::string, std::string> torrent_state(const std::string &id) const {
+        std::map<std::string, std::string> st;
+        std::string data;
+        if (u::read_file(torrent_status(id), data) < 0) return st;
+        for (auto &ln : u::split(data, '\n')) {
+            size_t eq = ln.find('=');
+            if (eq != std::string::npos) st[ln.substr(0, eq)] = ln.substr(eq + 1);
+        }
+        return st;
+    }
+    bool torrent_running(const std::string &id) {
+        auto it = torrent_pid.find(id);
+        if (it == torrent_pid.end()) return false;
+        int status = 0;
+        if (sys_waitpid(it->second, &status, 1) == 0) return true;
+        torrent_pid.erase(it);
+        return false;
+    }
+    bool any_torrent_running() {
+        for (auto it = torrent_pid.begin(); it != torrent_pid.end();) {
+            std::string id = (it++)->first;
+            if (torrent_running(id)) return true;
+        }
+        return false;
+    }
+    void stop_torrent(const std::string &id) {
+        auto it = torrent_pid.find(id);
+        if (it == torrent_pid.end()) return;
+        sys_kill(it->second, K_SIGTERM);
+        int status = 0;
+        for (int k = 0; k < 40 && sys_waitpid(it->second, &status, 1) == 0; k++) sys_sleep_ms(50);
+        torrent_pid.erase(it);
+    }
+    static std::string speed_limit(const std::string &kb) {
+        long n = atol(kb.c_str());
+        if (n <= 0) return u::tr("Sem limite");
+        return n >= 1024 ? u::fmt("%ld MB/s", n / 1024) : u::fmt("%ld KB/s", n);
+    }
+    void run_torrent(const std::string &id, const std::string &source) {
+        std::vector<std::string> a = {"/bin/torrent", "get", source, "-d", b.downloads(), "--status", torrent_status(id)};
+        for (auto &kv : {std::make_pair("torrent_down", "--down"), std::make_pair("torrent_up", "--up")}) {
+            long n = atol(setting(kv.first, "0").c_str());
+            if (n > 0) a.push_back(kv.second), a.push_back(std::to_string(n));
+        }
+        a.push_back("--peers");
+        a.push_back(setting("torrent_conexoes", "30"));
+        if (flag("torrent_enviar", true)) a.push_back("--share");
+        if (!flag("torrent_dht", true)) a.push_back("--no-dht");
+        u::mkdir_p(b.downloads());
+        int null = sys_open("/dev/null", K_O_RDWR, 0);
+        int pid = u::spawn(a, -1, null, null, null, 0);
+        if (null >= 0) sys_close(null);
+        if (pid < 0) b.notice = u::fmt(u::tr("Não foi possível iniciar o torrent: %s"), u::strerr(pid).c_str());
+        else torrent_pid[id] = pid;
+    }
+    // a magnet link or a .torrent: downloaded to the Pasta de download, shown in Download
+    void start_torrent(const std::string &source) {
+        if (b.anon) {
+            b.notice = u::tr("O torrent não abre no modo anônimo: ele é sempre direto, sem o Tor.");
+            return;
+        }
+        if (!flag("torrent")) {
+            b.notice = u::tr("Ative o torrent em Ajustes > Torrent.");
+            open_screen("set-torrent");
+            return;
+        }
+        auto rows = store.read("torrents");
+        for (auto &r : rows)
+            if (r.size() >= 3 && r[1] == source) {
+                if (!torrent_running(r[0])) run_torrent(r[0], source);
+                open_screen("down");
+                return;
+            }
+        if (rows.size() >= 50) {
+            b.notice = u::tr("Há torrents demais em Download. Remova algum para começar outro.");
+            return;
+        }
+        std::string name = source.substr(source.rfind('/') + 1);
+        size_t dn = source.find("dn=");
+        if (u::starts_with(lower(source), "magnet:")) name = dn != std::string::npos ? source.substr(dn + 3, source.find('&', dn) - dn - 3) : u::tr("Torrent");
+        for (auto &c : name)
+            if (c == '+') c = ' ';
+        std::string id = std::to_string((long long)time(nullptr)) + "-" + std::to_string(rows.size());
+        store.append("torrents", {id, source, name});
+        run_torrent(id, source);
+        open_screen("down");
+    }
+
     bool settings_tap(int id) {
+        if (id >= ID_DOWN_TORRENT && id < ID_DOWN_TORRENT + 100) {  // a tap: pauses, or goes on
+            size_t i = (size_t)(id - ID_DOWN_TORRENT);
+            if (i >= down_torrents.size()) return true;
+            std::string tid = down_torrents[i];
+            if (torrent_running(tid)) stop_torrent(tid);
+            else if (!flag("torrent")) start_torrent("");
+            else
+                for (auto &r : store.read("torrents"))
+                    if (r.size() >= 2 && r[0] == tid) run_torrent(tid, r[1]);
+            return true;
+        }
+        if (id >= ID_DOWN_FILE && id < ID_DOWN_FILE + 300) {  // a .torrent downloaded: a tap opens it
+            size_t i = (size_t)(id - ID_DOWN_FILE);
+            if (i < down_files.size() && u::ends_with(lower(down_files[i]), ".torrent")) start_torrent(b.downloads() + "/" + down_files[i]);
+            return true;
+        }
+        if (id == ID_CAT_TORRENT) {
+            open_screen("set-torrent");
+            return true;
+        }
+        if (id == ID_TORRENT_DOWN || id == ID_TORRENT_UP || id == ID_TORRENT_PEERS) {  // each tap, the next choice
+            static const std::vector<long> down = {0, 256, 1024, 5120, 20480}, up = {0, 64, 256, 1024}, peers = {10, 30, 60, 100};
+            const char *key = id == ID_TORRENT_DOWN ? "torrent_down" : id == ID_TORRENT_UP ? "torrent_up" : "torrent_conexoes";
+            auto &list = id == ID_TORRENT_DOWN ? down : id == ID_TORRENT_UP ? up : peers;
+            long now = atol(setting(key, id == ID_TORRENT_PEERS ? "30" : "0").c_str());
+            size_t k = 0;
+            while (k < list.size() && list[k] != now) k++;
+            set_setting(key, std::to_string(list[(k + 1) % list.size()]));
+            return true;
+        }
+        if (id == ID_MAGNET_OPEN) {
+            open_magnet();
+            return true;
+        }
         if (id == ID_SET_BLOCKED_PAGE) {
             screen.clear();
             busy([&] { b.go("about:bloqueados"); });
         } else if (id == ID_SET_ALLOWED || id == ID_SET_MINE) open_screen(id == ID_SET_ALLOWED ? "permitidos" : "meus-bloqueios");
         else if (id == ID_TOR_COUNTRY) open_screen("pais");
-        else if (id == ID_SET_PERMS) open_screen("permissoes");
-        else if (id >= ID_PERM_JS_DEL && id < ID_PERM_JS_DEL + 100) {
-            std::vector<std::string> js(b.js_sites.begin(), b.js_sites.end());
-            size_t i = (size_t)(id - ID_PERM_JS_DEL);
-            if (i < js.size()) b.js_sites.erase(js[i]);
+        else if (id == ID_SET_PERMS) {  // read again: another window of Véu may have changed them
+            apply_settings();
+            open_screen("permissoes");
+        }
+        else if (id >= ID_PERM_SITE && id < ID_PERM_SITE + 100) {
+            size_t i = (size_t)(id - ID_PERM_SITE);
+            if (i < perm_sites.size()) {
+                perm_site = perm_sites[i];
+                open_screen("permissao-site");
+            }
         }
         else if (id == ID_TOR_BRIDGES) open_screen("pontes");
         else if (id >= ID_CAT_GERAL && id <= ID_CAT_DOWN) {  // a menu of Ajustes
@@ -3168,6 +3501,11 @@ struct Window {
             } else r = appwin::next(win, (int)wait, e);
             if (r < 0) break;
             if (r == 0) {
+                if (screen == "down" && sys_uptime() - torrent_drawn >= 1000 && any_torrent_running()) {  // the progress of the torrents
+                    torrent_drawn = sys_uptime();
+                    post();
+                    continue;
+                }
                 if (focused && web_suggestions_on() && !trim(query).empty() && !web_suggest.count(trim(query))) fetch_web_suggestions();
                 else if (!icon_queue.empty() && !focused) fetch_queued_icon();
                 continue;
@@ -3261,6 +3599,11 @@ struct Window {
                 post();
                 continue;
             }
+            if (kind == "dialog" && id == ID_TORRENT_WARN) {
+                if (val == "0") set_setting("torrent", "1");
+                post();
+                continue;
+            }
             if (kind == "dialog" && id == ID_TAB_CLOSE_ALL) {
                 if (val == "0") {
                     std::vector<Tab> gone;
@@ -3277,7 +3620,7 @@ struct Window {
                 post();
                 continue;
             }
-            if (kind == "remove") {  // a suggestion or a visit swiped away
+            if (kind == "remove") {  // a suggestion, a visit or a downloaded file swiped away
                 remove_listed(id);
                 post();
                 continue;
@@ -3308,6 +3651,7 @@ struct Window {
                 if (id == ID_FIND) step_found(1);
                 else if (id == ID_BRIDGE_INPUT) add_bridge();
                 else if (id == ID_MINE_INPUT) add_mine();
+                else if (id == ID_MAGNET_INPUT) open_magnet();
                 else if (id == ID_ADDRESS) {
                     focused = false;
                     navigate(address);
@@ -3320,6 +3664,7 @@ struct Window {
                     if (focused) query = val, redraw = true;  // the suggestions follow what is typed
                 } else if (id == ID_BRIDGE_INPUT) bridge_input = val;
                 else if (id == ID_MINE_INPUT) mine_input = val;
+                else if (id == ID_MAGNET_INPUT) magnet_input = val;
                 else if (setting_switch(id, val == "1")) redraw = true;
                 else if (id == ID_FIND && finding) {
                     b.find(val);

@@ -322,6 +322,35 @@ int security_conn_check(const char *host, int tls, int tor) {
     return denied;
 }
 
+/* Torrent (p2p.c): plain TCP and UDP, always direct, never through Tor. Only with the network switch on, the
+ * permission "net" for packages, no "deny" rule for the host and no "p2p no" rule in the firewall. The https-only
+ * rule does not apply: the peers of a torrent speak their own protocol, and check every piece by its hash.
+ * (No permission of its own: an spi of before it would refuse the packages that asked for it.) */
+int security_p2p_check(const char *host) {
+    kproc_t *p = proc_self();
+    char *data, *save = NULL, *ln, lh[256];
+    size_t len, i, n = host ? strlen(host) : 0;
+    int denied = 0;
+    if (!n || n > 253 || host[n - 1] == '.') return -EINVAL;
+    for (i = 0; i < n; i++)
+        if (!(isalnum((unsigned char)host[i]) || strchr(".-", host[i]))) return -EINVAL;
+    if (n > 6 && strcmp(host + n - 6, ".onion") == 0) return -EINVAL;
+    for (i = 0; i <= n; i++) lh[i] = (char)tolower((unsigned char)host[i]);
+    if (!security_privacy_on("net")) denied = -EACCES;
+    else if (p->pkg[0] && !security_pkg_has_perm(p->pkg, "net")) denied = -EACCES;
+    if (!denied && host_read_file("/etc/firewall.rules", &data, &len) == 0) {
+        for (ln = strtok_r(data, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
+            char a[32], b[256];
+            if (ln[0] == '#' || sscanf(ln, "%31s %255s", a, b) != 2) continue;
+            if (strcmp(a, "p2p") == 0 && strcmp(b, "no") == 0) denied = -EACCES;
+            else if (strcmp(a, "deny") == 0 && host_match(b, lh)) denied = -EHOSTUNREACH;
+        }
+        free(data);
+    }
+    if (denied) audit_log("net.deny", "p2p");
+    return denied;
+}
+
 /* ---------- keyring ---------- */
 
 typedef struct {

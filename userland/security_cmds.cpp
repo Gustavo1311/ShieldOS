@@ -322,7 +322,7 @@ int cmd_vault(int argc, char **argv) {
 
 namespace {
 struct Rules {
-    bool allow_default = false, https_only = true;
+    bool allow_default = false, https_only = true, p2p = true;  // p2p: torrent (always direct), off with "p2p no"
     std::vector<std::string> allow, deny;
 };
 
@@ -335,6 +335,7 @@ Rules load_rules() {
         if (w.size() < 2 || w[0][0] == '#') continue;
         if (w[0] == "default") r.allow_default = w[1] == "allow";
         else if (w[0] == "https-only") r.https_only = w[1] != "no";
+        else if (w[0] == "p2p") r.p2p = w[1] != "no";
         else if (w[0] == "allow") r.allow.push_back(w[1]);
         else if (w[0] == "deny") r.deny.push_back(w[1]);
     }
@@ -343,9 +344,10 @@ Rules load_rules() {
 
 int save_rules(const Rules &r) {
     std::string s = "# Shield OS - firewall de saida (editado pelo comando 'fw')\n"
-                    "# default allow|deny, https-only yes|no, allow <host>, deny <host> (aceita *.dominio)\n";
+                    "# default allow|deny, https-only yes|no, p2p yes|no, allow <host>, deny <host> (aceita *.dominio)\n";
     s += std::string("default ") + (r.allow_default ? "allow" : "deny") + "\n";
     s += std::string("https-only ") + (r.https_only ? "yes" : "no") + "\n";
+    if (!r.p2p) s += "p2p no\n";
     for (auto &h : r.allow) s += "allow " + h + "\n";
     for (auto &h : r.deny) s += "deny " + h + "\n";
     return u::write_file("/etc/firewall.rules", s, false, 0644);
@@ -366,6 +368,7 @@ int cmd_fw(int argc, char **argv) {
     if (sub == "status" || sub == "list") {
         u::out("Firewall de saida: politica padrao " C_BOLD "%s" C_RESET ", somente HTTPS: %s\n",
                r.allow_default ? u::tr(C_YELLOW "LIBERAR") : C_GREEN "BLOQUEAR", r.https_only ? u::tr("sim") : "nao");
+        u::out(u::tr("Torrent (sempre direto): %s\n"), r.p2p ? u::tr("permitido") : u::tr("proibido"));
         u::out("Liberados:  %s\n", r.allow.empty() ? u::tr("(nenhum)") : "");
         for (auto &h : r.allow) u::out("  + %s\n", h.c_str());
         if (!r.deny.empty()) u::out("Bloqueados:\n");
@@ -392,8 +395,9 @@ int cmd_fw(int argc, char **argv) {
     else if (sub == "remove") { drop(r.allow); drop(r.deny); }
     else if (sub == "default" && (arg == "allow" || arg == "deny")) r.allow_default = arg == "allow";
     else if (sub == "https-only" && (arg == "on" || arg == "off")) r.https_only = arg == "on";
+    else if (sub == "p2p" && (arg == "on" || arg == "off")) r.p2p = arg == "on";
     else {
-        u::err("uso: fw [status|allow HOST|deny HOST|remove HOST|default allow|deny|https-only on|off]\n");
+        u::err("uso: fw [status|allow HOST|deny HOST|remove HOST|default allow|deny|https-only on|off|p2p on|off]\n");
         return 2;
     }
     int e = save_rules(r);

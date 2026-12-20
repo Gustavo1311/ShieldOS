@@ -78,6 +78,22 @@ permissions=net,sensors
 relocatable=yes
 ```
 
+### What the system brings instead of the APK
+
+The APK of Shield App only keeps what Android requires (permissions, the loader with the HAL, the installer of
+the base system) and backup copies. The rest comes in packages and is updated by `spi upgrade`:
+
+| Package | What | Notes |
+|---|---|---|
+| `shield-kernel` | the kernel and the userland (`usr/lib/native/shieldkernel-<arch>.so.gz`) | contract in `kernel/include/shield/kernel_abi.h`; applies after restarting; the APK goes back to its copy if it does not start |
+| `shield-shell` | the interface: windows, bar, lock screen, programs with a window (`com.shield.app.ui`) | loaded once the kernel runs; the APK keeps a copy (same sources) for the boot screens and for when the package cannot be used; contract in Shield App `host/` |
+| `app-settings`, `app-installer` | Settings and Installer | the APK keeps a copy, used if the package is missing |
+| `shield-base` | the translations (`/usr/share/shield/i18n/*.tsv`) and the icons of the interface (`/usr/share/shield/icons/*.icon`) | read by the app before login; a package may add `<package>.tsv` and its own icons |
+
+An `.icon` file is a drawing in lines: `viewport 24`, then `stroke <width> <cap> <join> <SVG path>` or
+`fill <SVG path>`; it is painted in the color of where it is shown. An app shortcut (`icon=<name>`) can name an
+icon of the system that the APK does not have.
+
 Inside Shield OS: `spi keygen`, `sudo spi trust ~/.spi/signing.pub`, `spi build my-app`, `spi install my-app-1.0.0.spi`. The keys of the official packages are created by `tools/create_signing_key.sh` in Shield App.
 
 ## Licenses
