@@ -122,6 +122,57 @@ int main(int argc, char **argv) {
     check(sh("hdownload site.org/a/my%20file.bin -o /tmp/x") == 1 && has("memória"), "folder that only exists in memory");
     check(sh("sh -c 'ps aux; cat /proc/*/cmdline' hdownload site.org/zzz") >= 0 && !has("site.org/zzz"), "other programs do not see the address");
     sh("rm -f *.bin f");
+    {
+        // ---- torrent: a seeder and a downloader on this computer, by a .torrent and by a magnet link ----
+        std::string data;
+        uint32_t x = 12345;
+        for (int i = 0; i < 700000; i++) x = x * 1103515245u + 12345u, data += (char)(x >> 16);
+        sh("mkdir -p tt/seed tt/a tt/b");
+        call({"write", "/home/ana/tt/seed/dados.bin", data});
+        check(sh("torrent create tt/seed/dados.bin -o tt/x.torrent") == 0 && has("magnet:?xt=urn:btih:"), "torrent create makes a .torrent and says its magnet link");
+        std::string magnet = out.substr(out.find("magnet:?"));
+        magnet = magnet.substr(0, magnet.find('\n'));
+        check(sh("torrent info tt/x.torrent") == 0 && has("dados.bin") && has("peças: 3"), "torrent info reads it");
+        check(sh("torrent get tt/nada.torrent -d tt/a") == 1 && has("não encontrado") && sh("torrent get 'magnet:?xt=urn:btih:zz' -d tt/a") == 1 && has("inválido"),
+              "bad sources are refused");
+        // each time in one shell: the seeder in the background, the downloader, then the seeder stopped
+        // (a port for each time: the seeder stops by itself, with --max-time)
+        int port = 51880;
+        auto seed = [&]() {
+            port++;
+            return "torrent get tt/x.torrent -d tt/seed --seed --no-dht --port " + std::to_string(port) + " --status tt/seed.st --max-time 35 > tt/seed.log & sleep 1; ";
+        };
+        auto peer = [&]() { return "127.0.0.1:" + std::to_string(port); };
+        auto same = [&](const char *copy) {  // sha256sum of the original and of the copy, in the output
+            auto sum = [&](const std::string &path) {
+                size_t at = out.find("  " + path + "\n");
+                return at == std::string::npos || at < 64 ? std::string() : out.substr(at - 64, 64);
+            };
+            std::string a = sum("tt/seed/dados.bin"), b = sum(copy);
+            return !a.empty() && a == b;
+        };
+        std::string first = seed();
+        sh(first + "torrent get tt/x.torrent -d tt/a --no-dht --peer " + peer() + " --status tt/a.st --max-time 30; cat tt/a.st tt/seed.st; sha256sum tt/seed/dados.bin tt/a/dados.bin");
+        check(has("torrent: concluído") && has("state=concluido") && has("done=700000") && same("tt/a/dados.bin"),
+              "a .torrent downloads from a peer, every piece checked, and the state says so");
+        check(has("state=enviando"), "the seeder keeps sharing");
+        std::string second = seed();
+        sh(second + "torrent get '" + magnet + "&x.pe=" + peer() + "' -d tt/b --no-dht --max-time 30; sha256sum tt/seed/dados.bin tt/b/dados.bin");
+        check(has("torrent: concluído") && same("tt/b/dados.bin"), "a magnet link: the data of the torrent comes from the peer, then the file");
+        // a piece spoiled on the disk is found and downloaded again
+        std::string spoiled = data;
+        spoiled[300000] ^= 1;
+        call({"write", "/home/ana/tt/a/dados.bin", spoiled});
+        std::string third = seed();
+        sh(third + "torrent get tt/x.torrent -d tt/a --no-dht --peer " + peer() + " --max-time 30; sha256sum tt/seed/dados.bin tt/a/dados.bin");
+        check(has("torrent: concluído") && same("tt/a/dados.bin"), "going on: what is on the disk is checked, a bad piece comes again");
+        root_("fw p2p off");
+        check(sh("torrent get tt/x.torrent -d tt/a --no-dht --max-time 5") == 1 && has("desligado"), "the firewall can turn torrent off (fw p2p off)");
+        root_("fw p2p on; fw; cat /var/log/audit.log");
+        check(has("Torrent (sempre direto): permitido"), "fw p2p on turns it back, and fw says so");
+        check(has("p2p mode=direct") && has("net.deny"), "the audit log says torrent was used, and refused");
+        sh("rm -rf tt");
+    }
     check(root_("spi install nada") != 0, "unknown package");
     // ---- repository and installation without root ----
     std::string pk = dir + "/private/packages/";
@@ -417,6 +468,12 @@ int main(int argc, char **argv) {
               "closing Find in page brings the search bar back");
         event("tap", 11, "");  // a tap outside the menu (or on the arrow) closes it
         check(wait(std::string("Olá")) && frame.find(std::string("sheet") + '\0') == std::string::npos, "a tap outside the menu closes it");
+        tap("Menu");
+        wait("Favoritos");
+        tap("Favoritos");
+        check(wait("Nenhum favorito salvo") && frame.find("Nenhum favorito ainda") == std::string::npos, "no favorites yet: said in the middle");
+        event("back", -1, "");
+        wait("Olá");
         event("tap", 26, "");  // the star in the search bar
         check(wait("Adicionado aos favoritos") && icon("26", "Remover dos favoritos", false), "the star in the search bar adds the page to the favorites");
         call({"read", "/data/user/ana/shield-browser/favoritos"});
@@ -526,18 +583,80 @@ int main(int argc, char **argv) {
         tap("Menu");
         wait("Ajustes");
         tap("Download");
-        check(wait(std::string("item") + '\0' + "-1" + '\0' + "baixado.txt\n") && frame.find("Foto.JPG\n") != std::string::npos && frame.find("a.pdf\n") != std::string::npos &&
-                  frame.find("  ·  2 B") != std::string::npos && frame.find("pasta") == std::string::npos && frame.find(".oculto") == std::string::npos,
-              "Download lists the files, with the time and the size, and no folders");
+        check(wait("baixado.txt\t2 B") && frame.find("Foto.JPG\t2 B") != std::string::npos && frame.find("a.pdf\t2 B") != std::string::npos &&
+                  frame.find(std::string("entry") + '\0' + "9000" + '\0') != std::string::npos && frame.find("pasta") == std::string::npos &&
+                  frame.find(".oculto") == std::string::npos,
+              "Download lists the files, as rows that can be swiped, with the time and the size, and no folders");
+        // the id and the icon of a row of Download, by the name of the file
+        auto row_of = [&](const std::string &name) {
+            size_t at = frame.find(name + "\t");
+            if (at == std::string::npos) return std::make_pair(-1, std::string());
+            size_t id_end = frame.rfind('\0', at - 1), id_start = frame.rfind('\0', id_end - 1) + 1;
+            int id = atoi(frame.substr(id_start, id_end - id_start).c_str());
+            at = frame.find('\0', at) + 1;
+            std::string extra = frame.substr(at, frame.find('\0', at) - at);
+            return std::make_pair(id, extra.substr(extra.find('\t') + 1));
+        };
         {
-            auto icon_of = [&](const std::string &name) {
-                size_t at = frame.find(name + "\n");
-                if (at == std::string::npos) return std::string();
-                at = frame.find('\0', at) + 1;
-                return frame.substr(at, frame.find('\0', at) - at);
-            };
-            std::string t = icon_of("baixado.txt"), j = icon_of("Foto.JPG"), d = icon_of("a.pdf");
+            std::string t = row_of("baixado.txt").second, j = row_of("Foto.JPG").second, d = row_of("a.pdf").second;
             check(!t.empty() && !j.empty() && !d.empty() && t != j && j != d && t != d, "an icon for each format");
+        }
+        {
+            int id = row_of("a.pdf").first;
+            event("remove", id, "");
+            check(wait("baixado.txt\t") && sh("test ! -e Download/a.pdf && ls .Lixeira/files | grep -q 'a.pdf$' && grep -q '/Download/a.pdf' .Lixeira/info/*a.pdf") == 0,
+                  "a file swiped away goes to the Lixeira, where it can be restored");
+            usleep(300000);
+            check(frame.find("a.pdf\t") == std::string::npos && frame.find("Foto.JPG\t") != std::string::npos, "and leaves the list");
+        }
+        {
+            auto saved = [&](const std::string &line) {
+                call({"read", "/data/user/ana/shield-browser/ajustes"});
+                return out.find(line + "\n") != std::string::npos;
+            };
+            // a torrent in Download (its state written by the command torrent): a row with the progress; its file is not listed apart
+            call({"write", "/data/user/ana/shield-browser/torrents", "t1\tmagnet:?xt=urn:btih:0123456789012345678901234567890123456789&dn=filme.mkv\tfilme.mkv\n"});
+            call({"write", "/data/user/ana/shield-browser/torrent-t1", "pid=1\nname=filme.mkv\nsize=1000\ndone=420\nstate=baixando\n"});
+            sh("echo x > Download/filme.mkv");
+            tap("Menu");
+            wait("Ajustes");
+            tap("Download");
+            check(wait(std::string("entry") + '\0' + "9400" + '\0' + "filme.mkv\tPausado · toque para continuar" + '\0' + "42%") &&
+                      frame.find("filme.mkv\t2 B") == std::string::npos,
+                  "Download: a torrent stopped, with how much it has; its file only once it is done");
+            event("tap", 9400, "");
+            check(wait("Ative o torrent em Ajustes > Torrent.") && frame.find(std::string("switch") + '\0' + "8522" + '\0' + "Ativar torrent" + '\0' + " ") != std::string::npos &&
+                      frame.find("veem o seu IP") != std::string::npos && frame.find(std::string("item") + '\0' + "8524") == std::string::npos,
+                  "with torrent off, a tap goes to Ajustes > Torrent, which warns that the others see the IP");
+            event("value", 8522, "1");
+            check(wait(std::string("dialog") + '\0' + "8523" + '\0' + "Os outros participantes do torrent veem o seu IP"), "turning it on asks first, with the warning");
+            event("dialog", 8523, "1");
+            usleep(300000);
+            check(!saved("torrent\t1") && wait(std::string("switch") + '\0' + "8522" + '\0' + "Ativar torrent" + '\0' + " "), "Cancelar: it stays off");
+            event("value", 8522, "1");
+            wait(std::string("dialog") + '\0' + "8523");
+            event("dialog", 8523, "0");
+            check(wait(std::string("item") + '\0' + "8524" + '\0' + "Limite de download: Sem limite") && saved("torrent\t1") &&
+                      frame.find("Enviar enquanto baixa") != std::string::npos && frame.find("Achar participantes sem rastreador (DHT)") != std::string::npos &&
+                      frame.find("Máximo de conexões: 30") != std::string::npos,
+                  "Ativar: on, with the limits, the connections, sharing and the DHT");
+            event("tap", 8524, "");
+            check(wait("Limite de download: 256 KB/s") && saved("torrent_down\t256"), "a tap on a limit goes to the next choice");
+            event("value", 8528, "0");
+            event("value", 8529, "isso não");
+            event("tap", 8530, "");
+            check(wait("Cole um link magnet (magnet:?xt=...)."), "Abrir magnet wants a magnet link");
+            event("back", -1, "");
+            check(wait(std::string("entry") + '\0' + "9400"), "back to Download");
+            event("tap", 9400, "");
+            check(wait("filme.mkv\tProcurando participantes"), "a tap goes on: the command torrent runs, and Download follows it");
+            call({"read", "/data/user/ana/shield-browser/torrent-t1"});
+            check(out.find("state=metadados") != std::string::npos && out.find("pid=1\n") == std::string::npos, "its state comes from the command");
+            event("remove", 9400, "");
+            check(wait("filme.mkv\t2 B") && frame.find(std::string("entry") + '\0' + "9400") == std::string::npos, "swiped away: stopped and out of the list; the file stays");
+            sh("ps aux > /tmp/ps.txt; cat /tmp/ps.txt");
+            check(out.find("torrent get") == std::string::npos, "and the command stopped");
+            sh("rm -f Download/filme.mkv");
         }
         tap("Menu");
         wait("Ajustes");
@@ -809,8 +928,22 @@ int main(int argc, char **argv) {
                 check(wait(std::string("switch") + '\0' + "8510" + '\0' + "Ativar cookies" + '\0' + " ") && saved("cookies\t0"), "Ativar cookies off is kept");
                 event("value", 8510, "1");
                 event("tap", 8508, "");
-                check(wait(std::string("title") + '\0' + "-1" + '\0' + "Permissões de sites") && frame.find("Toque num site para tirar a permissão.") != std::string::npos,
-                      "Permissões de sites opens its screen");
+                check(wait("Nenhum site com permissões permitidas") && frame.find("Toque num site") == std::string::npos,
+                      "Permissões de sites: none yet, said in the middle");
+                // the page allowed ads (Permitir anúncios neste site): a row; inside, its switch; off, it is gone
+                event("back", -1, "");
+                wait(std::string("item") + '\0' + "8508");
+                call({"write", "/data/user/ana/shield-browser/bloqueio-excecoes", "site.org\n"});
+                event("tap", 8508, "");
+                check(wait(std::string("item") + '\0' + "8900" + '\0') && frame.find("\nAnúncios") != std::string::npos,
+                      "Permissões de sites lists the site allowed ads");
+                event("tap", 8900, "");
+                check(wait(std::string("switch") + '\0' + "8520" + '\0' + "Anúncios" + '\0' + "1") && frame.find(std::string("switch") + '\0' + "8519") == std::string::npos,
+                      "a tap on the site shows what it was allowed, with switches on");
+                event("value", 8520, "0");
+                bool gone = wait("Nenhum site com permissões permitidas");
+                call({"read", "/data/user/ana/shield-browser/bloqueio-excecoes"});
+                check(gone && out.find('.') == std::string::npos, "the last switch off: the site leaves the list, which says so in the middle");
                 event("back", -1, "");
                 event("back", -1, "");
                 event("back", -1, "");
