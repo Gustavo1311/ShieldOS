@@ -6,3 +6,4 @@ FW - OUTGOING FIREWALL
   sudo fw remove host      deletes the rule
   sudo fw default allow|deny
   sudo fw https-only on|off
+  sudo fw p2p on|off       torrent (always direct, without Tor) for everyone

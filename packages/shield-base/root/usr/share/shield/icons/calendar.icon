@@ -1,0 +1,4 @@
+# Shield OS icon "calendar": the paths of a 24x24 drawing, painted in the color of where it is
+viewport 24
+stroke 2 round round M5,5 h14 a1.5,1.5 0 0,1 1.5,1.5 v12 a1.5,1.5 0 0,1 -1.5,1.5 h-14 a1.5,1.5 0 0,1 -1.5,-1.5 v-12 a1.5,1.5 0 0,1 1.5,-1.5 M3.5,10 h17 M8,3 v4 M16,3 v4
+fill M7,13 h3 v3 h-3 z

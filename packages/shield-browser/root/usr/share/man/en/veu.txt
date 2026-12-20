@@ -100,6 +100,17 @@ SETTINGS
                       see the downloaded files, only that folder, in
                       the app Files. Download, in the menu, lists the
                       files with their time and size.
+  Torrent             turn on (with the warning), download and upload
+                      limits, maximum connections, upload while
+                      downloading, DHT and open a magnet link.
+
+TORRENT
+  Magnet links and .torrent files download with the torrent command,
+  to the download folder. Download shows the progress: tap to pause or
+  resume; swipe to take it off the list (what was downloaded stays).
+  Torrent is always direct, never through Tor: the other participants
+  see your IP. So it starts off, does not open in anonymous mode and
+  the firewall can forbid it (sudo fw p2p off).
 
 UPDATES
   Veu comes whole in the shield-browser package, signed with the key of
@@ -111,4 +122,4 @@ WHAT IT DOES NOT DO
   address, but what you type on a site goes to it. Downloads only
   when you tap, to ~/Download.
 
-  See also: sxweb, hdownload, fw.
+  See also: sxweb, hdownload, torrent, fw.

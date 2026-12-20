@@ -1,0 +1,1204 @@
+Iniciando…	Starting…
+Sem conexão com a internet. O sistema precisa ser baixado na primeira vez.	No internet connection. The system has to be downloaded the first time.
+Falha ao instalar: %s	Installation failed: %s
+Iniciando serviços…	Starting services…
+O núcleo não iniciou (código %s).	The kernel did not start (code %s).
+Reiniciando…	Restarting…
+Desligando…	Shutting down…
+Apagando tudo…	Erasing everything…
+o limite é 32 MB	the limit is 32 MB
+Não foi possível importar: %s	Could not import: %s
+rootfs.info inválido no APK	invalid rootfs.info in the APK
+redirecionamento inválido	invalid redirect
+arquivo maior que o esperado	file larger than expected
+o arquivo baixado foi recusado porque não é o esperado	the downloaded file was rejected because it is not the expected one
+não foi possível salvar 	could not save 
+Baixando a atualização do sistema…	Downloading the system update…
+Há uma atualização do sistema. Conecte à internet e abra o app de novo.	A system update is available. Connect to the internet and open the app again.
+Atualizando o sistema…	Updating the system…
+Baixando o sistema do GitHub…	Downloading the system from GitHub…
+Instalando o sistema…	Installing the system…
+não foi possível criar 	could not create 
+entrada inválida no zip:	invalid entry in the zip:
+arquivo corrompido:	corrupted file:
+não foi possível atualizar 	could not update 
+não foi possível atualizar as permissões	could not update the permissions
+O código não tem a assinatura esperada. Desinstale o aplicativo em Configurações > Aplicativos e instale de novo.	The code does not have the expected signature. Uninstall the app in Settings > Apps and install it again.
+Esta versão não combina com o sistema. Conecte à internet e abra o Shield App de novo para atualizar.	This version does not match the system. Connect to the internet and open Shield App again to update.
+O aplicativo não pôde ser iniciado: %s	The app could not be started: %s
+Aplicativo recusado	App rejected
+Fechar	Close
+Não foi possível iniciar	Could not start
+Tentar de novo	Try again
+Apagar tudo e reinstalar	Erase everything and reinstall
+Passo %s de %s	Step %s of %s
+Continuar	Continue
+Crie sua conta	Create your account
+Ela administra o sistema. A senha protege a tela de bloqueio e as ações importantes.	It manages the system. The password protects the lock screen and important actions.
+Nome de usuário	Username
+Senha (mínimo 6 caracteres)	Password (at least 6 characters)
+Repita a senha	Repeat the password
+Criar conta	Create account
+Use letras minúsculas sem acento, números, _ ou -, começando por letra.	Use lowercase letters without accents, numbers, _ or -, starting with a letter.
+A senha precisa de pelo menos 6 caracteres.	The password needs at least 6 characters.
+As senhas não conferem.	The passwords do not match.
+Aparência	Appearance
+Você pode mudar isso depois em Configurações.	You can change this later in Settings.
+Tema escuro	Dark theme
+Privacidade	Privacy
+Escolha o que os programas podem usar. Desligado aqui, nenhum consegue.	Choose what programs may use. If it is off here, none of them can.
+Localização	Location
+Sensores	Sensors
+Rede	Network
+Vibração	Vibration
+Começar a usar	Start using
+A barra já tem %s aplicativos. Remova um antes.	The bar already has %s apps. Remove one first.
+Barra: %s	Bar: %s
+Tela inicial	Home screen
+Menu de aplicativos	App menu
+Tela de bloqueio	Lock screen
+Deslize para cima para desbloquear	Swipe up to unlock
+Senha	Password
+Entrar	Sign in
+Verificando…	Checking…
+Senha incorreta	Wrong password
+Buscar aplicativos	Search apps
+Nenhum aplicativo encontrado	No apps found
+Fechar %s	Close %s
+Janela: %s	Window: %s
+Permissão negada	Permission denied
+Não encontrado	Not found
+Já existe	Already exists
+Arquivo grande demais	File too large
+Erro %s	Error %s
+Barra superior	Top bar
+Visão geral	Overview
+Programas	Programs
+Configurações	Settings
+Instalador	Installer
+Remover da barra	Remove from bar
+Adicionar à barra	Add to bar
+Desinstalar	Uninstall
+Remover %s?	Remove %s?
+Seus arquivos não são apagados.	Your files are not deleted.
+Remover	Remove
+Para remover o programa.	To remove the program.
+Programa removido	Program removed
+Cancelar	Cancel
+Instalar %s?	Install %s?
+Este aplicativo é necessário e não está instalado.	This app is required and is not installed.
+Instalar	Install
+Para instalar o aplicativo.	To install the app.
+Este aplicativo não está instalado	This app is not installed
+Localização ligada	Location on
+Cofre aberto	Vault open
+Confirme sua senha	Confirm your password
+Confirmar	Confirm
+Para mudar os interruptores de privacidade.	To change the privacy switches.
+Desligar o Shield OS?	Shut down Shield OS?
+O cofre será trancado.	The vault will be locked.
+Desligar	Shut down
+Reiniciar	Restart
+Apagar tudo?	Erase everything?
+Contas, arquivos, cofre e programas do Shield OS serão perdidos para sempre.	Accounts, files, vault and programs in Shield OS will be lost forever.
+Apagar tudo	Erase everything
+Abrir configurações	Open settings
+Bloquear	Lock
+: ligado	: on
+: desligado	: off
+Voltar	Back
+Nada selecionado	Nothing selected
+Escolha um item na lista ao lado.	Choose an item from the list.
+Azul	Blue
+Turquesa	Teal
+Verde	Green
+Amarelo	Yellow
+Laranja	Orange
+Vermelho	Red
+Rosa	Pink
+Roxo	Purple
+Ardósia	Slate
+Aurora	Aurora
+Oceano	Ocean
+Duna	Dune
+Floresta	Forest
+Cor %s	%s color
+Lendo o pacote…	Reading the package…
+Não é possível instalar	Cannot install
+Assinatura confiável	Trusted signature
+Assinado por uma chave desconhecida	Signed with an unknown key
+Sem assinatura	Not signed
+Versão %s	Version %s
+Versão instalada: %s	Installed version: %s
+O conteúdo não foi alterado	The content was not changed
+O sistema recusa pacotes assim por padrão	The system rejects packages like this by default
+Pede acesso a: %s	Asks for access to: %s
+Nada é liberado sem você ligar em Configurações > Aplicativos	Nothing is allowed until you turn it on in Settings > Apps
+Onde instalar	Where to install
+Escolha a pasta	Choose the folder
+Este programa só funciona na pasta padrão.	This program only works in the default folder.
+Padrão do sistema	System default
+Pasta própria	Its own folder
+Outra pasta…	Another folder…
+Escolher onde	Choose where
+Nova pasta	New folder
+Nome da pasta	Folder name
+Criar	Create
+Pasta acima	Parent folder
+Instalar nesta pasta	Install in this folder
+Para instalar o programa.	To install the program.
+%s foi instalado	%s was installed
+Abrir	Open
+Este programa não tem nada para abrir	This program has nothing to open
+Tema, cor e papel de parede	Theme, color and wallpaper
+Localização, sensores e rede	Location, sensors and network
+Sites que o sistema pode acessar	Sites the system can reach
+Conta	Account
+Senha e bloqueio	Password and lock
+Idioma	Language
+Sobre	About
+Versão, aparelho e restauração	Version, device and reset
+Estilo	Style
+Cor de destaque	Accent color
+Papel de parede	Wallpaper
+GPS e redes próximas	GPS and nearby networks
+Movimento, luz e bússola	Motion, light and compass
+Acesso à internet	Internet access
+Acesso ao aparelho	Device access
+Desligado aqui, nenhum programa consegue usar.	If it is off here, no program can use it.
+Para mudar o firewall.	To change the firewall.
+Liberar site	Allow site
+Exemplo: exemplo.com ou *.exemplo.com	Example: example.com or *.example.com
+Endereço	Address
+Liberar	Allow
+Regras gerais	General rules
+Bloquear por padrão	Block by default
+Só os sites liberados funcionam	Only allowed sites work
+Somente HTTPS	HTTPS only
+Recusa conexões sem criptografia	Rejects unencrypted connections
+Sites	Sites
+Liberado	Allowed
+Bloqueado	Blocked
+Remover %s	Remove %s
+Nenhum site na lista	No sites in the list
+Use + para liberar um.	Use + to allow one.
+Senha atual	Current password
+Nova senha	New password
+Repita a nova senha	Repeat the new password
+Trocar senha	Change password
+Use pelo menos 6 caracteres	Use at least 6 characters
+As senhas não conferem	The passwords do not match
+Senha trocada	Password changed
+Administra este sistema	Manages this system
+Bloquear agora	Lock now
+Vale para a interface, o Terminal e os manuais.	Applies to the interface, the Terminal and the manuals.
+Para mudar o idioma do sistema.	To change the system language.
+Aparelho	Device
+Modelo	Model
+Fabricante	Manufacturer
+Android	Android
+Processador	Processor
+Desligar ou reiniciar	Shut down or restart
+Instalar de um arquivo	Install from a file
+Instalados	Installed
+Disponíveis	Available
+Já vieram com o sistema	Came with the system
+Nenhum programa	No programs
+Use + para instalar um arquivo .spi.	Use + to install a .spi file.
+Não foi possível concluir	Could not finish
+Permissões	Permissions
+O programa só acessa o que você ligar aqui.	The program only reaches what you turn on here.
+Para mudar as permissões.	To change the permissions.
+Permissão concedida	Permission granted
+Permissão retirada	Permission removed
+Calculadora	Calculator
+Expressão inválida	Invalid expression
+Editor de Texto	Text Editor
+Novo documento	New document
+Salvar	Save
+Comece a escrever	Start writing
+Documento	Document
+Este arquivo não é texto	This file is not text
+Salvar como	Save as
+O arquivo fica na sua pasta pessoal.	The file goes to your home folder.
+Nome do arquivo	File name
+Substituir o arquivo?	Replace the file?
+%s já existe.	%s already exists.
+Substituir	Replace
+Não foi possível salvar: %s	Could not save: %s
+Salvo	Saved
+Salvar as alterações?	Save the changes?
+O que não for salvo será perdido.	Anything not saved will be lost.
+Descartar	Discard
+Download	Downloads
+Mídia	Media
+Documentos	Documents
+Arquivos	Files
+Importar do Android	Import from Android
+Suas pastas	Your folders
+Pasta pessoal	Home folder
+Locais	Places
+Cofre	Vault
+Visível quando está aberto	Visible while it is open
+Temporários	Temporary
+Apagados ao desligar	Deleted on shutdown
+Sistema	System
+Adicionar	Add
+Pasta indisponível	Folder unavailable
+Sem acesso	No access
+Pasta vazia	Empty folder
+Use os botões acima para criar pastas ou importar arquivos.	Use the buttons above to create folders or import files.
+Opções de %s	Options for %s
+%s selecionados	%s selected
+Copiar	Copy
+Recortar	Cut
+Compactar	Compress
+Apagar	Delete
+Cancelar seleção	Cancel selection
+%s para colar	%s to paste
+Colar aqui	Paste here
+Não dá para colar uma pasta dentro dela mesma	You cannot paste a folder into itself
+Extrair “%s”?	Extract “%s”?
+O conteúdo vai para uma pasta nova aqui mesmo.	The content goes to a new folder right here.
+Extrair	Extract
+Nenhum aplicativo abre este arquivo	No app opens this file
+Extraindo…	Extracting…
+Extraído em “%s”	Extracted to “%s”
+Apagar “%s”?	Delete “%s”?
+Apagar %s itens?	Delete %s items?
+Não é possível desfazer.	This cannot be undone.
+Nome inválido	Invalid name
+Novo arquivo de texto	New text file
+documento.txt	document.txt
+%s importado	%s imported
+Selecionar	Select
+Renomear	Rename
+Detalhes	Details
+Novo nome	New name
+Já existe um item com esse nome	An item with this name already exists
+Monitor	Monitor
+Recursos	Resources
+Processos	Processes
+Toque para encerrar um processo seu.	Tap to end one of your processes.
+Memória do aparelho	Device memory
+%s de %s	%s of %s
+Armazenamento	Storage
+Bateria	Battery
+, carregando	, charging
+Encerrar %s?	End %s?
+O que não foi salvo nele será perdido.	Anything not saved in it will be lost.
+Encerrar	End
+Opções do terminal	Terminal options
+O terminal não abriu: %s	The terminal did not open: %s
+Colar	Paste
+Selecionar tudo	Select all
+Copiar todo o texto	Copy all text
+Fonte maior	Larger font
+Fonte menor	Smaller font
+Os arquivos estão só na memória. Tranque quando terminar.	The files are only in memory. Lock it when you finish.
+Ver arquivos	View files
+Trancar	Lock up
+Trancando…	Locking…
+Senha do cofre	Vault password
+Criar cofre	Create vault
+Abrindo…	Opening…
+Use pelo menos 8 caracteres	Use at least 8 characters
+Criando…	Creating…
+Cofre trancado	Vault locked
+Guarde arquivos com segurança	Keep files safe
+Só abre neste aparelho e com a sua senha.	It only opens on this device with your password.
+O cofre é cifrado e não abre em outro aparelho. Se esquecer a senha, não há como recuperar.	The vault is encrypted and does not open on another device. If you forget the password, it cannot be recovered.
+Isso leva alguns segundos.	This takes a few seconds.
+Adicionar à tela inicial	Add to home screen
+Remover da tela inicial	Remove from home screen
+Este programa faz parte do sistema.	This program is part of the system.
+Sair da conta %s?	Sign out of %s?
+Os aplicativos abertos serão fechados. O que não foi salvo será perdido.	Open apps will be closed. Unsaved work will be lost.
+Sair	Sign out
+Trocar de conta	Switch account
+Só para administradores	Administrators only
+Entre com uma conta administradora para fazer isso.	Sign in with an administrator account to do this.
+Para apagar tudo.	To erase everything.
+Digital ou rosto	Fingerprint or face
+Desbloquear o Shield OS	Unlock Shield OS
+Usar senha	Use password
+As digitais do celular mudaram. Entre com a senha e ligue a opção de novo.	The phone's fingerprints changed. Sign in with your password and turn the option on again.
+Não reconhecido. Entre com a senha.	Not recognized. Use your password.
+Senha, digital e rosto	Password, fingerprint and face
+Contas	Accounts
+Quem usa este sistema	Who uses this system
+Conta administradora	Administrator account
+Conta comum	Standard account
+Desbloqueio	Unlocking
+Usa as digitais e o rosto já cadastrados no celular. O Cofre e as ações de administrador continuam pedindo a senha.	Uses the fingerprints and face already set up on the phone. The Vault and administrator actions still ask for the password.
+Digital	Fingerprint
+Reconhecimento facial	Face recognition
+Se o celular permitir. Não vale logo depois de ligar o sistema	If the phone allows it. Not available right after the system starts
+Qualquer digital ou rosto cadastrado neste celular poderá abrir esta conta.	Any fingerprint or face set up on this phone will be able to open this account.
+Confirme que é você	Confirm it's you
+Nenhuma digital cadastrada	No fingerprint set up
+Cadastre uma nas configurações do Android e tente de novo.	Set one up in Android settings and try again.
+Desbloqueio ligado	Unlocking turned on
+Nova conta	New account
+Contas comuns usam os aplicativos e os próprios arquivos, mas não mudam o sistema. Para trocar de conta, bloqueie a tela.	Standard accounts use the apps and their own files, but can't change the system. To switch accounts, lock the screen.
+Apagar %s	Delete %s
+Administradora	Administrator
+Pode instalar, remover e mudar o sistema	Can install, remove and change the system
+Para criar a conta.	To create the account.
+Conta criada	Account created
+Apagar a conta %s?	Delete the account %s?
+Todos os arquivos e o cofre dela serão apagados para sempre.	All of its files and its vault will be erased forever.
+Para apagar a conta.	To delete the account.
+Conta apagada	Account deleted
+Importando…	Importing…
+Importando %s arquivos…	Importing %s files…
+Salvo no celular, na pasta Shield OS	Saved to the phone, in the Shield OS folder
+Música	Music
+Anterior	Previous
+Pausar	Pause
+Tocar	Play
+Próxima	Next
+Câmera	Camera
+Microfone	Microphone
+Fotos e vídeos	Photos and videos
+Som dos vídeos	Sound in videos
+Imagem da câmera	Camera image
+Brilho	Brightness
+Temporizador desligado	Timer off
+Temporizador de %s segundos	%s second timer
+Grade	Grid
+Formato e resolução	Format and resolution
+Última foto	Last photo
+Trocar de câmera	Switch camera
+Pausar gravação	Pause recording
+Flash desligado	Flash off
+Flash automático	Auto flash
+Flash ligado	Flash on
+Lanterna	Flashlight
+Continuar gravação	Resume recording
+Tirar foto	Take photo
+Parar gravação	Stop recording
+Gravar vídeo	Record video
+Vídeo	Video
+Foto	Photo
+Câmera desligada	Camera off
+A câmera está desligada na privacidade do Shield OS.	The camera is off in Shield OS privacy settings.
+Sem permissão	No permission
+O Android não liberou a câmera para o Shield App.	Android has not allowed Shield App to use the camera.
+Permitir	Allow
+Nenhuma câmera	No camera
+Este aparelho não tem câmera.	This device has no camera.
+Não foi possível abrir a câmera	Could not open the camera
+A câmera está em uso por outro aplicativo	The camera is in use by another app
+Esta câmera não tem flash	This camera has no flash
+Resolução do vídeo	Video resolution
+Formato da foto	Photo format
+A foto falhou. Tente de novo.	The photo failed. Try again.
+Não foi possível gravar	Could not record
+Gravando sem som: o microfone está desligado	Recording without sound: the microphone is off
+%s arquivos importados	%s files imported
+Galeria	Gallery
+Novo álbum	New album
+Álbuns	Albums
+Tudo	All
+1 item	1 item
+%s itens	%s items
+Nenhuma foto ainda	No photos yet
+Tire uma foto com a Câmera ou importe do Android.	Take a photo with Camera or import from Android.
+Nenhum álbum	No albums
+Crie um álbum com o botão acima.	Create an album with the button above.
+Opções do álbum	Album options
+Renomear álbum	Rename album
+Apagar álbum	Delete album
+Nome do álbum	Album name
+Apagar o álbum “%s”?	Delete the album “%s”?
+%s serão apagados. Não é possível desfazer.	%s will be deleted. This can't be undone.
+Mover para álbum	Move to album
+Copiar para álbum	Copy to album
+Salvar no celular	Save to phone
+Copiado para %s	Copied to %s
+Movido para %s	Moved to %s
+Salvar no celular?	Save to phone?
+Outros aplicativos do Android poderão ver a cópia.	Other Android apps will be able to see the copy.
+Nome	Name
+Formato	Format
+Tamanho	Size
+Resolução	Resolution
+Duração	Duration
+Data	Date
+Pasta	Folder
+gravada no arquivo	stored in the file
+não gravada	not stored
+Informações	Information
+Reproduzir	Play
+%s (não foi possível abrir)	%s (could not open)
+Buscar músicas	Search music
+Músicas	Songs
+Artistas	Artists
+Não foi possível tocar %s	Could not play %s
+Nenhuma música ainda	No music yet
+Nada encontrado	Nothing found
+Importe suas músicas com o botão acima.	Import your music with the button above.
+Desconhecido	Unknown
+1 música	1 song
+%s músicas	%s songs
+Tocando agora	Now playing
+Posição	Position
+Aleatório	Shuffle
+Repetir	Repeat
+Repetir todas	Repeat all
+Repetir esta música	Repeat this song
+Sem repetir	Repeat off
+Nenhum vídeo ainda	No videos yet
+Grave um vídeo com a Câmera ou importe do Android.	Record a video with Camera or import from Android.
+Voltar 10 segundos	Back 10 seconds
+Avançar 10 segundos	Forward 10 seconds
+Velocidade	Speed
+Tela cheia	Full screen
+Não foi possível reproduzir	Could not play
+O celular não reconhece o formato deste vídeo.	The phone does not recognize this video's format.
+localização	location
+Permissão recusada: %s. Abrindo as configurações do celular…	Permission denied: %s. Opening the phone settings…
+câmera	camera
+microfone	microphone
+O aplicativo não abriu	The app did not open
+O arquivo dele foi alterado ou não pode ser executado.	Its file was changed or cannot be run.
+Nova aba	New tab
+O limite é de %s abas	The limit is %s tabs
+Aba %s	Tab %s
+Fechar aba %s	Close tab %s
+Instalando %s…	Installing %s…
+restante: %s s	%s s left
+restante: %s min	%s min left
+Sim	Yes
+Não	No
+Marca	Brand
+Nome do produto	Product name
+Nome interno	Internal name
+Placa	Board
+Tipo	Type
+Celular	Phone
+Versão do modem	Modem version
+Ligado há	On for
+%s min	%s min
+%s h %s min	%s h %s min
+Rosto	Face
+Íris	Iris
+Versão	Version
+Compilação	Build
+Data da compilação	Build date
+Núcleo	Kernel
+Idioma do Android	Android language
+Fuso horário	Time zone
+Segurança	Security
+Correção de segurança	Security patch
+Bloqueio de tela	Screen lock
+Biometria	Biometrics
+Chip de segurança dedicado	Dedicated security chip
+Inicialização verificada	Verified boot
+Opções do desenvolvedor	Developer options
+Depuração USB	USB debugging
+Núcleos	Cores
+Arquiteturas	Architectures
+%s núcleos	%s cores
+Maior textura	Largest texture
+Memória	Memory
+Total	Total
+Em uso	In use
+Livre	Free
+Memória virtual	Virtual memory
+Tamanho da página	Page size
+Tamanho aproximado	Approximate size
+Densidade	Density
+Taxa de atualização	Refresh rate
+Taxas possíveis	Possible rates
+Cores ampliadas	Wide colors
+Tamanho da fonte	Font size
+Carga	Charge
+Estado	State
+Carregando	Charging
+Cheia	Full
+Usando a bateria	On battery
+Energia	Power
+Tomada	Wall charger
+Sem fio	Wireless
+Saúde	Health
+Boa	Good
+Quente demais	Too hot
+Esgotada	Worn out
+Fria demais	Too cold
+Tensão alta demais	Voltage too high
+Temperatura	Temperature
+Tensão	Voltage
+Tecnologia	Technology
+Capacidade estimada	Estimated capacity
+Corrente	Current
+Ciclos de carga	Charge cycles
+Conexão	Connection
+Sem conexão	Not connected
+Rede móvel	Mobile network
+Cabo	Cable
+Outra	Other
+Dados limitados	Metered
+Endereços IP deste aparelho	IP addresses of this device
+Roteador	Router
+DNS privado	Private DNS
+Velocidade estimada para baixar	Estimated download speed
+Velocidade estimada para enviar	Estimated upload speed
+Operadora	Carrier
+Chip	SIM
+País	Country
+Modo avião	Airplane mode
+Câmeras	Cameras
+Câmera %s	Camera %s
+Externa	External
+Frontal	Front
+Traseira	Back
+Abertura	Aperture
+Distância focal	Focal length
+Tamanho do sensor	Sensor size
+Zoom máximo	Maximum zoom
+Estabilização óptica	Optical stabilization
+Foto RAW	RAW photo
+Posição do sensor	Sensor position
+Controle pelos aplicativos	Control by apps
+Básico	Basic
+Limitado	Limited
+Completo	Full
+Infravermelho	Infrared
+Áudio de baixa latência	Low latency audio
+Sensores: %s	Sensors: %s
+Este aparelho	This device
+Estes dados só aparecem aqui. Nada é gravado nem enviado.	This data only appears here. Nothing is stored or sent.
+Android e segurança	Android and security
+Modelo, núcleos e frequências	Model, cores and frequencies
+Gráficos	Graphics
+Chip gráfico, OpenGL e Vulkan	Graphics chip, OpenGL and Vulkan
+Memória e armazenamento	Memory and storage
+Total, em uso e livre	Total, in use and free
+Tela	Screen
+Resolução, taxa de atualização e cores	Resolution, refresh rate and colors
+Carga, saúde e temperatura	Charge, health and temperature
+Conexão, endereços e operadora	Connection, addresses and carrier
+Resolução, lentes e recursos	Resolution, lenses and features
+Sensores e recursos	Sensors and features
+NFC, Bluetooth, GPS e outros	NFC, Bluetooth, GPS and others
+Lente %s	Lens %s
+O aparelho não deixa usar esta lente	The device does not let apps use this lens
+Modo retrato	Portrait mode
+Som	Sound
+Sistema mudo	System muted
+Sistema com som	System sound on
+Captura de tela	Screenshot
+Captura salva na Galeria	Screenshot saved in the Gallery
+Comandos	Commands
+Brilho automático	Automatic brightness
+Mover “%s” para a lixeira?	Move “%s” to the trash?
+Mover %s itens para a lixeira?	Move %s items to the trash?
+Você pode restaurar pela Lixeira. Depois de 30 dias é apagado.	You can restore it from the Trash. After 30 days it is deleted.
+Arquivos do cofre são apagados direto, para não saírem da criptografia. Não é possível desfazer.	Files of the vault are deleted right away, so they never leave the encryption. This cannot be undone.
+Mover para a lixeira	Move to the trash
+Movido para a lixeira	Moved to the trash
+Apagado	Deleted
+Lixeira	Trash
+A lixeira está vazia	The trash is empty
+O que você apagar fica aqui por 30 dias.	What you delete stays here for 30 days.
+Esvaziar lixeira	Empty trash
+Esvaziar a lixeira?	Empty the trash?
+%s serão apagados para sempre. Não é possível desfazer.	%s will be deleted forever. This cannot be undone.
+Esvaziar	Empty
+Lixeira esvaziada	Trash emptied
+Toque em um item para restaurar ou apagar para sempre.	Tap an item to restore it or delete it forever.
+De %s	From %s
+apagado em 1 dia	deleted in 1 day
+apagado em %s dias	deleted in %s days
+Restaurar	Restore
+Apagar para sempre	Delete forever
+Restaurado	Restored
+Apagar “%s” para sempre?	Delete “%s” forever?
+Aplicativos	Apps
+Instalar, desinstalar, permissões e informações	Install, uninstall, permissions and information
+Mostrar aplicativos do sistema	Show system apps
+Instalado por você	Installed by you
+Nenhum aplicativo instalado	No apps installed
+Ligue a opção acima para ver os do sistema.	Turn on the option above to see the system ones.
+Pacote	Package
+Aplicativo do sistema	System app
+Faz parte do Shield App e não pode ser removido.	It is part of Shield App and cannot be removed.
+Remover pede a senha de administrador.	Removing it asks for the administrator password.
+Apagar dados	Delete data
+Apagar os dados de %s?	Delete the data of %s?
+O que o aplicativo guardou é apagado. Não é possível desfazer.	What the app saved is deleted. This cannot be undone.
+Dados apagados	Data deleted
+Apagados há menos de 30 dias	Deleted less than 30 days ago
+Assistir	Watch
+Lembretes	Reminders
+Lembrete do Calendário	Calendar reminder
+assinatura inválida	invalid signature
+versão diferente do sistema	version different from the system
+Modo de segurança	Safe mode
+A interface do sistema não abriu.	The system interface did not open.
+Reinstalar	Reinstall
+Abertos	Open
+Parte do sistema com problema	Part of the system with a problem
+Não abriu, e o sistema está usando a versão simples:\n%s	It did not open, and the system is using the simple version:\n%s
+Agora não	Not now
+Sistema reparado	System repaired
+Ainda com problema: %s	Still with a problem: %s
+Reinstalando %s…	Reinstalling %s…
+Para reinstalar uma parte do sistema.	To reinstall a part of the system.
+Notificações	Notifications
+Toque e gestos	Touch and gestures
+Linha de baixo, barra de cima e trocar de aplicativo	Bottom line, top bar and switching apps
+Parte do sistema	Part of the system
+Necessário para o sistema: não pode ser removido.	Needed by the system: it cannot be removed.
+Não abriu	Did not open
+Calendário	Calendar
+Hoje	Today
+Ir para data	Go to date
+Dia, mês e ano	Day, month and year
+dd/mm/aaaa	dd/mm/yyyy
+Ir	Go
+Data inválida. Use dd/mm/aaaa	Invalid date. Use dd/mm/yyyy
+Novo evento	New event
+Próximo	Next
+Mês	Month
+Semana	Week
+Dia	Day
+1 evento	1 event
+%s eventos	%s events
+Feriado nacional	National holiday
+Dia inteiro	All day
+Nada neste dia	Nothing on this day
+Toque em + para criar um evento.	Tap + to create an event.
+Sem lembrete	No reminder
+Na hora	At the time
+5 minutos antes	5 minutes before
+15 minutos antes	15 minutes before
+1 hora antes	1 hour before
+1 dia antes	1 day before
+Todo dia	Every day
+Toda semana	Every week
+Todo mês	Every month
+Todo ano	Every year
+Não repete	Does not repeat
+Editar evento	Edit event
+Título	Title
+Local	Place
+Data (dd/mm/aaaa)	Date (dd/mm/yyyy)
+Início (hh:mm)	Start (hh:mm)
+Fim (hh:mm)	End (hh:mm)
+Repetição	Repeat
+Lembrete	Reminder
+Observações	Notes
+Escreva um título	Write a title
+Hora inválida. Use hh:mm	Invalid time. Use hh:mm
+Evento criado	Event created
+Evento salvo	Event saved
+Apagar evento	Delete event
+Todas as repetições são apagadas.	All the repetitions are deleted.
+Evento apagado	Event deleted
+Muitas tentativas. Espere %s segundos.	Too many tries. Wait %s seconds.
+Baixa	Low
+Média	Medium
+Alta	High
+Linha de baixo	Bottom line
+Toque ou deslize para cima para ver os aplicativos abertos.	Tap or swipe up to see the open apps.
+Sensibilidade	Sensitivity
+Deslizar para os lados troca de aplicativo	Swiping sideways switches app
+Barra de cima	Top bar
+Toque ou puxe para baixo para abrir o painel.	Tap or pull down to open the panel.
+Toque duplo para bloquear	Double tap to lock
+O painel abre com um toque só, um pouco depois	The panel opens with a single tap, a moment later
+Confraternização Universal	New Year's Day
+Tiradentes	Tiradentes
+Dia do Trabalho	Labour Day
+Independência do Brasil	Independence of Brazil
+Nossa Senhora Aparecida	Our Lady of Aparecida
+Finados	All Souls' Day
+Proclamação da República	Proclamation of the Republic
+Dia da Consciência Negra	Black Consciousness Day
+Natal	Christmas
+Carnaval	Carnival
+Sexta-feira Santa	Good Friday
+Corpus Christi	Corpus Christi
+endereço de atualização inválido	invalid update address
+Atualização cancelada	Update cancelled
+O Android não instalou a atualização: %s	Android did not install the update: %s
+Notificações: %s	Notifications: %s
+Notificação: %s	Notification: %s
+Não perturbe e o que cada aplicativo pode avisar	Do not disturb and what each app may show
+Conexão, acesso dos aplicativos, uso de dados e firewall	Connection, app access, data usage and firewall
+Localização, câmera e sensores	Location, camera and sensors
+Atualizações	Updates
+Novas versões do sistema e dos aplicativos	New versions of the system and the apps
+Idioma e região	Language and region
+, fuso horário e formato da hora	, time zone and hour format
+Conexão do celular	Phone connection
+Detalhes da conexão	Connection details
+Endereços, roteador, DNS e operadora	Addresses, router, DNS and carrier
+Desligada, nenhum programa do Shield OS acessa a internet.	When off, no Shield OS program can reach the internet.
+Ligada	On
+Desligada	Off
+Acesso por aplicativo	Access by app
+Quais programas podem usar a internet	Which programs may use the internet
+Uso de dados	Data usage
+Quanto cada programa baixou	How much each program downloaded
+Ligue o Wi‑Fi ou os dados móveis do celular.	Turn on the Wi‑Fi or the mobile data of the phone.
+Dados móveis	Mobile data
+Com acesso à internet	Internet access
+Sem acesso à internet	No internet access
+Só aparecem os programas que pedem a internet. Os que vieram com o sistema baixam pelo Shield OS e seguem o interruptor de rede.	Only programs that ask for the internet show up. The ones that came with the system download through Shield OS and follow the network switch.
+Internet liberada para %s	Internet allowed for %s
+Internet bloqueada para %s	Internet blocked for %s
+Nenhum programa pede a internet	No program asks for the internet
+Total: %s	Total: %s
+Contado pelo Shield OS desde o último zerar. O Shield App em si (atualizações do aplicativo) não entra.	Counted by Shield OS since the last reset. Shield App itself (updates of the app) is not included.
+Sistema e Terminal	System and Terminal
+Nada baixado ainda	Nothing downloaded yet
+Zerar contagem	Reset count
+Para zerar a contagem.	To reset the count.
+Limpar tudo	Clear all
+Dispensar %s	Dismiss %s
+As notificações não abriram	Notifications did not open
+Reinstale esta parte do sistema.	Reinstall this part of the system.
+Não perturbe	Do not disturb
+Os avisos não aparecem na tela: ficam só na lista do painel	Notices do not show up on the screen: they stay only in the list of the panel
+Desligado, o aplicativo não consegue avisar nada.	When off, the app cannot notify anything.
+Histórico	History
+Nenhuma notificação	No notifications
+1 notificação no painel	1 notification in the panel
+%s notificações no painel	%s notifications in the panel
+Limpar histórico	Clear history
+Histórico apagado	History cleared
+Automático	Automatic
+24 horas	24 hours
+12 horas (AM/PM)	12 hours (AM/PM)
+Domingo	Sunday
+Segunda-feira	Monday
+Região	Region
+Valem para o aparelho todo, até na tela de bloqueio.	They apply to the whole device, even the lock screen.
+Automático (do celular): %s	Automatic (from the phone): %s
+Formato da hora	Hour format
+Primeiro dia da semana	First day of the week
+Buscar cidade	Search city
+Exemplo: Lisboa, Tokyo, New York	Example: Lisbon, Tokyo, New York
+Cidade	City
+Buscar	Search
+Automático (do celular)	Automatic (from the phone)
+Brasil	Brazil
+Outros lugares	Other places
+Resultados para “%s”	Results for “%s”
+Nenhuma cidade encontrada	No city found
+Fuso automático	Automatic time zone
+Fuso: %s	Time zone: %s
+Não foi possível baixar a lista. Confira a internet.	Could not download the list. Check the internet.
+Atualizações disponíveis	Updates available
+1 atualização pronta para instalar	1 update ready to install
+%s atualizações prontas para instalar	%s updates ready to install
+Instalando as atualizações…	Installing the updates…
+Para instalar as atualizações.	To install the updates.
+Atualizado. Reinicie o Shield OS para usar as partes novas do sistema.	Updated. Restart Shield OS to use the new parts of the system.
+Atualizações instaladas	Updates installed
+Baixando o Shield App build-%s…	Downloading Shield App build-%s…
+A rede está desligada ou o firewall bloqueia o GitHub.	The network is off or the firewall blocks GitHub.
+Não foi possível baixar: %s	Could not download: %s
+Centro de atualização	Update center
+As atualizações não abriram	Updates did not open
+Procurando…	Searching…
+Ainda não procurou	Not searched yet
+Última procura: %s	Last search: %s
+Shield App build-%s	Shield App build-%s
+Não foi possível procurar	Could not search
+Procurar atualizações	Check for updates
+Aplicativo novo: o Android pede para você confirmar	New app: Android asks you to confirm
+precisa do Shield App %s	needs Shield App %s
+Atualizar	Update
+Atualizar tudo	Update all
+Tudo atualizado	Everything up to date
+O sistema e os aplicativos estão nas versões mais novas.	The system and the apps are on the newest versions.
+Últimas atualizações	Latest updates
+Instalado: versão %s	Installed: version %s
+Atualizado: %s → %s	Updated: %s → %s
+Removido: versão %s	Removed: version %s
+Sistema atualizado: %s → %s	System updated: %s → %s
+Nenhuma atualização ainda	No updates yet
+Procurar ao iniciar e todo dia	Check at startup and every day
+Mostra as novidades quando há versão nova. Só instala quando você pedir.	Shows what is new when there is a new version. Only installs when you ask.
+Automático: %s	Automatic: %s
+agora	now
+Reinstalado: versão %s	Reinstalled: version %s
+Feriados	Holidays
+Feriado nacional · %s	National holiday · %s
+Buscar país	Search country
+Exemplo: Portugal, Japão, Argentina	Example: Portugal, Japan, Argentina
+Região do aparelho desconhecida	Region of the device unknown
+Não mostrar feriados	Do not show holidays
+Países	Countries
+Nenhum país encontrado	No country found
+Sem feriados para %s	No holidays for %s
+Os feriados do Calendário seguem o país.	The holidays of the Calendar follow the country.
+Pen drive	USB drive
+Dispositivos USB	USB devices
+Pen drives, teclado, mouse e controles	USB drives, keyboard, mouse and gamepads
+Tirar foto noturna	Take night photo
+Noite	Night
+Pouca luz: toque em Noite	Low light: tap Night
+Fique parado…	Hold still…
+Pen drive  ·  %s livres	USB drive  ·  %s free
+Nenhum pen drive conectado	No USB drive connected
+Pen drives	USB drives
+Sem acesso ao pen drive. Permita quando o Android perguntar.	No access to the USB drive. Allow it when Android asks.
+Pen drive indisponível	USB drive unavailable
+Ele foi removido ou o Android tirou o acesso.	It was removed or Android took the access away.
+Copiar para %s	Copy to %s
+Copiar para a pasta pessoal	Copy to the home folder
+Pastas não podem ser enviadas: compacte antes	Folders cannot be sent: compress them first
+Enviando para %s…	Sending to %s…
+Enviado para %s	Sent to %s
+Enviar para o pen drive	Send to the USB drive
+Teclado	Keyboard
+Mouse	Mouse
+Controle	Gamepad
+Áudio	Audio
+Impressora	Printer
+Adaptador de rede	Network adapter
+Dispositivo USB	USB device
+Conectados	Connected
+Toque para ver os detalhes.	Tap to see the details.
+Nenhum dispositivo conectado	No device connected
+Ligue com um cabo ou adaptador USB OTG.	Plug it in with a cable or a USB OTG adapter.
+Tipo: %s	Type: %s
+Fabricante: %s	Manufacturer: %s
+Produto: %s	Product: %s
+Pen drives e HDs	USB drives and disks
+Para remover com segurança, use a notificação ou as configurações de armazenamento do Android antes de tirar o cabo.	To remove it safely, use the notification or the storage settings of Android before unplugging.
+Nenhum pen drive	No USB drive
+Conecte um pen drive ou HD externo.	Plug in a USB drive or an external disk.
+%s livres de %s	%s free of %s
+Pronto para usar	Ready to use
+Avisar ao conectar	Tell when connected
+Notificação quando um dispositivo chega ou sai	A notification when a device comes or goes
+Atalhos de teclado e mouse	Keyboard and mouse shortcuts
+Para usar com teclado e mouse USB ou Bluetooth	For USB or Bluetooth keyboards and mice
+Volta para a janela anterior	Goes back to the previous window
+Fecha a janela	Closes the window
+Tecla Super	Super key
+Abre e fecha os aplicativos	Opens and closes the apps
+Abre o Terminal	Opens the Terminal
+Bloqueia a tela	Locks the screen
+Copia, recorta e cola	Copies, cuts and pastes
+Seleciona tudo	Selects everything
+Manda para a Lixeira	Sends to the Trash
+Renomeia	Renames
+Em qualquer lugar	Anywhere
+Em Arquivos	In Files
+Botão direito	Right button
+Abre o menu do item, como tocar e segurar	Opens the menu of the item, like touching and holding
+Rodinha	Wheel
+Rola as listas e as páginas	Scrolls lists and pages
+%s conectado	%s connected
+%s desconectado	%s disconnected
+%s removido	%s removed
+Dispositivo de armazenamento conectado	Storage device connected
+%s: o Android não conseguiu abrir este formato	%s: Android could not open this format
+Dispositivo de armazenamento removido	Storage device removed
+USB: 1 dispositivo	USB: 1 device
+USB: %s dispositivos	USB: %s devices
+Instalar programas do repositório	Install programs from the repository
+Pen drive conectado	USB drive connected
+%s: toque para abrir em Arquivos	%s: tap to open in Files
+Pen drive removido	USB drive removed
+Captura de tela: abrir na Galeria	Screenshot: open in Gallery
+Tamanho do texto	Text size
+Assim fica o texto dos aplicativos.	This is how the text of the apps looks.
+Pequeno	Small
+Padrão	Default
+Grande	Large
+Muito grande	Very large
+Enorme	Huge
+Tamanho do texto: %s	Text size: %s
+escolhido	chosen
+Tema, tamanho do texto, cor e papel de parede	Theme, text size, color and wallpaper
+Novidades da build-%s	What is new in build-%s
+Novidades	What is new
+Aplicativos e partes do sistema	Apps and system parts
+O Shield App build-%s está pronto para instalar.	Shield App build-%s is ready to install.
+Atualização disponível	Update available
+Atualizar agora	Update now
+Mais tarde	Later
+Ignorar esta versão	Skip this version
+A rede do Shield OS está desligada (Configurações > Rede).	Shield OS network is off (Settings > Network).
+O firewall bloqueia %s.	The firewall blocks %s.
+A internet está bloqueada para este aplicativo (Configurações > Rede > Acesso por aplicativo).	Internet is blocked for this app (Settings > Network > Access by app).
+Partição %s  ·  %s	Partition %s  ·  %s
+Shield OS (local)	Shield OS (local)
+O Gmail pede uma senha de app: em myaccount.google.com ative a verificação em duas etapas e crie uma em Segurança > Senhas de app. Use essa senha aqui, não a do Google.	Gmail asks for an app password: at myaccount.google.com turn on 2-Step Verification and create one in Security > App passwords. Use that password here, not your Google one.
+O Yahoo pede uma senha de app: em Segurança da conta, escolha Gerar senha de app.	Yahoo asks for an app password: in Account security, choose Generate app password.
+O iCloud pede uma senha de app: em account.apple.com, Entrar e segurança > Senhas de app. O usuário é o seu email do iCloud.	iCloud asks for an app password: at account.apple.com, Sign-In and Security > App-Specific Passwords. The user is your iCloud email.
+Não foi possível guardar a senha com segurança.	The password could not be kept safely.
+Email	Email
+Ajustes	Settings
+Caixas	Mailboxes
+Escrever	Compose
+Todas as caixas de entrada	All inboxes
+Busca: %s	Search: %s
+Toque para limpar	Tap to clear
+Nenhum email	No email
+Adicione uma conta de email em Ajustes, ou escreva para outra conta deste sistema (nome@shield).	Add an email account in Settings, or write to another account of this system (name@shield).
+Para: %s	To: %s
+(sem assunto)	(no subject)
+Marcar como não lido	Mark as unread
+Abrir e marcar como lido	Open and mark as read
+Rascunhos	Drafts
+Emails que você começou a escrever	Emails you started writing
+Buscar emails	Search emails
+Procura nos emails guardados de todas as caixas de entrada.	Searches the kept emails of all inboxes.
+Procura nesta caixa, também no servidor.	Searches this mailbox, on the server too.
+Nome, endereço ou assunto	Name, address or subject
+Não foi possível abrir	Could not open
+Encaminhar	Forward
+Responder	Reply
+Mais	More
+Responder a todos	Reply all
+De: %s	From: %s
+Cópia: %s	Cc: %s
+1 anexo	1 attachment
+%s anexos	%s attachments
+Salvar em Download	Save to Download
+Mostrado como texto: imagens e conteúdo de fora não são carregados.	Shown as text: images and outside content are not loaded.
+Email apagado	Email deleted
+Email movido para a Lixeira	Email moved to Trash
+Não foi possível abrir o anexo	Could not open the attachment
+Salve em Download para usar em outro lugar.	Save it to Download to use it elsewhere.
+Salvo em %s	Saved to %s
+Não foi possível salvar o anexo	Could not save the attachment
+Para	To
+Cópia (opcional)	Cc (optional)
+Assunto	Subject
+Escreva o email	Write the email
+Em %s, %s escreveu:	On %s, %s wrote:
+Mensagem encaminhada	Forwarded message
+Data: %s	Date: %s
+Assunto: %s	Subject: %s
+local	local
+Enviar de	Send from
+toque para tirar	tap to remove
+Anexar	Attach
+Enviar	Send
+Escreva para quem vai o email.	Write who the email is for.
+Os anexos passam de 20 MB: muitos servidores recusam.	The attachments are over 20 MB: many servers refuse them.
+Enviando…	Sending…
+Email enviado	Email sent
+Email não enviado	Email not sent
+Guardar o rascunho?	Keep the draft?
+Você pode continuar depois em Caixas > Rascunhos.	You can continue later in Mailboxes > Drafts.
+Guardar	Keep
+Rascunho guardado	Draft kept
+Continuar escrevendo	Keep writing
+Nenhum rascunho	No drafts
+Ao sair de um email sem enviar, você pode guardá-lo aqui.	When you leave an email without sending, you can keep it here.
+sem destinatário	no recipient
+Anexar arquivo	Attach file
+Arquivo grande demais para email (mais de 20 MB).	File too large for email (over 20 MB).
+Não foi possível ler o arquivo	Could not read the file
+Ajustes do Email	Email settings
+Email entre as contas deste sistema	Email between the accounts of this system
+Adicionar conta	Add account
+Gmail, Yahoo, iCloud ou outro provedor	Gmail, Yahoo, iCloud or another provider
+Opções	Options
+Assinatura	Signature
+Nenhuma	None
+Vai no fim de cada email novo.	Goes at the end of each new email.
+Seu nome	Your name
+A cada 5 minutos	Every 5 minutes
+A cada 15 minutos	Every 15 minutes
+A cada 30 minutos	Every 30 minutes
+A cada hora	Every hour
+Nunca	Never
+Procurar emails novos	Check for new emails
+As contas locais procuram a cada minuto. Os avisos podem ser desligados em Configurações > Notificações.	Local accounts check every minute. Notices can be turned off in Settings > Notifications.
+Outlook não é aceito	Outlook is not supported
+A Microsoft só deixa entrar pelo login do navegador (OAuth), que o Shield OS não tem. Use outro provedor.	Microsoft only allows signing in through the browser login (OAuth), which Shield OS does not have. Use another provider.
+Outro provedor	Other provider
+Editar	Edit
+Remover conta	Remove account
+Os emails guardados neste aparelho são apagados. No servidor, nada muda.	The emails kept on this device are erased. Nothing changes on the server.
+Endereço de email	Email address
+Senha (deixe em branco para manter)	Password (leave blank to keep it)
+Senha de app	App password
+Usuário (se for diferente do email)	User (if different from the email)
+Servidor IMAP	IMAP server
+Porta IMAP	IMAP port
+Servidor SMTP	SMTP server
+Porta SMTP	SMTP port
+Servidores	Servers
+Portas 993 e 465 usam TLS; 143 e 587 usam STARTTLS. Conexões sem criptografia não são aceitas.	Ports 993 and 465 use TLS; 143 and 587 use STARTTLS. Unencrypted connections are not accepted.
+A senha fica cifrada neste aparelho com uma chave do Android, e só vai para o servidor da conta.	The password is encrypted on this device with an Android key, and only goes to the account's server.
+Escreva um endereço de email válido.	Enter a valid email address.
+Escreva a senha.	Enter the password.
+Preencha os servidores e as portas.	Fill in the servers and the ports.
+Conferindo…	Checking…
+Conta %s pronta	Account %s ready
+Não foi possível entrar	Could not sign in
+%s emails novos	%s new emails
+De %s e outros	From %s and others
+Email de %s	Email from %s
+Entrada	Inbox
+Enviados	Sent
+Spam	Spam
+Arquivo	Archive
+Conexão sem criptografia não é permitida.	Unencrypted connection is not allowed.
+Usuário ou senha recusados pelo servidor. Confira a senha de app.	User or password refused by the server. Check the app password.
+Servidor não encontrado. Confira o endereço e a internet.	Server not found. Check the address and the internet.
+O servidor demorou demais para responder.	The server took too long to answer.
+Não foi possível conectar ao servidor.	Could not connect to the server.
+Conexão segura recusada: o certificado do servidor não é válido.	Secure connection refused: the server certificate is not valid.
+O email não está mais aqui.	The email is no longer here.
+Endereço inválido: %s	Invalid address: %s
+A conta local só envia para contas deste sistema (nome@shield).	The local account only sends to accounts of this system (name@shield).
+Sem formato	No format
+Sem tabela de partições	No partition table
+Discos	Disks
+Novo disco	New disk
+Discos virtuais	Virtual disks
+Guardados dentro do Shield OS. As partições guardam arquivos de verdade e podem ser montadas.	Kept inside Shield OS. The partitions keep real files and can be mounted.
+Nenhum disco	No disks
+Toque em + para criar um	Tap + to create one
+1 partição	1 partition
+%s partições	%s partitions
+O Android não deixa os aplicativos particionarem pen drives. Aqui eles aparecem só para consulta.	Android does not let apps partition pen drives. Here they are shown only to look at.
+Tamanho desconhecido	Unknown size
+Não foi possível	Not possible
+Novo disco virtual	New virtual disk
+Um nome curto, com letras, números, - ou _.	A short name, with letters, numbers, - or _.
+Outro tamanho…	Other size…
+Tamanho do disco	Disk size
+Exemplos: 100M, 2G, 1.5G	Examples: 100M, 2G, 1.5G
+Para criar um disco.	To create a disk.
+Nova partição	New partition
+Opções do disco	Disk options
+Nova tabela GPT	New GPT table
+Nova tabela MBR (DOS)	New MBR (DOS) table
+Mudar o tamanho do disco	Change the disk size
+Apagar o disco	Delete the disk
+Agora: %s. Para diminuir, as partições precisam caber.	Now: %s. To shrink it, the partitions must fit.
+Mudar	Change
+Para mudar o tamanho do disco.	To change the disk size.
+Apagar %s?	Delete %s?
+O disco e todos os arquivos das partições serão apagados para sempre.	The disk and all the files of its partitions will be erased forever.
+Para apagar o disco.	To delete the disk.
+Para criar a tabela de partições.	To create the partition table.
+Criar uma tabela nova?	Create a new table?
+Todas as partições de %s e os arquivos delas serão apagados.	All the partitions of %s and their files will be erased.
+Apagar e criar	Erase and create
+Crie uma tabela para poder fazer partições. GPT serve para quase tudo.	Create a table to be able to make partitions. GPT works for almost everything.
+Criar tabela GPT	Create GPT table
+Criar tabela MBR (DOS)	Create MBR (DOS) table
+Partições	Partitions
+Toque numa partição para montar, formatar, mudar o tamanho ou apagar.	Tap a partition to mount, format, resize or delete it.
+montada em %s	mounted at %s
+%s usados	%s used
+Partição %s	Partition %s
+Espaço livre	Free space
+toque para criar uma partição	tap to create a partition
+Disco cheio	Disk full
+Tabela %s  ·  %s	Table %s  ·  %s
+Mapa do disco	Disk map
+Abrir em Arquivos	Open in Files
+Desmontar	Unmount
+Para desmontar a partição.	To unmount the partition.
+%s desmontada	%s unmounted
+Montar	Mount
+Formatar	Format
+Mudar o tamanho	Resize
+Nome da partição	Partition name
+Para renomear a partição.	To rename the partition.
+Formato: %s	Format: %s
+Tamanho: %s	Size: %s
+Começa em: %s	Starts at: %s
+Rótulo: %s	Label: %s
+Montada em: %s	Mounted at: %s
+A partição e todos os arquivos dela serão apagados para sempre.	The partition and all its files will be erased forever.
+Para apagar a partição.	To delete the partition.
+Montar /dev/%s	Mount /dev/%s
+A pasta onde os arquivos da partição vão aparecer.	The folder where the files of the partition will show up.
+Para montar a partição.	To mount the partition.
+Para você poder gravar na partição.	So you can write to the partition.
+/dev/%s montada em %s	/dev/%s mounted at %s
+Formatar /dev/%s	Format /dev/%s
+ext4 (Linux, com permissões)	ext4 (Linux, with permissions)
+FAT32 (pen drives, sem permissões)	FAT32 (pen drives, no permissions)
+Rótulo	Label
+Até 11 letras, sem acentos.	Up to 11 letters, no accents.
+Até 16 letras, sem acentos.	Up to 16 letters, no accents.
+Para formatar a partição.	To format the partition.
+/dev/%s formatada	/dev/%s formatted
+Formatar /dev/%s?	Format /dev/%s?
+Todos os arquivos da partição serão apagados.	All the files of the partition will be erased.
+Mudar o tamanho de /dev/%s	Resize /dev/%s
+Para diminuir, os arquivos precisam caber.	To shrink it, the files must fit.
+Para mudar o tamanho da partição.	To resize the partition.
+Não há espaço livre no disco	There is no free space on the disk
+A tabela MBR aceita no máximo 4 partições	The MBR table accepts at most 4 partitions
+Espaço livre: %s	Free space: %s
+Para criar a partição.	To create the partition.
+Partição /dev/%s criada	Partition /dev/%s created
+Tamanho em MiB	Size in MiB
+Sem formatar	Unformatted
+Opcional. Aparece em Arquivos e no lsblk.	Optional. Shows up in Files and in lsblk.
+O Shield OS fala direto com o dispositivo USB para particionar e formatar, sem o Android.	Shield OS talks to the USB device directly to partition and format it, without Android.
+Com o Android  ·  toque para gerenciar	With Android  ·  tap to manage
+Abertos pelo Android	Opened by Android
+Para ver e copiar os arquivos.	To see and copy the files.
+Ejetar	Eject
+Gerenciar %s?	Manage %s?
+O Shield OS vai usar o dispositivo direto pelo USB. Enquanto isso o Android deixa de mostrar os arquivos dele; ao terminar, toque em Ejetar e conecte de novo.	Shield OS will use the device directly over USB. Meanwhile Android stops showing its files; when you are done, tap Eject and plug it in again.
+Gerenciar	Manage
+Para usar o pen drive.	To use the pen drive.
+Para ejetar o pen drive.	To eject the pen drive.
+%s ejetado	%s ejected
+Pode remover o dispositivo. Para o Android abrir os arquivos, desconecte e conecte de novo.	You can remove the device. For Android to open the files, unplug it and plug it in again.
+Com o Android	With Android
+Para particionar ou formatar, o Shield OS usa o dispositivo direto pelo USB. Enquanto isso o Android deixa de mostrar os arquivos dele.	To partition or format, Shield OS uses the device directly over USB. Meanwhile Android stops showing its files.
+Gerenciar partições	Manage partitions
+O dispositivo inteiro está formatado em %s, sem partições. Uma tabela nova apaga tudo.	The whole device is formatted as %s, without partitions. A new table erases everything.
+Toque numa partição para formatar, renomear ou apagar.	Tap a partition to format, rename or delete it.
+Ao terminar, ejete e conecte de novo para o Android abrir os arquivos.	When you are done, eject and plug it in again for Android to open the files.
+Formatar em FAT32	Format as FAT32
+FAT32 (lido por todos os sistemas)	FAT32 (read by every system)
+Ferramentas de linha de comando	Command-line tools
+Programas usados pelo Terminal.	Programs used by the Terminal.
+Disponíveis para instalar	Available to install
+Vieram com o sistema e foram removidos, ou estão no repositório.	Came with the system and were removed, or are in the repository.
+Imagem do programa	Program picture
+Desmontar e ejetar?	Unmount and eject?
+Feche os arquivos abertos do pen drive antes. As partições montadas serão desmontadas.	Close the open files of the pen drive first. The mounted partitions will be unmounted.
+Monte uma partição FAT para abrir os arquivos no Shield OS. Ao terminar, ejete antes de remover.	Mount a FAT partition to open its files in Shield OS. When done, eject before removing it.
+Pen drive %s  ·  %s	Pen drive %s  ·  %s
+Página da web	Web page
+Já há 8 abas abertas. Feche uma para abrir outra.	There are already 8 open tabs. Close one to open another.
+Abas	Tabs
+Mais opções	More options
+Fechar todas as abas	Close all tabs
+Fechar todas as abas anônimas?	Close all anonymous tabs?
+Fechar todas as abas?	Close all tabs?
+Fechar todas	Close all
+Abas anônimas	Anonymous tabs
+Nenhuma aba anônima. Abas anônimas usam sempre o Tor e não gravam histórico.	No anonymous tabs. Anonymous tabs always use Tor and write no history.
+Nenhuma aba.	No tabs.
+Fechar aba	Close tab
+Aba	Tab
+o pacote ainda não está instalado	the package is not installed yet
+assinatura inválida	invalid signature
+arquivo danificado	damaged file
+não terminou de iniciar	it did not finish starting
+não combina com este app	it does not fit this app
+Núcleo	Kernel
+Um núcleo novo foi instalado. Ele vale depois de reiniciar.	A new kernel was installed. It applies after restarting.
+Do pacote shield-kernel	From the package shield-kernel
+Cópia de reserva do app	Backup copy in the app
+Em uso porque: %s	In use because: %s
+Reiniciar para usar o núcleo novo	Restart to use the new kernel
+Interface do pacote shield-shell	Interface from the package shield-shell
+Interface: cópia de reserva do app	Interface: backup copy in the app

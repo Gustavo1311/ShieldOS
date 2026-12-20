@@ -1,0 +1,9 @@
+name=app-settings
+version=1.0.@BUILD@
+title=Configurações
+author=Shield OS Team
+license=MIT
+description=Ajustes do sistema, contas, aplicativos e segurança. O app guarda uma cópia, usada se este pacote faltar
+relocatable=no
+title.en=Settings
+description.en=System settings, accounts, apps and security. The app keeps a copy, used if this package is missing

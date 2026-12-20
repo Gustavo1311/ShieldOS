@@ -324,6 +324,40 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         ksession_root_end(saved);
         return r;
     }
+    if (op == "base") {
+        // base i18n | icons: the translations and icons of the interface (package shield-base, and any package
+        // that brings its own), read by the app instead of the copies inside the APK. Needed before login.
+        bool icons = arg(1) == "icons";
+        if (!icons && arg(1) != "i18n") return -EINVAL;
+        std::string dir = icons ? "/usr/share/shield/icons" : "/usr/share/shield/i18n", ext = icons ? ".icon" : ".tsv";
+        void *saved = ksession_root_begin();
+        std::vector<std::string> names;
+        std::vector<kdirent_t> ents;
+        u::list_dir(dir, ents);
+        for (auto &e : ents) {
+            std::string n = e.name;
+            if (e.type == KT_REG && n.size() > ext.size() && u::ends_with(n, ext)) names.push_back(n);
+        }
+        std::sort(names.begin(), names.end());  // en.tsv first, then what each package adds over it
+        if (!icons && std::find(names.begin(), names.end(), "en.tsv") != names.end()) {
+            names.erase(std::find(names.begin(), names.end(), "en.tsv"));
+            names.insert(names.begin(), "en.tsv");
+        }
+        size_t total = 0;
+        for (auto &n : names) {
+            std::string text;
+            if (u::read_file(dir + "/" + n, text) < 0 || text.size() > 512 * 1024 || (total += text.size()) > 8u * 1024 * 1024) continue;
+            if (icons) {
+                field(out, n.substr(0, n.size() - ext.size()));
+                field(out, text);
+            } else {
+                out += text;
+                if (!text.empty() && text.back() != '\n') out += '\n';
+            }
+        }
+        ksession_root_end(saved);
+        return 0;
+    }
     if (op == "login") return login(arg(1), arg(2));
     if (op == "biologin") return arg(2).empty() ? -EACCES : login(arg(1), "", arg(2));
 
