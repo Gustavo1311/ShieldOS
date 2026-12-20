@@ -1241,7 +1241,7 @@ int cmd_torrent(int argc, char **argv) {
             u::out("tamanho: %s\npeças: %u de %s\n", u::human_size(e.m.total).c_str(), e.m.count, u::human_size(e.m.piece_len).c_str());
             for (auto &f : e.m.files) u::out("  %s (%s)\n", f.path.c_str(), u::human_size(f.length).c_str());
         } else {
-            u::out(u::tr("os arquivos são conhecidos quando os participantes enviam os dados do torrent\n"));
+            u::out("%s", u::tr("os arquivos são conhecidos quando os participantes enviam os dados do torrent\n"));
         }
         for (auto &t : e.m.trackers) u::out("rastreador: %s\n", t.c_str());
         return 0;
@@ -1273,6 +1273,6 @@ int cmd_torrent(int argc, char **argv) {
     }
     u::out("torrent: %s\n", e.m.name.c_str());
     int r = e.run();
-    u::out(r == 0 ? u::tr("torrent: concluído\n") : u::tr("torrent: parado\n"));
+    u::out("%s", r == 0 ? u::tr("torrent: concluído\n") : u::tr("torrent: parado\n"));
     return r;
 }
