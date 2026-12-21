@@ -5,8 +5,11 @@ VEU - THE BROWSER OF SHIELD OS
   Open it from the Veu app or with: sxweb
 
 WHAT IT DOES
-  Tor by default      sites do not see your IP address; each site
-                      uses a different path in Tor. Opens .onion.
+  Tor                 off at first: sites see your IP address. Turn
+                      it on in Settings > Tor network > Turn on Tor:
+                      sites no longer see your IP, each one uses a
+                      different path and .onion addresses open.
+                      Anonymous tabs always use Tor.
   No trail            no cache and no cookies on disk. History,
                       favorites and shortcuts stay only on this
                       device, in /data/user/<you>/shield-browser.
@@ -37,17 +40,16 @@ SCREEN
                       (Enter opens it). On a page, the star at the
                       start of the bar saves it to the favorites and
                       the button at the end reloads it. Under it only
-                      a risk shows up: direct connection or a page
-                      that is not encrypted.
+                      a risk shows up: a page that is not encrypted.
   Suggestions         tapping the bar shows the favorites and the
-                      history on a gray background, with the icon of
+                      history, with the icon of
                       the site, its name, address and time; what you
                       type filters the list.
-  Home                a white page with shortcuts to Instagram,
+  Home                a page with shortcuts to Instagram,
                       Facebook and DuckDuckGo, and up to four of your
-                      own with the + button. Each shortcut shows the
-                      icon of its site; the icon of one of yours is
-                      fetched through Tor when you save it.
+                      own with the + button, which asks the name and
+                      the link in the center. Each shortcut shows the
+                      icon of its site, fetched when you save it.
   Bottom bar          Back, Forward, Home (the home page), Menu and
                       the tab manager. The menu opens right above
                       the bar.
@@ -56,8 +58,8 @@ TABS
   Tab manager         a preview of each page, with X to close it; the
                       floating + button opens a new tab, and the
                       three dots button, at the top, closes them all.
-  Anonymous tabs      always through Tor, without the direct
-                      connection, and they write no history. Dark bars.
+  Anonymous tabs      always through Tor, even with Turn on Tor off,
+                      and they write no history. Always dark.
 
 MENU
   Favorites           add the page, see and remove them.
@@ -74,16 +76,18 @@ SETTINGS
   Menus by category; each one opens its screen (the search bar is
   only on the home page and on sites; the other screens have Back and
   their name at the top, in big letters).
-  General             desktop mode and always load images.
+  General             theme (light, with black text; dark, gray with
+                      white text; or the same as the system), desktop
+                      mode and always load images.
   Search              the search engine (DuckDuckGo, Startpage,
                       Mojeek or Brave Search, each with its icon),
-                      search suggestions (asked to the engine through
-                      Tor; off at first) and history and favorites
+                      search suggestions (asked to the engine; off
+                      at first) and history and favorites
                       suggestions.
   Privacy             at the top, the security level (Not secure,
                       Secure, Very secure: Tor, the blocker and
                       JavaScript count); site permissions; cookies;
-                      secure DNS (on the direct connection, names by DNS
+                      secure DNS (with Tor off, names by DNS
                       over HTTPS); HTTPS-only mode (a site without HTTPS
                       does not open); fingerprint; Enable JavaScript;
                       allow screenshots (tabs, anonymous tabs or both);
@@ -93,8 +97,12 @@ SETTINGS
                       (anonymous tabs are not counted); block ads that
                       open another tab; allowed sites; your blocks;
                       cookie notices.
-  Tor network         status, direct connection, exit country,
-                      bridges and reconnect.
+  Tor network         Turn on Tor; on, it connects at once and shows
+                      status, reconnect, exit country and bridges. A
+                      notification that stays in the panel says if it
+                      is connecting or connected. If Tor fails, pages
+                      do not open: Veu never goes to the direct
+                      connection by itself.
   Downloads           save without asking, the download folder
                       (chosen in the app Files, inside your home) and
                       see the downloaded files, only that folder, in

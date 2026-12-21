@@ -72,13 +72,20 @@ final class ScriptApp extends ShellApp {
     //    of an "entry", "text" loose texts, besides the older head, bar, foot, sheet, sheettext, ring, on, off and
     //    their "...icon"); "status" the color of the status bar of the system; "capture=1" lets the screen be captured;
     //    the action "launch <app> [argument]" opens an installed app
-    static final int UI_LEVEL = 9;
+    // 10: "theme=light|dark" in "style": the whole window (and its menus and questions) in that theme, whatever the
+    //    one of the system; more keys: "window", "card", "fg", "dim" and "paper" (behind a web page); "form": a
+    //    question in the center with fields; "pin": a notification that stays while the program shows it
+    static final int UI_LEVEL = 10;
     /** The element of events that belong to no element: programs made before them ignore it. */
     private static final String NOWHERE = "0:-1";
     private int sent;
     private final Map<Integer, Bitmap> pictures = new HashMap<>();  // pictures of web pages (Véu), sent once
     /** The look the program asked for in its last frame ("style"): what it leaves out keeps the look of the theme. */
     private final Map<String, Integer> style = new HashMap<>();
+    private Boolean skin;       // the theme the program picked (true: dark), or null for the one of the system
+    private boolean built;      // the theme the views on the screen were made with
+    private boolean wearing;    // Theme.dark holds the theme of this window right now,
+    private boolean system;     // and this was the one of the system
     private boolean hold;  // the program wants "hold" when an icon is touched and held
     private boolean capture;  // the program lets the screen be captured while its window is in front
     private FrameLayout sheetCard;
@@ -111,8 +118,33 @@ final class ScriptApp extends ShellApp {
     @Override
     protected boolean splits() { return false; }
 
+    /** Runs r with the colors of the theme the program picked. Theme is shared: the one of the system comes back. */
+    private void skinned(Runnable r) {
+        if (wearing || skin == null) {
+            r.run();
+            return;
+        }
+        system = Theme.dark;
+        wearing = true;
+        Theme.dark = skin;
+        try {
+            r.run();
+        } finally {
+            Theme.dark = system;
+            wearing = false;
+        }
+    }
+
+    private int fg() { return look("fg", Theme.fg()); }
+
+    private int dim() { return look("dim", Theme.dim()); }
+
     @Override
-    public void start() {
+    public void start() { skinned(this::build); }
+
+    private void build() {
+        built = Theme.dark;
+        menuKey = "";
         page = page(name);
         root = new Item("root");
         root.box = Ui.column(c);
@@ -144,7 +176,7 @@ final class ScriptApp extends ShellApp {
         all.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
         all.addView(foot.box, new LinearLayout.LayoutParams(-1, -2));
         push(page.body(all));
-        if (shown != null) draw(shown, false);
+        if (shown != null) paint(shown, false);
         if (opened) {  // drawn again, maybe because the theme changed: the program picks its look again
             ui();
             return;
@@ -182,7 +214,7 @@ final class ScriptApp extends ShellApp {
     }
 
     /** What the window understands, and the theme of the phone, for the program to pick its look. */
-    private void ui() { send("ui", NOWHERE, UI_LEVEL + " " + (Theme.dark ? "dark" : "light")); }
+    private void ui() { send("ui", NOWHERE, UI_LEVEL + " " + ((wearing ? system : Theme.dark) ? "dark" : "light")); }
 
     /** A color of the look the program picked, or the one of the theme. */
     private int look(String key, int theme) {
@@ -222,6 +254,17 @@ final class ScriptApp extends ShellApp {
     /** frame, last event seen by the program, title, open screens, notice; then type, id, text and extra of each element. */
     private void draw(String[] f, boolean fresh) {
         shown = f;
+        Boolean want = null;
+        for (int i = 5; i + 3 < f.length; i += 4)
+            if (f[i].equals("style")) want = f[i + 2].contains("theme=dark") ? Boolean.TRUE : f[i + 2].contains("theme=light") ? Boolean.FALSE : null;
+        skin = want;
+        if (built != (skin == null ? Theme.dark : skin)) restyle();  // every view again, in the other theme
+        List<String> actions = new ArrayList<>();
+        skinned(() -> actions.addAll(paint(f, fresh)));
+        for (String a : actions) act(a);  // may open other apps: with the theme of the system
+    }
+
+    private List<String> paint(String[] f, boolean fresh) {
         page.title(f[2], null);
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
         if (fresh && !f[4].isEmpty()) shell.toast(f[4]);
@@ -240,7 +283,7 @@ final class ScriptApp extends ShellApp {
         style.clear();
         hold = false;
         capture = false;
-        String menu = null, menuDesc = "", fabIcon = null, fabDesc = "", fabId = "", dockId = null, dockText = "";
+        String menu = null, menuDesc = "", fabIcon = null, fabDesc = "", fabId = "", dockId = null, dockText = "", pin = null;
         List<String> actions = new ArrayList<>();
         for (int i = 5; i + 3 < f.length; i += 4) {
             if (f[i].equals("pageimg")) continue;
@@ -267,6 +310,14 @@ final class ScriptApp extends ShellApp {
             }
             if (f[i].equals("choose")) {  // a menu in the center, asked once: the answer is the number of the option, or -1
                 if (fresh) choose(f[0] + ":" + f[i + 1], f[i + 2], f[i + 3]);
+                continue;
+            }
+            if (f[i].equals("form")) {  // a question with fields in the center, asked once
+                if (fresh) form(f[0] + ":" + f[i + 1], f[i + 2], f[i + 3]);
+                continue;
+            }
+            if (f[i].equals("pin")) {
+                pin = f[i + 2];
                 continue;
             }
             if (f[i].equals("dock")) {  // a button fixed at the bottom, centered
@@ -319,11 +370,14 @@ final class ScriptApp extends ShellApp {
         titleMenu(menu, menuDesc);
         floating(fabId, fabIcon, fabDesc);
         docked(dockId, dockText);
-        for (String a : actions) act(a);
+        page.root.setBackgroundColor(look("window", Theme.window()));
+        Shell.Window me = myWindow();
+        if (me != null) shell.pin(this, me.entry.id, pin);
         if (got.length() > 0)
             for (Item x : root.kids)
                 if (x.type.equals("page"))
                     for (String id : got.toString().split(",")) ((PageView) x.view).arrived(Integer.parseInt(id));
+        return actions;
     }
 
     private boolean picture(String id, String size, String data) {
@@ -352,7 +406,7 @@ final class ScriptApp extends ShellApp {
     private void paper(int kind) {
         paperKind = kind;
         boolean on = kind == 1;
-        scroll.setBackgroundColor(on ? 0xFFFFFFFF : kind == 2 ? gray() : 0);
+        scroll.setBackgroundColor(on ? look("paper", 0xFFFFFFFF) : kind == 2 ? gray() : 0);
         if (on) column.setPadding(0, 0, 0, 0);
         else column.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), Ui.dp(28));
         ViewGroup.LayoutParams lp = root.box.getLayoutParams();
@@ -421,7 +475,7 @@ final class ScriptApp extends ShellApp {
             middle.addView(sheetLayer, new FrameLayout.LayoutParams(-1, -1));
         }
         update(sheet, now, ack);
-        sheetCard.setBackground(Ui.round(look("sheet", Theme.card()), 28));
+        sheetCard.setBackground(Ui.round(look("sheet", look("card", Theme.card())), 28));
         if (style.containsKey("sheettext")) tintSheet(sheet, style.get("sheettext"));
     }
 
@@ -511,7 +565,7 @@ final class ScriptApp extends ShellApp {
 
     /** The bars of anonymous tabs are dark, in any theme. */
     private void paintBars() {
-        int bg = look("head", paperKind == 2 ? gray() : dark ? 0xFF2A2A30 : Theme.window()), fg = look("bar", dark ? 0xFFFFFFFF : Theme.fg());
+        int bg = look("head", paperKind == 2 ? gray() : dark ? 0xFF2A2A30 : Theme.window()), fg = look("bar", dark ? 0xFFFFFFFF : fg());
         head.box.setBackgroundColor(bg);
         foot.box.setBackgroundColor(look("foot", dark ? 0xFF2A2A30 : 0xFFFFFFFF));  // white, unless the program picks
         head.box.setPadding(Ui.dp(12), Ui.dp(6), Ui.dp(12), Ui.dp(5));
@@ -523,14 +577,14 @@ final class ScriptApp extends ShellApp {
             if (x.type.equals("row")) tint(x, fg);
             else if (x.type.equals("pill")) {  // the search bar with its buttons inside
                 // on the gray screen the bar stands out in the color of cards
-                x.box.setBackground(Ui.round(look("pill", dark ? 0xFF3A3A42 : paperKind == 2 ? Theme.card() : Theme.button()), 20));
+                x.box.setBackground(Ui.round(look("pill", dark ? 0xFF3A3A42 : paperKind == 2 ? look("card", Theme.card()) : Theme.button()), 20));
                 tint(x, fg);
             } else if (x.type.equals("input") && parent != root) {  // the search bar: a pill
                 EditText e = (EditText) x.view;
                 boolean inside = parent.type.equals("pill");
                 e.setBackground(inside ? null : Ui.round(dark ? 0xFF3A3A42 : Theme.button(), 20));
                 e.setTextColor(fg);
-                e.setHintTextColor(dark ? 0xFFA8A8B0 : Theme.dim());
+                e.setHintTextColor(dark ? 0xFFA8A8B0 : Theme.dim());  // a hint never looks like something typed
                 e.setTextSize(15);
                 e.setMinHeight(Ui.dp(40));
                 boolean before = inside && parent.kids.indexOf(x) > 0, after = inside && parent.kids.indexOf(x) < parent.kids.size() - 1;
@@ -541,7 +595,7 @@ final class ScriptApp extends ShellApp {
                 if (parent.type.equals("pill")) i.setPadding(Ui.dp(7), Ui.dp(7), Ui.dp(7), Ui.dp(7));  // a 22dp icon inside the field
             }
             else if (x.type.equals("count")) ((CountButton) x.view).color(fg);
-            else if (x.type.equals("text")) ((TextView) x.view).setTextColor(dark ? 0xFFC8C8D0 : Theme.dim());
+            else if (x.type.equals("text")) ((TextView) x.view).setTextColor(look("dim", dark ? 0xFFC8C8D0 : Theme.dim()));
             else if (x.type.equals("title")) ((TextView) x.view).setTextColor(fg);  // the name of the screen: big, like the bar
         }
     }
@@ -561,7 +615,7 @@ final class ScriptApp extends ShellApp {
                 String n = String.valueOf(i);
                 run[i] = () -> send("menu", id, n);
             }
-            shell.menu(desc, options, null, run);
+            skinned(() -> shell.menu(desc, options, null, run));
         });
     }
 
@@ -584,9 +638,9 @@ final class ScriptApp extends ShellApp {
             String[] p = o[i].split("\u001f", 2);
             LinearLayout r = Ui.column(c);
             r.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
-            r.setBackground(Ui.press(Ui.round(Theme.button(), 14), 14, Theme.fg()));
-            r.addView(Ui.bold(Ui.text(c, p[0], 16, Theme.fg())));
-            if (p.length > 1 && !p[1].isEmpty()) r.addView(Ui.text(c, p[1], 13, Theme.dim()), Ui.wide(2));
+            r.setBackground(Ui.press(Ui.round(Theme.button(), 14), 14, fg()));
+            r.addView(Ui.bold(Ui.text(c, p[0], 16, fg())));
+            if (p.length > 1 && !p[1].isEmpty()) r.addView(Ui.text(c, p[1], 13, dim()), Ui.wide(2));
             String n = String.valueOf(i);
             r.setOnClickListener(v -> {
                 if (d[0] != null) d[0].close();
@@ -596,6 +650,44 @@ final class ScriptApp extends ShellApp {
         }
         d[0] = shell.dialog(title, null, list);
         d[0].button(T.t("Cancelar"), Ui.FLAT, () -> send("dialog", id, "-1"));
+    }
+
+    /** A question with fields: title is "title \t button", fields are separated by tabs, each "name \x1f value". The
+     * answer is "form" with the values separated by \x1f, or "dialog" -1 when it was closed. */
+    private void form(String id, String title, String fields) {
+        String[] t = title.split("\t", 2), fs = fields.split("\t", -1);
+        LinearLayout list = Ui.column(c);
+        List<EditText> typed = new ArrayList<>();
+        for (String one : fs) {
+            String[] p = one.split("\u001f", 2);
+            EditText e = Ui.entry(c, p[0], false);
+            e.setTextColor(fg());
+            if (p.length > 1) e.setText(p[1]);
+            e.setSelection(e.length());
+            e.setImeOptions((typed.size() < fs.length - 1 ? EditorInfo.IME_ACTION_NEXT : EditorInfo.IME_ACTION_DONE)
+                    | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            list.addView(e, Ui.wide(typed.isEmpty() ? 0 : 10));
+            typed.add(e);
+        }
+        boolean[] sent = {false};
+        Runnable ok = () -> {
+            StringBuilder b = new StringBuilder();
+            for (EditText e : typed) b.append(b.length() == 0 && e == typed.get(0) ? "" : "\u001f").append(e.getText());
+            sent[0] = true;
+            send("form", id, b.toString());
+        };
+        Shell.Dialog d = shell.dialog(t[0], null, list);
+        d.closed(() -> page.root.post(() -> {
+            if (!sent[0]) send("dialog", id, "-1");
+        }));
+        d.button(t.length > 1 ? t[1] : "OK", Ui.SUGGESTED, ok).button(T.t("Cancelar"), Ui.FLAT, null);
+        typed.get(typed.size() - 1).setOnEditorActionListener((v, action, ev) -> {
+            if (sent[0]) return true;
+            ok.run();
+            d.close();
+            return true;
+        });
+        shell.showKeyboard(typed.get(0));
     }
 
     private void floating(String id, String icon, String desc) {
@@ -656,7 +748,7 @@ final class ScriptApp extends ShellApp {
                             Bitmap b = entryIcon(x.extra);
                             if (b != null) i.setImageBitmap(b);
                             else i.setImageDrawable(null);
-                        } else i.setImageDrawable(x.extra.isEmpty() ? null : icon(x.extra, Theme.fg()));
+                        } else i.setImageDrawable(x.extra.isEmpty() ? null : icon(x.extra, fg()));
                         i.setTag(x.extra);
                     }
                     if (!((TextView) v[1]).getText().toString().equals(x.text)) ((TextView) v[1]).setText(x.text);
@@ -684,7 +776,7 @@ final class ScriptApp extends ShellApp {
                 ImageView i = (ImageView) x.view;
                 boolean ring = i instanceof CircleIcon;
                 String state = x.extra.endsWith(":on") ? "on" : x.extra.endsWith(":off") ? "off" : "ring";
-                int color = ring ? look(state + "icon", 0xFFFFFFFF) : dark ? 0xFFFFFFFF : Theme.fg();
+                int color = ring ? look(state + "icon", 0xFFFFFFFF) : dark ? 0xFFFFFFFF : fg();
                 String key = x.extra + "\0" + color;
                 if (!key.equals(i.getTag())) {  // the same icon is not parsed again every frame
                     i.setImageDrawable(icon(x.extra, color));
@@ -709,25 +801,28 @@ final class ScriptApp extends ShellApp {
             case "choice": fillChoice(x); return;
             case "tile": fillTile(x); return;
             case "canvas": ((Picture) x.view).set(x.text, x.extra); return;
-            case "page": ((PageView) x.view).set(x.text, x.extra); return;
+            case "page":
+                ((PageView) x.view).paper(look("paper", 0xFFFFFFFF));
+                ((PageView) x.view).set(x.text, x.extra);
+                return;
             case "text": {
                 TextView t = (TextView) x.view;
                 boolean center = x.extra.equals("center");  // a message alone on the screen
                 t.setGravity(center ? Gravity.CENTER : Gravity.START);
                 t.setPadding(center ? Ui.dp(20) : 0, center ? Ui.dp(60) : 0, center ? Ui.dp(20) : 0, 0);
-                t.setTextColor(center ? Theme.dim() : look("text", Theme.fg()));
+                t.setTextColor(center ? dim() : look("text", fg()));
                 if (x.parent.equals("grid")) {  // the name under an icon of a grid: centered, the same size in every column
                     t.setGravity(Gravity.CENTER_HORIZONTAL);
                     t.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(12));
                     t.setTextSize(12);
                     t.setMaxLines(2);
                     t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    t.setTextColor(Theme.fg());
+                    t.setTextColor(fg());
                 }
                 if (x.compact) {  // the title of a part of a list
                     t.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(2));
                     t.setTextSize(13);
-                    t.setTextColor(Theme.dim());
+                    t.setTextColor(dim());
                     t.setTypeface(null, android.graphics.Typeface.BOLD);
                 }
                 if (!t.getText().toString().equals(x.text)) t.setText(x.text);
@@ -778,12 +873,12 @@ final class ScriptApp extends ShellApp {
             case "list":  // a card with short rows
                 x.box = Ui.column(c);
                 if (x.extra.equals("gray")) return x.box;  // only says the screen is gray: nothing to see
-                x.box.setBackground(Ui.round(Theme.card(), 14));
+                x.box.setBackground(Ui.round(look("card", Theme.card()), 14));
                 x.box.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
                 Ui.clip(x.box, 14);
                 return x.box;
             case "more":  // ⋮: its options (separated by tabs) open right below it, and the choice goes back as "menu"
-                x.view = Ui.iconButton(c, R.drawable.ic_more, x.text, dark ? 0xFFFFFFFF : Theme.fg(), v -> {
+                x.view = Ui.iconButton(c, R.drawable.ic_more, x.text, dark ? 0xFFFFFFFF : fg(), v -> {
                     shell.hideKeyboard();
                     String[] options = x.extra.split("\t");
                     Runnable[] run = new Runnable[options.length];
@@ -791,7 +886,7 @@ final class ScriptApp extends ShellApp {
                         String n = String.valueOf(i);
                         run[i] = () -> send("menu", x.id, n);
                     }
-                    shell.popup(v, options, run);
+                    skinned(() -> shell.popup(v, options, run));
                 });
                 break;
             case "icon":
@@ -807,7 +902,7 @@ final class ScriptApp extends ShellApp {
                     x.view = ci;
                     break;
                 }
-                x.view = Ui.iconButton(c, R.drawable.ic_package, x.text, dark ? 0xFFFFFFFF : Theme.fg(), v -> {
+                x.view = Ui.iconButton(c, R.drawable.ic_package, x.text, dark ? 0xFFFFFFFF : fg(), v -> {
                     if (x.extra.endsWith(":off")) return;
                     shell.hideKeyboard();
                     send("tap", x.id, "");
@@ -815,7 +910,7 @@ final class ScriptApp extends ShellApp {
                 x.view.setOnLongClickListener(v -> held(x));
                 break;
             case "count":  // how many of something, like the windows of the program; a picture of the window is kept first
-                x.view = new CountButton(c, dark ? 0xFFFFFFFF : Theme.fg());
+                x.view = new CountButton(c, dark ? 0xFFFFFFFF : fg());
                 x.view.setOnClickListener(v -> {
                     shell.hideKeyboard();
                     Shell.Window me = myWindow();
@@ -873,7 +968,7 @@ final class ScriptApp extends ShellApp {
                     return r;
                 }
                 LinearLayout r = Ui.row(c, 0, x.text, null, t, l);
-                r.setBackground(Ui.press(Ui.round(Theme.card(), 12), 12, Theme.fg()));
+                r.setBackground(Ui.press(Ui.round(look("card", Theme.card()), 12), 12, fg()));
                 r.setTag(t);
                 return r;
             }
@@ -887,11 +982,11 @@ final class ScriptApp extends ShellApp {
                     x.view = r;
                     break;
                 }
-                TextView t = Ui.text(c, "", 16, Theme.fg());
+                TextView t = Ui.text(c, "", 16, fg());
                 t.setGravity(Gravity.CENTER_VERTICAL);
                 t.setMinHeight(Ui.dp(52));
                 t.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
-                t.setBackground(Ui.press(Ui.round(Theme.card(), 12), 12, Theme.fg()));
+                t.setBackground(Ui.press(Ui.round(look("card", Theme.card()), 12), 12, fg()));
                 if (!x.id.endsWith(":-1")) t.setOnClickListener(v -> {
                     shell.hideKeyboard();
                     send("tap", x.id, "");
@@ -899,9 +994,9 @@ final class ScriptApp extends ShellApp {
                 x.view = t;
                 break;
             }
-            case "title": x.view = Ui.bold(Ui.text(c, "", 26, Theme.fg())); break;
+            case "title": x.view = Ui.bold(Ui.text(c, "", 26, fg())); break;
             case "error": x.view = Ui.text(c, "", 16, Theme.danger()); break;
-            default: x.view = Ui.text(c, "", 16, Theme.fg());
+            default: x.view = Ui.text(c, "", 16, fg());
         }
         fill(x);
         return x.view;
@@ -921,14 +1016,14 @@ final class ScriptApp extends ShellApp {
         r.addView(i, new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(36)));
         LinearLayout words = Ui.column(c);
         words.setPadding(Ui.dp(14), 0, Ui.dp(10), 0);
-        TextView title = Ui.text(c, "", 15, Theme.fg()), link = Ui.text(c, "", 13, Theme.dim());
+        TextView title = Ui.text(c, "", 15, fg()), link = Ui.text(c, "", 13, dim());
         for (TextView t : new TextView[] {title, link}) {
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(t);
         }
         r.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView when = Ui.text(c, "", 13, Theme.dim());
+        TextView when = Ui.text(c, "", 13, dim());
         r.addView(when);
         r.setOnClickListener(v -> {
             shell.hideKeyboard();
@@ -958,12 +1053,12 @@ final class ScriptApp extends ShellApp {
         String[] t = x.text.split("\t", 2), e = x.extra.split("\t", 2);
         int bg = gray();
         if (!Integer.valueOf(bg).equals(v[4].getTag())) {  // opaque: the red only shows where it moved away
-            v[4].setBackground(Ui.press(Ui.round(bg, 0), 0, Theme.fg()));
+            v[4].setBackground(Ui.press(Ui.round(bg, 0), 0, fg()));
             v[4].setTag(bg);
         }
-        ((TextView) v[1]).setTextColor(look("entrytext", Theme.fg()));
-        ((TextView) v[2]).setTextColor(look("entrydim", Theme.dim()));
-        ((TextView) v[3]).setTextColor(look("entrydim", Theme.dim()));
+        ((TextView) v[1]).setTextColor(look("entrytext", fg()));
+        ((TextView) v[2]).setTextColor(look("entrydim", dim()));
+        ((TextView) v[3]).setTextColor(look("entrydim", dim()));
         ((TextView) v[1]).setText(t[0]);
         ((TextView) v[2]).setText(t.length > 1 ? t[1] : "");
         ((TextView) v[3]).setText(e[0]);
@@ -974,11 +1069,13 @@ final class ScriptApp extends ShellApp {
         if (spec.startsWith("img:")) {
             Bitmap b = entryIcon(spec);
             i.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+            i.setBackground(Ui.round(dark ? 0xFF3A3A42 : 0xFFFFFFFF, 18));  // the pictures of sites expect white behind them
             if (b != null) i.setImageBitmap(b);
             else i.setImageDrawable(null);
         } else {
             i.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));
-            i.setImageDrawable(spec.isEmpty() ? null : icon(spec, Theme.dim()));
+            i.setBackground(Ui.round(look("pill", dark ? 0xFF3A3A42 : 0xFFFFFFFF), 18));  // the globe has the color of the texts
+            i.setImageDrawable(spec.isEmpty() ? null : icon(spec, dim()));
         }
     }
 
@@ -1020,12 +1117,12 @@ final class ScriptApp extends ShellApp {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(Ui.dp(46));
         r.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
-        r.setBackground(Ui.press(null, 0, Theme.fg()));
+        r.setBackground(Ui.press(null, 0, fg()));
         ImageView i = new ImageView(c);
-        if (!iconSpec.isEmpty()) i.setImageDrawable(icon(iconSpec, Theme.fg()));
+        if (!iconSpec.isEmpty()) i.setImageDrawable(icon(iconSpec, fg()));
         i.setTag(iconSpec);
         r.addView(i, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
-        TextView t = Ui.text(c, text, 15, Theme.fg());
+        TextView t = Ui.text(c, text, 15, fg());
         t.setMaxLines(3);  // a long name breaks the line instead of being cut
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(8), Ui.dp(8));
@@ -1242,11 +1339,11 @@ final class ScriptApp extends ShellApp {
         box.removeAllViews();
         for (int k = 0; k < opts.length; k++) {
             boolean on = k == chosen;
-            TextView t = Ui.bold(Ui.text(c, opts[k], 14, on ? 0xFFFFFFFF : Theme.fg()));
+            TextView t = Ui.bold(Ui.text(c, opts[k], 14, on ? 0xFFFFFFFF : fg()));
             t.setGravity(Gravity.CENTER);
             t.setMinHeight(Ui.dp(40));
             t.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            t.setBackground(Ui.press(Ui.round(on ? (darkOne ? 0xFF2A2A30 : Theme.accent) : Theme.button(), 20), 20, Theme.fg()));
+            t.setBackground(Ui.press(Ui.round(on ? (darkOne ? 0xFF2A2A30 : Theme.accent) : Theme.button(), 20), 20, fg()));
             t.setContentDescription(opts[k].replaceAll("\\s+\\d+$", ""));  // without the number at the end
             t.setSelected(on);
             String n = String.valueOf(k);
@@ -1275,7 +1372,7 @@ final class ScriptApp extends ShellApp {
         square.addView(close, new FrameLayout.LayoutParams(Ui.dp(36), Ui.dp(36), Gravity.TOP | Gravity.END) {{ topMargin = Ui.dp(6); rightMargin = Ui.dp(6); }});
         square.setOnClickListener(v -> send("tap", x.id, ""));
         box.addView(square, new LinearLayout.LayoutParams(-1, -2));
-        TextView name = Ui.text(c, "", 13, Theme.fg());
+        TextView name = Ui.text(c, "", 13, fg());
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
@@ -1529,6 +1626,7 @@ final class ScriptApp extends ShellApp {
     @Override
     public void closed() {
         closed = true;
+        shell.pin(this, null, null);
         if (win != 0) Session.call(null, "win_close", win);
     }
 }

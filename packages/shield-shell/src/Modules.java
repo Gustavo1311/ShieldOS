@@ -66,6 +66,8 @@ public final class Modules {
         /** repeat: "", "day", "week", "month" or "year". The same id replaces the previous one. */
         void schedule(String id, long when, String title, String text, String app, String arg, String repeat);
         void cancel(String id);
+        /** A notification that stays in the panel, one for each app, until title is null. */
+        default void pin(String app, String title) {}
         /** Once a minute. */
         void tick();
         /** Someone logged in: reads what was saved for the person. */

@@ -256,6 +256,7 @@ public final class Ui {
         boolean on;
         private float pos;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int off = Theme.dark ? 0xFF56565C : 0xFFC8C8CE;  // of the window it was made for, not of when it is drawn
 
         Toggle(Context c, boolean on) {
             super(c);
@@ -278,7 +279,7 @@ public final class Ui {
         @Override
         protected void onDraw(Canvas c) {
             float h = getHeight(), w = getWidth(), m = dp(3);
-            p.setColor(Theme.mix(Theme.dark ? 0xFF56565C : 0xFFC8C8CE, Theme.accent, pos));
+            p.setColor(Theme.mix(off, Theme.accent, pos));
             c.drawRoundRect(0, 0, w, h, h / 2, h / 2, p);
             p.setColor(Color.WHITE);
             c.drawCircle(h / 2 + pos * (w - h), h / 2, h / 2 - m, p);
@@ -324,6 +325,7 @@ public final class Ui {
 
     /** Level bar (memory, disk, progress). */
     public static final class Level extends View {
+        private final int empty = Theme.button();
         private float value;
         public boolean alert = true;  // red when almost full
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -345,7 +347,7 @@ public final class Ui {
         @Override
         protected void onDraw(Canvas c) {
             float h = getHeight(), w = getWidth();
-            p.setColor(Theme.button());
+            p.setColor(empty);
             c.drawRoundRect(0, 0, w, h, h / 2, h / 2, p);
             p.setColor(alert && value > 0.9f ? 0xFFE62D42 : Theme.accent);
             if (value > 0) c.drawRoundRect(0, 0, Math.max(h, w * Math.min(1, value)), h, h / 2, h / 2, p);

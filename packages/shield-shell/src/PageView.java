@@ -27,6 +27,14 @@ import java.util.Set;
  * and sends back taps. It never runs anything from the page.
  */
 final class PageView extends View {
+    private int paper = 0xFFFFFFFF;
+
+    void paper(int color) {
+        if (paper == color) return;
+        paper = color;
+        invalidate();
+    }
+
     interface Out { void send(String kind, String value); }
 
     private static final int FIRST = 0x20, LAST = 0x24F;
@@ -201,7 +209,7 @@ final class PageView extends View {
     protected void onDraw(Canvas cv) {
         float s = scale();
         if (s <= 0) return;
-        cv.drawColor(Color.WHITE);  // pages assume white paper
+        cv.drawColor(paper);  // pages assume white paper; the ones of the program may say another
         cv.getClipBounds(clip);
         float top = clip.top / s - 4, bottom = clip.bottom / s + 4;
         cv.save();
