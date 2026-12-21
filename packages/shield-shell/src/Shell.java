@@ -181,13 +181,25 @@ public final class Shell extends FrameLayout implements Desk {
     /** Builds the grid with what is installed: apps with a window and package commands. */
     public void refreshApps() { refreshApps(null); }
 
+    /** Safe mode (Shield Boot, /boot/modo): only what came with the system shows up and opens, until restarting. */
+    private boolean safeMode;
+    private final java.util.Set<String> shipped = new java.util.HashSet<>();  // /etc/spi/preinstall and required
+
+    public boolean safeMode() { return safeMode; }
+
     public void refreshApps(Runnable then) {
         // redone here because the language may have changed
         bar.setContentDescription(T.t("Barra superior"));
         handle.setContentDescription(T.t("Visão geral"));
-        loadBase(() -> Session.call(apps -> Session.call(cmds -> Session.call(need -> {
+        loadBase(() -> Session.call(apps -> Session.call(cmds -> Session.call(need -> Session.call(pre -> Session.call(mode -> {
             required.clear();
             for (String l : need.text().split("\n")) if (!l.trim().isEmpty() && !l.trim().startsWith("#")) required.add(l.trim());
+            shipped.clear();
+            shipped.addAll(required);
+            for (String l : pre.text().split("\n")) if (!l.trim().isEmpty() && !l.trim().startsWith("#")) shipped.add(l.trim());
+            boolean wasSafe = safeMode;
+            safeMode = mode.ok() && mode.text().trim().equals("seguranca");
+            if (safeMode && !wasSafe) pinSystem(T.t("Modo de segurança: só o que veio com o sistema. Reinicie para sair."));
             baseEntries();
             for (String[] x : apps.rows(2)) {
                 Function<Shell, ShellApp> reserve = reserveOf(x[0]);
@@ -206,9 +218,11 @@ public final class Shell extends FrameLayout implements Desk {
                 // a part of the system with a module stays out of the menu; an app with one ("hidden=no") shows up
                 a.hidden = "yes".equals(d.get("hidden")) || (a.module != null && !"no".equals(d.get("hidden")));
                 a.opens = d.containsKey("class") || a.make != null;
+                if (safeMode && !shipped.contains(a.pkg)) continue;  // installed by the person: not in safe mode
                 entries.add(a);
             }
             for (String[] x : cmds.rows(3)) {
+                if (safeMode && !shipped.contains(x[2])) continue;
                 Entry a = new Entry("cmd:" + x[0], x[0], R.drawable.ic_terminal, 0xFF2190A4, null, x[1], 100);
                 a.pkg = x[2];
                 a.hidden = true;  // command-line tools only show up in the Terminal
@@ -217,7 +231,7 @@ public final class Shell extends FrameLayout implements Desk {
             entries.sort((p, q) -> p.order != q.order ? p.order - q.order : p.name.compareToIgnoreCase(q.name));
             desk.rebuild();
             if (then != null) then.run();
-        }, "read", "/etc/spi/required"), "commands"), "apps"));
+        }, "read", "/boot/modo"), "read", "/etc/spi/preinstall"), "read", "/etc/spi/required"), "commands"), "apps"));
     }
 
     /** Opens a program that is still being made ("shield-tools run"), replacing its previous window. */
@@ -468,6 +482,21 @@ public final class Shell extends FrameLayout implements Desk {
 
     public void bootError(String text, Runnable retry) { bootScreen().error(text, retry); }
 
+    @Override public void bootLoader(String[] lines, Runnable held) { bootScreen().loader(lines, held); }
+
+    @Override public void bootMenu(Consumer<String> chosen) { bootScreen().bootMenu(chosen); }
+
+    @Override public void bootReset() { confirmReset(); }
+
+    /** The start screen goes away fading, over what comes after it. */
+    private void dropBoot() {
+        BootScreen b = boot;
+        boot = null;
+        if (b == null) return;
+        b.bringToFront();
+        b.animate().alpha(0).setStartDelay(b.left()).setDuration(300).withEndAction(() -> removeView(b)).start();
+    }
+
     /** Public key that signs the apps with a window. */
     public void appKey(String k) { AppLoader.key = k; }
 
@@ -476,6 +505,7 @@ public final class Shell extends FrameLayout implements Desk {
 
     /** Kernel running: waits for the services and decides between creating an account and locking. */
     public void booted() {
+        if (lock == null && !loggedIn && (boot == null || !boot.animating())) bootScreen().animation(false);  // until the lock screen
         Session.call(r -> {
             String[] f = r.text().split("\0");
             if (!f[0].equals("1")) postDelayed(this::booted, 300);
@@ -522,6 +552,7 @@ public final class Shell extends FrameLayout implements Desk {
                     AppLoader.module(this, Modules.NOTIFY, Modules.Notify.class, why, n -> {
                         notify = (Modules.Notify) n;
                         if (n == null) fail(Modules.NOTIFY, why[0]);
+                        else if (systemPin != null) notify.pin("system", systemPin, -1);
                         AppLoader.module(this, Modules.UPDATE, Modules.Update.class, why, u -> {
                             update = (Modules.Update) u;
                             if (u == null) fail(Modules.UPDATE, why[0]);
@@ -612,16 +643,31 @@ public final class Shell extends FrameLayout implements Desk {
 
     private final Map<ShellApp, String[]> pins = new java.util.LinkedHashMap<>();  // window: app and text, the newest last
 
-    /** A notification that stays while a window of the app wants it (text null: no longer). */
-    void pin(ShellApp from, String app, String text) {
+    /** A notification that stays while a window of the app wants it (text null: no longer); percent: how far it is
+     * (0 to 100), or -1. */
+    void pin(ShellApp from, String app, String text, int percent) {
         if (app != null && app.indexOf('#') > 0) app = app.substring(0, app.indexOf('#'));  // a tab: "sxweb#3"
         String[] was = pins.get(from);
-        if (was == null ? text == null : was[1].equals(text)) return;
+        String pct = String.valueOf(percent);
+        if (was == null ? text == null : was[1].equals(text) && was[2].equals(pct)) return;
         pins.remove(from);
-        if (text != null) pins.put(from, new String[] {app, text});
+        if (text != null) pins.put(from, new String[] {app, text, pct});
         String now = null, id = text == null ? was[0] : app;
-        for (String[] p : pins.values()) if (p[0].equals(id)) now = p[1];
-        if (notify != null) notify.pin(id, now);
+        int nowPct = -1;
+        for (String[] p : pins.values())
+            if (p[0].equals(id)) {
+                now = p[1];
+                nowPct = Integer.parseInt(p[2]);
+            }
+        if (notify != null) notify.pin(id, now, nowPct);
+    }
+
+    /** A notification of the system itself that stays until it is given null (the safe mode). */
+    private String systemPin;  // kept for a notification module loaded later
+
+    public void pinSystem(String text) {
+        systemPin = text;
+        if (notify != null) notify.pin("system", text, -1);
     }
 
     /** Notification at a time, while Shield App is open; what came due with it closed shows up when it opens. */
@@ -684,27 +730,113 @@ public final class Shell extends FrameLayout implements Desk {
     public int usbCount() { return Math.max(usbDevices.size(), usbDrives.size()); }
 
     /** Strip at the top for a few seconds; a tap runs tap. */
-    public void banner(String title, String text, Runnable tap) {
-        if (lock != null || boot != null) return;
-        Context c = getContext();
-        LinearLayout b = Ui.column(c);
-        b.setBackground(Ui.press(Ui.round(0xF02E2E32, 18), 18, Color.WHITE));
-        b.setElevation(Ui.dp(10));
-        b.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(12));
-        b.addView(Ui.bold(Ui.text(c, title, 15, Color.WHITE)), Ui.wide(0));
-        if (text != null && !text.isEmpty()) b.addView(Ui.text(c, text, 14, 0xCCFFFFFF), Ui.wide(2));
-        b.setContentDescription(T.t("Notificação: %s", title + (text == null || text.isEmpty() ? "" : ". " + text)));
-        b.setOnClickListener(v -> {
-            removeView(b);
-            if (tap != null) tap.run();
-        });
-        LayoutParams p = new LayoutParams(Math.min(getWidth() - Ui.dp(16), Ui.dp(520)), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        p.topMargin = barHeight + Ui.dp(4);
-        addView(b, p);
-        b.setTranslationY(-Ui.dp(24));
-        b.setAlpha(0);
-        b.animate().translationY(0).alpha(1).setDuration(160).start();
-        b.postDelayed(() -> b.animate().alpha(0).setDuration(200).withEndAction(() -> removeView(b)).start(), 5000);
+    public void banner(String title, String text, Runnable tap) { banner(title, text, -1, 5000, tap); }
+
+    private final List<Banner> banners = new ArrayList<>();
+    private FrameLayout panel;  // the quick settings, while open: no banner over it
+
+    /** A notification at the top of the screen for a few seconds, as on phones: its text and how far it is can change
+     * while it is there; swiped up, or when the panel opens, it goes away (the notification stays in the panel). */
+    public final class Banner {
+        private final LinearLayout box;
+        private final TextView title, text;
+        private final android.widget.ProgressBar bar;
+        private final Runnable fade;
+        private boolean gone;
+
+        private Banner(String t, String x, int pct, Runnable tap) {
+            Context c = getContext();
+            boolean light = !Theme.dark;
+            int fg = light ? 0xFF000000 : Color.WHITE;
+            box = Ui.column(c);
+            box.setBackground(Ui.press(Ui.round(light ? 0xFAFFFFFF : 0xF02E2E32, 18), 18, fg));
+            box.setElevation(Ui.dp(10));
+            box.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(12));
+            title = Ui.bold(Ui.text(c, "", 15, fg));
+            box.addView(title, Ui.wide(0));
+            text = Ui.text(c, "", 14, light ? 0x99000000 : 0xCCFFFFFF);
+            box.addView(text, Ui.wide(2));
+            bar = new android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme.accent));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(light ? 0x22000000 : 0x33FFFFFF));
+            box.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(6)) {{ topMargin = Ui.dp(8); }});
+            set(t, x, pct);
+            box.setOnClickListener(v -> {
+                close();
+                if (tap != null) tap.run();
+            });
+            float[] down = {0};
+            box.setOnTouchListener((v, e) -> {  // up: it goes away
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        down[0] = e.getRawY();
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        float dy = Math.min(0, e.getRawY() - down[0]);
+                        v.setTranslationY(dy);
+                        return dy < -Ui.dp(8);
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (v.getTranslationY() < -Ui.dp(32)) {
+                            close();
+                            return true;
+                        }
+                        boolean moved = v.getTranslationY() < -Ui.dp(8);
+                        v.animate().translationY(0).setDuration(120).start();
+                        return moved;
+                    default:
+                        return false;
+                }
+            });
+            fade = this::close;
+            LayoutParams p = new LayoutParams(Math.min(getWidth() - Ui.dp(16), Ui.dp(520)), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            p.topMargin = barHeight + Ui.dp(4);
+            addView(box, p);
+            box.setTranslationY(-Ui.dp(24));
+            box.setAlpha(0);
+            box.animate().translationY(0).alpha(1).setDuration(160).start();
+            banners.add(this);
+        }
+
+        /** New text; pct 0 to 99 shows a bar, anything else hides it. */
+        public void set(String t, String x, int pct) {
+            if (gone) return;
+            title.setText(t);
+            text.setText(x == null ? "" : x);
+            text.setVisibility(x == null || x.isEmpty() ? GONE : VISIBLE);
+            bar.setVisibility(pct >= 0 && pct < 100 ? VISIBLE : GONE);
+            if (pct >= 0 && pct < 100) bar.setProgress(pct);
+            box.setContentDescription(T.t("Notificação: %s", t + (x == null || x.isEmpty() ? "" : ". " + x)));
+        }
+
+        /** Goes away by itself after ms (0: only when closed). */
+        public void closeIn(long ms) {
+            box.removeCallbacks(fade);
+            if (ms > 0) box.postDelayed(fade, ms);
+        }
+
+        public boolean open() { return !gone; }
+
+        public void close() {
+            if (gone) return;
+            gone = true;
+            banners.remove(this);
+            box.removeCallbacks(fade);
+            box.animate().translationY(-box.getHeight() - Ui.dp(24)).alpha(0).setDuration(180).withEndAction(() -> removeView(box)).start();
+        }
+    }
+
+    /** A banner (null when it cannot be shown: locked, starting, or with the panel open). ms 0: stays until closed. */
+    public Banner banner(String title, String text, int pct, long ms, Runnable tap) {
+        if (lock != null || boot != null || panel != null || getWidth() == 0) return null;
+        Banner b = new Banner(title, text, pct, tap);
+        b.closeIn(ms);
+        return b;
+    }
+
+    private void closeBanners() {
+        for (Banner b : new ArrayList<>(banners)) b.close();
     }
 
     /** The app is on the screen right now. */
@@ -782,9 +914,10 @@ public final class Shell extends FrameLayout implements Desk {
 
     void showLock(String who) {
         user = who;
-        if (boot != null) removeView(boot);
-        boot = null;
-        if (lock != null) return;
+        if (lock != null) {
+            dropBoot();
+            return;
+        }
         dismissAll();
         hideKeyboard();
         lock = null;
@@ -798,6 +931,7 @@ public final class Shell extends FrameLayout implements Desk {
         }
         if (lock == null) lock = new SafeLock(this, who);
         addView(lock.view(), new LayoutParams(-1, -1));
+        dropBoot();  // over the lock screen, fading
         // the content is invisible (and inaccessible) while locked
         windowHost.setVisibility(GONE);
         desk.view().setVisibility(GONE);
@@ -816,9 +950,8 @@ public final class Shell extends FrameLayout implements Desk {
         user = who;
         boolean first = !loggedIn;
         loggedIn = true;
-        if (boot != null) removeView(boot);
+        dropBoot();
         if (lock != null) removeView(lock.view());
-        boot = null;
         lock = null;
         handle.setVisibility(VISIBLE);
         showClock();
@@ -968,6 +1101,10 @@ public final class Shell extends FrameLayout implements Desk {
 
     public void launch(Entry e, Object arg) {
         hideKeyboard();
+        if (safeMode && e.pkg != null && !shipped.contains(e.pkg) && !e.id.startsWith("cmd:")) {
+            toast(T.t("Modo de segurança: só o que veio com o sistema abre. Reinicie para sair."));
+            return;
+        }
         if (e.command != null) {
             launch("terminal", e.command);
             return;
@@ -1528,21 +1665,27 @@ public final class Shell extends FrameLayout implements Desk {
             if (lock != null || !overlays.isEmpty()) return;
             Context c = getContext();
             FrameLayout layer = overlay(0x40000000);
+            closeBanners();  // as on phones: what was at the top is now in the list
+            panel = layer;
+            layer.setTag((Runnable) () -> {
+                if (panel == layer) panel = null;
+            });
+            int ink = panelInk();
             Ui.Clamp card = new Ui.Clamp(c, 100000);
-            card.setBackground(Ui.round(0xFF36363A, 26));
+            card.setBackground(Ui.round(Theme.dark ? 0xFF36363A : 0xFFFFFFFF, 26));
             card.setElevation(Ui.dp(12));
             card.setClickable(true);
             card.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(16));
             LinearLayout top = new LinearLayout(c);
             top.setGravity(Gravity.CENTER_VERTICAL);
-            TextView who = Ui.bold(Ui.text(c, user + (battery.length() > 0 ? "  ·  " + battery.getText() : ""), 15, Color.WHITE));
+            TextView who = Ui.bold(Ui.text(c, user + (battery.length() > 0 ? "  ·  " + battery.getText() : ""), 15, ink));
             top.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
-            top.addView(Ui.iconButton(c, R.drawable.ic_settings, T.t("Abrir configurações"), Color.WHITE, v -> {
+            top.addView(Ui.iconButton(c, R.drawable.ic_settings, T.t("Abrir configurações"), ink, v -> {
                 dismiss(layer);
                 launch("settings", null);
             }));
-            top.addView(Ui.iconButton(c, R.drawable.ic_lock, T.t("Bloquear"), Color.WHITE, v -> lock()));
-            top.addView(Ui.iconButton(c, R.drawable.ic_power, T.t("Desligar"), Color.WHITE, v -> {
+            top.addView(Ui.iconButton(c, R.drawable.ic_lock, T.t("Bloquear"), ink, v -> lock()));
+            top.addView(Ui.iconButton(c, R.drawable.ic_power, T.t("Desligar"), ink, v -> {
                 dismiss(layer);
                 confirmPower();
             }));
@@ -1607,17 +1750,19 @@ public final class Shell extends FrameLayout implements Desk {
     private View brightnessRow(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setGravity(Gravity.CENTER_VERTICAL);
-        l.addView(Ui.icon(c, R.drawable.ic_sun, Color.WHITE, 20));
+        int ink = panelInk();
+        l.addView(Ui.icon(c, R.drawable.ic_sun, ink, 20));
         SeekBar s = new SeekBar(c);
         s.setContentDescription(T.t("Brilho"));
         s.setMax(100);
         float now = Theme.brightness;
         if (now < 0) now = android.provider.Settings.System.getInt(c.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f;
         s.setProgress(Math.round(now * 100));
-        TextView auto = Ui.bold(Ui.text(c, "A", 15, Color.WHITE));
+        TextView auto = Ui.bold(Ui.text(c, "A", 15, ink));
         auto.setGravity(Gravity.CENTER);
         Runnable paint = () -> {
-            auto.setBackground(Ui.press(Ui.round(Theme.autoBrightness ? Theme.accent : 0x1FFFFFFF, 20), 20, Color.WHITE));
+            auto.setTextColor(Theme.autoBrightness ? Color.WHITE : ink);
+            auto.setBackground(Ui.press(Ui.round(Theme.autoBrightness ? Theme.accent : Theme.button(), 20), 20, ink));
             auto.setContentDescription(T.t("Brilho automático") + (Theme.autoBrightness ? T.t(": ligado") : T.t(": desligado")));
         };
         paint.run();
@@ -1817,13 +1962,17 @@ public final class Shell extends FrameLayout implements Desk {
         });
     }
 
+    /** The texts and icons of the panel: white on its dark gray, black on white with the light theme. */
+    public static int panelInk() { return Theme.dark ? Color.WHITE : 0xFF000000; }
+
     private View quickTile(Context c, int icon, String name, boolean on, Runnable tap) {
         LinearLayout l = new LinearLayout(c);
         l.setGravity(Gravity.CENTER_VERTICAL);
         l.setPadding(Ui.dp(16), 0, Ui.dp(10), 0);
-        l.setBackground(Ui.press(Ui.round(on ? Theme.accent : 0x1FFFFFFF, 28), 28, Color.WHITE));
-        l.addView(Ui.icon(c, icon, Color.WHITE, 20));
-        TextView t = Ui.bold(Ui.text(c, name, 14, Color.WHITE));
+        int ink = on ? Color.WHITE : panelInk();
+        l.setBackground(Ui.press(Ui.round(on ? Theme.accent : Theme.button(), 28), 28, ink));
+        l.addView(Ui.icon(c, icon, ink, 20));
+        TextView t = Ui.bold(Ui.text(c, name, 14, ink));
         t.setPadding(Ui.dp(10), 0, 0, 0);
         t.setSingleLine(true);
         l.addView(t);

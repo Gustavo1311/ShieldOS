@@ -425,6 +425,7 @@ public final class SettingsApp extends ShellApp {
             case "danificado": return T.t("arquivo danificado");
             case "falhou": return T.t("não terminou de iniciar");
             case "incompativel": return T.t("não combina com este app");
+            case "escolhido": return T.t("escolhido no menu");  // Shield Boot > Núcleo de reserva
             default: return code;
         }
     }

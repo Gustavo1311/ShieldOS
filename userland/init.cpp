@@ -6,6 +6,7 @@ extern "C" {
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
+#include <map>
 
 static int wait_child(int pid) {
     int st = 0, r;
@@ -13,6 +14,35 @@ static int wait_child(int pid) {
         if (sys_interrupted()) return 128 + K_SIGTERM;
     }
     return r < 0 ? r : st;
+}
+
+// Safe mode (Shield Boot writes /boot/modo): only what came with the system starts. A script of /etc/init.d
+// that belongs to a package outside /etc/spi/preinstall and /etc/spi/required is skipped; the ones of the
+// system image itself have no owner and always start.
+static bool safe_mode() {
+    std::string m;
+    return u::read_file("/boot/modo", m) >= 0 && u::trim(m) == "seguranca";
+}
+
+static std::map<std::string, std::string> init_owners() {
+    std::string data;
+    std::map<std::string, std::string> m;
+    u::read_file("/var/lib/spi/owners.db", data);
+    for (auto &ln : u::split(data, '\n')) {
+        size_t sp = ln.find(' ');
+        if (sp != std::string::npos) m[ln.substr(sp + 1)] = ln.substr(0, sp);
+    }
+    return m;
+}
+
+static bool of_system(const std::string &pkg) {
+    for (const char *list : {"/etc/spi/preinstall", "/etc/spi/required"}) {
+        std::string data;
+        u::read_file(list, data);
+        for (auto &l : u::split(data, '\n'))
+            if (u::trim(l) == pkg) return true;
+    }
+    return false;
 }
 
 int cmd_init(int, char **) {
@@ -33,6 +63,12 @@ int cmd_init(int, char **) {
     u::out("\n " C_BOLD "%s %s" C_RESET " (%s) - privacidade e seguranca em primeiro lugar\n\n", SHIELD_OS_NAME,
            SHIELD_OS_VERSION, SHIELD_CODENAME);
 
+    bool safe = safe_mode();
+    std::map<std::string, std::string> owners;
+    if (safe) {
+        owners = init_owners();
+        u::out("[" C_YELLOW " !! " C_RESET "] Modo de seguranca: so o que veio com o sistema\n");
+    }
     std::vector<kdirent_t> svcs;
     u::list_dir("/etc/init.d", svcs);
     for (auto &s : svcs) {
@@ -40,6 +76,13 @@ int cmd_init(int, char **) {
         std::string name = s.name;
         size_t dash = name.find('-');
         std::string pretty = dash != std::string::npos && dash < 3 ? name.substr(dash + 1) : name;
+        if (safe) {
+            auto o = owners.find("/etc/init.d/" + name);
+            if (o != owners.end() && !of_system(o->second)) {
+                u::out("[" C_YELLOW " -- " C_RESET "] %s (modo de seguranca)\n", pretty.c_str());
+                continue;
+            }
+        }
         u::out("[" C_YELLOW " .. " C_RESET "] Iniciando %s\n", pretty.c_str());
         int pid = u::spawn({"sh", "/etc/init.d/" + name}, -1, -1, -1, -1, 0, "/bin/sh");
         int st = pid < 0 ? pid : wait_child(pid);

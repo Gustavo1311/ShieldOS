@@ -68,6 +68,8 @@ public final class Modules {
         void cancel(String id);
         /** A notification that stays in the panel, one for each app, until title is null. */
         default void pin(String app, String title) {}
+        /** The same, with how far it is (0 to 100), or -1. */
+        default void pin(String app, String title, int percent) { pin(app, title); }
         /** Once a minute. */
         void tick();
         /** Someone logged in: reads what was saved for the person. */

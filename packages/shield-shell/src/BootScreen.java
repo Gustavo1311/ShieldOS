@@ -33,6 +33,10 @@ final class BootScreen extends ScrollView {
 
     private void head(String title, String body) {
         Context c = getContext();
+        stopAnimation();
+        setOnLongClickListener(null);
+        setLongClickable(false);
+        setBackgroundColor(Theme.window());
         col.removeAllViews();
         View logo = new View(c);
         logo.setBackground(new AppIcon(c, R.drawable.ic_shield, Theme.accent));
@@ -45,11 +49,144 @@ final class BootScreen extends ScrollView {
         col.addView(b, Ui.wide(8));
     }
 
+    // ---------- the start, as on a real system: the logo and the name on black ----------
+    private View logo;
+    private TextView line;
+    private Ui.Level level;
+    private boolean animating;
+    private long shownAt;
+    private static final long AT_LEAST = 1500;  // so the start does not just flash by
+
+    /** How long the animation still has to show. */
+    long left() { return animating ? Math.max(0, AT_LEAST - (android.os.SystemClock.uptimeMillis() - shownAt)) : 0; }
+
+    /** The animation of the start: no text unless there is something to tell (a download, "Desligando…"). The
+     * same views stay while it runs, so the animation is not restarted by each call. */
     void progress(String text, int pct) {
-        head("Shield OS", text);
-        Ui.Level l = new Ui.Level(getContext(), pct / 100f);
-        l.alert = false;
-        if (pct >= 0) col.addView(l, Ui.wide(28));
+        if (!animating) animation(true);
+        boolean say = text != null && !text.isEmpty() && !quiet(text);
+        line.setText(say ? text : "");
+        line.setVisibility(say ? VISIBLE : INVISIBLE);
+        level.setVisibility(pct >= 0 ? VISIBLE : GONE);
+        if (pct >= 0) level.set(pct / 100f);
+    }
+
+    /** What a real system does not show while it starts (an older app still says it). */
+    private static boolean quiet(String text) {
+        return text.equals(T.t("Iniciando…")) || text.equals(T.t("Iniciando serviços…")) || text.equals(T.t("Reiniciando…"));
+    }
+
+    /** The logo grows in, the name comes under it, then the logo breathes until the system is up. fresh false:
+     * already where it was (the interface of the package taking the place of the one of the APK). */
+    void animation(boolean fresh) {
+        Context c = getContext();
+        col.removeAllViews();
+        setOnLongClickListener(null);  // the menu of the boot loader is only asked on its own screen
+        setLongClickable(false);
+        setBackgroundColor(Color.BLACK);
+        animating = true;
+        shownAt = android.os.SystemClock.uptimeMillis();
+        logo = new View(c);
+        logo.setBackground(new AppIcon(c, R.drawable.ic_shield, Theme.accent));
+        logo.setContentDescription("Shield OS");
+        col.addView(logo, new LinearLayout.LayoutParams(Ui.dp(112), Ui.dp(112)));
+        TextView name = Ui.bold(Ui.text(c, "Shield OS", 28, Color.WHITE));
+        name.setGravity(Gravity.CENTER);
+        col.addView(name, Ui.wide(22));
+        line = Ui.text(c, "", 14, 0xB3FFFFFF);
+        line.setGravity(Gravity.CENTER);
+        line.setVisibility(INVISIBLE);
+        col.addView(line, Ui.wide(28));
+        level = new Ui.Level(c, 0);
+        level.alert = false;
+        level.setVisibility(GONE);
+        col.addView(level, Ui.wide(12));
+        if (fresh) {
+            logo.setAlpha(0);
+            logo.setScaleX(0.85f);
+            logo.setScaleY(0.85f);
+            name.setAlpha(0);
+            logo.animate().alpha(1).scaleX(1).scaleY(1).setDuration(500).withEndAction(this::breathe).start();
+            name.animate().alpha(1).setStartDelay(300).setDuration(400).start();
+        } else breathe();
+    }
+
+    private void breathe() {
+        if (!animating || logo == null) return;
+        View l = logo;
+        l.animate().alpha(l.getAlpha() < 0.9f ? 1f : 0.75f).setStartDelay(0).setDuration(600).withEndAction(() -> {
+            if (l == logo) breathe();
+        }).start();
+    }
+
+    private void stopAnimation() {
+        animating = false;
+        if (logo != null) logo.animate().cancel();
+        logo = null;
+    }
+
+    boolean animating() { return animating; }
+
+    // ---------- Shield Boot: the boot loader ----------
+
+    /** The screen of the boot loader: which kernel, the mode, and how to open the menu (touch and hold). */
+    void loader(String[] lines, Runnable held) {
+        Context c = getContext();
+        stopAnimation();
+        col.removeAllViews();
+        setBackgroundColor(Color.BLACK);
+        LinearLayout text = Ui.column(c);
+        for (int i = 0; i < lines.length; i++) {
+            TextView t = Ui.text(c, lines[i], i == 0 ? 17 : 14, i == lines.length - 1 ? 0x99FFFFFF : Color.WHITE);
+            t.setTypeface(android.graphics.Typeface.MONOSPACE, i == 0 ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            text.addView(t, Ui.wide(i == 0 ? 0 : i == lines.length - 1 ? 24 : 8));
+        }
+        col.addView(text, new LinearLayout.LayoutParams(-1, -2));
+        setOnLongClickListener(v -> {
+            setOnLongClickListener(null);
+            held.run();
+            return true;
+        });
+    }
+
+    /** The boot menu: chosen gets "normal", "seguranca", "reserva", "reparar" or "apagar". */
+    void bootMenu(java.util.function.Consumer<String> chosen) {
+        Context c = getContext();
+        stopAnimation();
+        setOnLongClickListener(null);
+        col.removeAllViews();
+        setBackgroundColor(Color.BLACK);
+        TextView t = Ui.text(c, T.t("Shield Boot · menu de inicialização"), 17, Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        option(T.t("Iniciar normalmente"), T.t("Com tudo o que está instalado."), () -> chosen.accept("normal"));
+        option(T.t("Modo de segurança"), T.t("Só o que veio com o sistema. Vale até reiniciar."), () -> chosen.accept("seguranca"));
+        option(T.t("Núcleo de reserva (do APK)"), T.t("Usa o núcleo que vem dentro do app, em vez do pacote."), () -> chosen.accept("reserva"));
+        option(T.t("Recuperação"), T.t("Reparar o sistema ou apagar tudo."), () -> recovery(chosen));
+    }
+
+    private void recovery(java.util.function.Consumer<String> chosen) {
+        Context c = getContext();
+        col.removeAllViews();
+        TextView t = Ui.text(c, T.t("Shield Boot · recuperação"), 17, Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        option(T.t("Reparar o sistema"), T.t("Baixa o sistema de novo e regrava os arquivos dele. Contas, arquivos e cofre ficam."), () -> chosen.accept("reparar"));
+        option(T.t("Apagar tudo e reinstalar"), T.t("Contas, arquivos, cofre e programas do Shield OS serão perdidos para sempre."), () -> chosen.accept("apagar"));
+        option(T.t("Voltar"), null, () -> bootMenu(chosen));
+    }
+
+    private void option(String name, String about, Runnable tap) {
+        Context c = getContext();
+        LinearLayout r = Ui.column(c);
+        r.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        r.setBackground(Ui.press(Ui.round(0xFF1C1C1F, 12), 12, Color.WHITE));
+        TextView n = Ui.bold(Ui.text(c, name, 16, Color.WHITE));
+        r.addView(n);
+        if (about != null) r.addView(Ui.text(c, about, 13, 0xB3FFFFFF), Ui.wide(2));
+        r.setContentDescription(name);
+        r.setOnClickListener(v -> tap.run());
+        col.addView(r, new LinearLayout.LayoutParams(-1, -2) {{ topMargin = Ui.dp(10); }});
     }
 
     void error(String text, Runnable retry) {

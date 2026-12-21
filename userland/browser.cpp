@@ -244,6 +244,7 @@ public:
     Blocklist mine;
     std::string tor_conf;  // the Tor configuration of the person (bridges, exit country), given before Tor starts
     bool tor_starting = false;  // Tor is being started right now
+    int tor_pct = 0;            // how far Tor is while it starts, 0 to 100
     bool dark = false;          // the internal pages (home, errors...) in the dark theme
     bool anon = false;          // anonymous tab: Tor only, no history
     const Store *store = nullptr;  // the window's lists; none in the Terminal
@@ -306,11 +307,13 @@ public:
             explicit Starting(bool &v) : on(v) { on = true; }
             ~Starting() { on = false; }
         } starting(tor_starting);
+        tor_pct = 0;
         if (progress) progress(u::tr("Conectando à rede tor"));
         sys_tor_config(tor_conf.c_str());  // the bridges and exit country of the person, read by Tor when it starts
         int r = u::tor_start(
             [](long done, long total) {
-                if (self->progress) self->progress(u::fmt(u::tr("Conectando à rede Tor... %ld%%"), total > 0 ? done * 100 / total : 0));
+                self->tor_pct = total > 0 ? (int)std::min(100L, std::max(0L, done * 100 / total)) : 0;
+                if (self->progress) self->progress(u::fmt(u::tr("Conectando à rede Tor... %ld%%"), (long)self->tor_pct));
                 return self->cancelled && self->cancelled() ? 0 : 1;
             },
             [] {
@@ -1385,6 +1388,9 @@ const int UI_APP = 9;
 // 10: a theme of the window itself ("theme=light|dark" and the keys "window", "card", "fg", "dim", "paper"), a question
 // with fields in the center ("form") and a notification that stays while each frame has it ("pin")
 const int UI_THEME = 10;
+// 11: a choice with round marks in the center ("pick": extra = option now, \x1e, options), a centered line at the top of a
+// screen ("text" with the extra "lead") and how far a notification that stays is ("pin" with a percentage in its extra)
+const int UI_PICK = 11;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -2123,8 +2129,11 @@ struct Window {
         b.notice.clear();
         if (b.anon) el("mode", -1, "dark", "");
         if (ui >= UI_STYLE) el("style", -1, look(), "");
-        if (ui >= UI_THEME && (b.tor_starting || b.net.tor > 0))  // in every frame: the notification goes away with it
-            el("pin", -1, b.tor_starting ? u::tr("Conectando à rede tor") : u::tr("Conectado à rede tor"), "");
+        if (ui >= UI_THEME && (b.tor_starting || b.net.tor > 0)) {  // in every frame: the notification goes away with it
+            if (!b.tor_starting) el("pin", -1, u::tr("Conectado à rede tor"), ui >= UI_PICK ? "100" : "");
+            else if (ui >= UI_PICK) el("pin", -1, u::fmt(u::tr("Conectando à rede tor · %d%%"), b.tor_pct), std::to_string(b.tor_pct));
+            else el("pin", -1, u::tr("Conectando à rede tor"), "");
+        }
         for (auto &a : actions) el("action", -1, a, "");
         actions.clear();
         if (locked) {  // only the lock until the phone confirms who uses Véu
@@ -2328,13 +2337,17 @@ struct Window {
             heading(el, u::tr("Geral"));
             if (ui >= UI_THEME) {
                 std::string t = setting("tema");
-                if (ask_theme) {
+                if (ask_theme && ui >= UI_PICK)
+                    el("pick", ID_THEME_CHOOSE, u::tr("Tema do navegador"),  // extra: the option now, \x1e, the options
+                       std::string(t == "claro" ? "0" : t == "escuro" ? "1" : "2") + "\x1e" + u::tr("Claro") + "\t" + u::tr("Escuro") + "\t" +
+                           u::tr("Manter tema do sistema"));
+                else if (ask_theme) {
                     el("choose", ID_THEME_CHOOSE, u::tr("Tema"),
                        std::string(u::tr("Claro")) + "\x1f" + u::tr("Fundo claro e textos pretos.") + "\t" + u::tr("Escuro") + "\x1f" + u::tr("Fundo cinza e textos brancos.") + "\t" +
                            u::tr("Igual ao sistema") + "\x1f" + u::tr("Segue o tema do Shield OS."));
-                    ask_theme = false;
                 }
-                const char *name = t == "claro" ? u::tr("Claro") : t == "escuro" ? u::tr("Escuro") : u::tr("Igual ao sistema");
+                ask_theme = false;
+                const char *name = t == "claro" ? u::tr("Claro") : t == "escuro" ? u::tr("Escuro") : ui >= UI_PICK ? u::tr("Manter tema do sistema") : u::tr("Igual ao sistema");
                 card(u::tr("Aparência"));
                 el("item", ID_THEME, u::fmt(u::tr("Tema: %s"), name), icon(ICON_IMAGE));
                 card_end();
@@ -2416,6 +2429,7 @@ struct Window {
         }
         if (screen == "set-tor") {
             heading(el, u::tr("Rede Tor"));
+            el("text", -1, u::tr("Ativar a rede tor para navegar em segurança."), ui >= UI_PICK ? "lead" : "");
             if (!b.anon) {  // off, the sites see the address; anonymous tabs always use Tor
                 if (compact) el("list", -1, "", "");
                 el("switch", ID_TOR_ON, u::tr("Ativar tor"), on(!b.direct, ICON_SHIELD));

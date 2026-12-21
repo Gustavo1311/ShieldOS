@@ -76,8 +76,9 @@ SETTINGS
   Menus by category; each one opens its screen (the search bar is
   only on the home page and on sites; the other screens have Back and
   their name at the top, in big letters).
-  General             theme (light, with black text; dark, gray with
-                      white text; or the same as the system), desktop
+  General             Browser theme, chosen in the center of the
+                      screen (light, with black text; dark, gray with
+                      white text; or keep the system theme), desktop
                       mode and always load images.
   Search              the search engine (DuckDuckGo, Startpage,
                       Mojeek or Brave Search, each with its icon),
@@ -100,9 +101,10 @@ SETTINGS
   Tor network         Turn on Tor; on, it connects at once and shows
                       status, reconnect, exit country and bridges. A
                       notification that stays in the panel says if it
-                      is connecting or connected. If Tor fails, pages
-                      do not open: Veu never goes to the direct
-                      connection by itself.
+                      is connecting (with the percentage) or connected;
+                      it also shows at the top of the screen until
+                      connected. If Tor fails, pages do not open: Veu
+                      never goes to the direct connection by itself.
   Downloads           save without asking, the download folder
                       (chosen in the app Files, inside your home) and
                       see the downloaded files, only that folder, in
