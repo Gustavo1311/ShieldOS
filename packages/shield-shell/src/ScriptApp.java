@@ -1069,10 +1069,12 @@ final class ScriptApp extends ShellApp {
         if (spec.startsWith("img:")) {
             Bitmap b = entryIcon(spec);
             i.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+            i.setBackground(Ui.round(dark ? 0xFF3A3A42 : 0xFFFFFFFF, 18));  // the pictures of sites expect white behind them
             if (b != null) i.setImageBitmap(b);
             else i.setImageDrawable(null);
         } else {
             i.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));
+            i.setBackground(Ui.round(look("pill", dark ? 0xFF3A3A42 : 0xFFFFFFFF), 18));  // the globe has the color of the texts
             i.setImageDrawable(spec.isEmpty() ? null : icon(spec, dim()));
         }
     }
