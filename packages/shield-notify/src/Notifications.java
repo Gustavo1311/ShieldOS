@@ -227,7 +227,7 @@ public final class Notifications implements Modules.Notify {
 
     @Override
     public void pin(String app, String title, int percent) {
-        if (title != null && seen.add(app) && loaded) saveSettings();
+        if (title != null && !SYSTEM.equals(app) && seen.add(app) && loaded) saveSettings();  // the system is not an app to block
         boolean fresh = title != null && !pinned.containsKey(app);
         if (title == null) {
             pinned.remove(app);
@@ -382,7 +382,7 @@ public final class Notifications implements Modules.Notify {
         ImageView icon = new ImageView(c);
         android.graphics.drawable.Drawable d = app == null ? null : shell.appIcon(app);
         if (d != null) icon.setImageDrawable(d);
-        else icon.setImageResource(R.drawable.ic_bell);
+        else icon.setImageResource(SYSTEM.equals(app) ? R.drawable.ic_shield : R.drawable.ic_bell);
         return icon;
     }
 
