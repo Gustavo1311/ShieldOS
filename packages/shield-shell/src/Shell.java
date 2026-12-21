@@ -610,6 +610,20 @@ public final class Shell extends FrameLayout implements Desk {
         else toast(text == null || text.isEmpty() ? title : title + "\n" + text);
     }
 
+    private final Map<ShellApp, String[]> pins = new java.util.LinkedHashMap<>();  // window: app and text, the newest last
+
+    /** A notification that stays while a window of the app wants it (text null: no longer). */
+    void pin(ShellApp from, String app, String text) {
+        if (app != null && app.indexOf('#') > 0) app = app.substring(0, app.indexOf('#'));  // a tab: "sxweb#3"
+        String[] was = pins.get(from);
+        if (was == null ? text == null : was[1].equals(text)) return;
+        pins.remove(from);
+        if (text != null) pins.put(from, new String[] {app, text});
+        String now = null, id = text == null ? was[0] : app;
+        for (String[] p : pins.values()) if (p[0].equals(id)) now = p[1];
+        if (notify != null) notify.pin(id, now);
+    }
+
     /** Notification at a time, while Shield App is open; what came due with it closed shows up when it opens. */
     public void remind(String id, long when, String title, String text, String app, String arg, String repeat) {
         if (notify != null) notify.schedule(id, when, title, text, app, arg, repeat);
@@ -1268,6 +1282,12 @@ public final class Shell extends FrameLayout implements Desk {
         }
 
         public void close() { dismiss(layer); }
+
+        /** Runs when it goes away, however it was closed. */
+        Dialog closed(Runnable r) {
+            layer.setTag(r);
+            return this;
+        }
     }
 
     public Dialog dialog(String title, String body, View extra) { return new Dialog(title, body, extra); }

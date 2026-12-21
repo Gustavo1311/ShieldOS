@@ -39,6 +39,7 @@ public:
     std::string identity = "1";
     bool doh = false;  // DNS seguro: without Tor, the app resolves the name by DNS over HTTPS ("|doh" in the key)
     long open(const std::string &host, int port, bool tls, const std::string &isolation) override {
+        if (!tor && u::ends_with(host, ".onion")) return -EHOSTUNREACH;  // the name would go to the DNS
         return sys_conn_open(host.c_str(), port, tls ? 1 : 0, tor, (isolation + "#" + identity + (doh && !tor ? "|doh" : "")).c_str());
     }
     long read(long h, char *buf, size_t n, int timeout_ms) override { return sys_conn_read((int)h, buf, n, timeout_ms); }
@@ -198,6 +199,7 @@ struct Picture {
 };
 
 struct Page {
+    bool dark = false;          // an internal page drawn in the dark theme: its paper is dark too
     std::string url;  // as shown
     Url u;
     std::unique_ptr<Document> doc;
@@ -241,6 +243,8 @@ public:
     std::set<std::string> block_allowed;
     Blocklist mine;
     std::string tor_conf;  // the Tor configuration of the person (bridges, exit country), given before Tor starts
+    bool tor_starting = false;  // Tor is being started right now
+    bool dark = false;          // the internal pages (home, errors...) in the dark theme
     bool anon = false;          // anonymous tab: Tor only, no history
     const Store *store = nullptr;  // the window's lists; none in the Terminal
     std::string request;        // a veu-atalho: link asked the window for a screen
@@ -297,6 +301,12 @@ public:
         if (net.tor > 0) return true;
         static Browser *self;
         self = this;
+        struct Starting {
+            bool &on;
+            explicit Starting(bool &v) : on(v) { on = true; }
+            ~Starting() { on = false; }
+        } starting(tor_starting);
+        if (progress) progress(u::tr("Conectando à rede tor"));
         sys_tor_config(tor_conf.c_str());  // the bridges and exit country of the person, read by Tor when it starts
         int r = u::tor_start(
             [](long done, long total) {
@@ -366,6 +376,11 @@ public:
             return r;
         }
         std::string why;
+        if (u.onion() && direct && !anon) {  // never asked to the DNS
+            r.error = "tor";
+            r.body = u::tr("Endereços .onion só abrem pelo Tor. Ative em Ajustes > Rede Tor.");
+            return r;
+        }
         if (!ensure_net(why)) {
             r.error = "tor";
             r.body = why;
@@ -514,8 +529,10 @@ public:
     }
 
     void show_html(Page &next, const std::string &html) {
-        next.doc = parse_html(html);
+        // the dark theme goes last, over the colors of each page
+        next.doc = parse_html(!dark ? html : html + "<style>body{background:#222226;color:#fff}a,.g a,.e a{color:#fff}.p{background:#3a3a42;color:#fff}.m{border-color:#56565e}</style>");
         next.first_party = "veu";
+        next.dark = dark;
         build(next);
         page = std::move(next);
         relayout();
@@ -856,11 +873,11 @@ public:
                         "body{margin:0;background:#fff;font-family:sans-serif}"
                         ".g{width:300px;margin:16vh auto 0 auto;border-collapse:collapse}"
                         ".g td{width:92px;padding:10px 4px;text-align:center;vertical-align:top}"
-                        ".g a{color:#202124;text-decoration:none;font-size:13px}"
+                        ".g a{color:#000;text-decoration:none;font-size:13px}"
                         ".c{display:inline-block;width:48px;height:48px;line-height:48px;border-radius:50%;color:#fff;font-size:22px;font-weight:bold;text-align:center}"
                         ".i{width:48px;height:48px}"
                         ".p{background:#eceff1;color:#5f6368}"
-                        ".e{text-align:center;margin-top:20px;font-size:13px}.e a{color:#5f6368}"
+                        ".e{text-align:center;margin-top:20px;font-size:13px}.e a{color:#000}"
                         "</style><table class=g>";
         std::vector<std::string> cells;
         auto cell = [&](const std::string &href, const std::string &color, const std::string &letter, const std::string &name, const std::string &cls, const std::string &icon) {
@@ -1295,8 +1312,8 @@ public:
 
 enum {
     ID_PAGE = 1, ID_ADDRESS = 2, ID_GO = 3, ID_BACK = 4, ID_FORWARD = 5, ID_RELOAD = 6, ID_MENU = 7, ID_STATUS = 8, ID_TABS = 9, ID_HOME = 10, ID_SHEET = 11,
-    ID_IMAGES = 20, ID_JS = 21, ID_DIRECT = 22, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28, ID_DOWNLOADS = 29,
-    ID_WARN_YES = 30, ID_WARN_NO = 31, ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
+    ID_IMAGES = 20, ID_JS = 21, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28, ID_DOWNLOADS = 29,
+    ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
     ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_ACCOUNT = 43, ID_SETTINGS = 44, ID_DESKTOP = 45, ID_FIND = 46,
     ID_FIND_PREV = 47, ID_FIND_NEXT = 48, ID_FIND_CLOSE = 49, ID_STOP = 50,
     // Ajustes
@@ -1313,7 +1330,7 @@ enum {
     ID_DL_DIR_ITEM = 8700, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_PERM_SW_JS = 8519, ID_PERM_SW_ADS = 8520, ID_PERM_SITE = 8900, ID_DOWN_FILE = 9000,
     ID_CAT_TORRENT = 8521, ID_SET_TORRENT = 8522, ID_TORRENT_WARN = 8523, ID_TORRENT_DOWN = 8524, ID_TORRENT_UP = 8525, ID_TORRENT_PEERS = 8526,
-    ID_SET_TORRENT_SHARE = 8527, ID_SET_TORRENT_DHT = 8528, ID_MAGNET_INPUT = 8529, ID_MAGNET_OPEN = 8530, ID_DOWN_TORRENT = 9400, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
+    ID_TOR_ON = 8531, ID_THEME = 8532, ID_THEME_CHOOSE = 8533, ID_SC_FORM = 8534, ID_SET_TORRENT_SHARE = 8527, ID_SET_TORRENT_DHT = 8528, ID_MAGNET_INPUT = 8529, ID_MAGNET_OPEN = 8530, ID_DOWN_TORRENT = 9400, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
 const size_t MAX_TABS = 8;  // of each kind
@@ -1365,6 +1382,9 @@ const int UI_TITLE = 8;
 // 9: the window obeys the program in more: every color ("gray", "pill", "entrytext", "text"...), the color of the
 // status bar ("status"), captures of the screen ("capture=1") and "launch <app> [argument]"
 const int UI_APP = 9;
+// 10: a theme of the window itself ("theme=light|dark" and the keys "window", "card", "fg", "dim", "paper"), a question
+// with fields in the center ("form") and a notification that stays while each frame has it ("pin")
+const int UI_THEME = 10;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -1463,8 +1483,14 @@ struct Window {
     std::string address;  // what is in the bar
     // screens over the page: "menu", "fav", "hist", "add" (new shortcut), "edit" (remove shortcuts)
     std::string screen;
-    bool warn_direct = false, fav_editing = false, ask_close_all = false;
+    bool fav_editing = false, ask_close_all = false;
     bool ask_js = false;                // Ativar javascript: the menu in the center, asked once
+    bool ask_theme = false;             // Tema: the same
+    bool ask_shortcut = false;          // the + of the home page: the question in the center
+    bool tor_due = false;               // Ativar tor is on and Tor is not connected yet: tried when nothing else happens
+    std::string tor_step;               // how far it is, for Rede Tor
+    int64_t tor_checked = 0, tor_after = 0;  // when the Ajustes were last looked at, and not to connect before
+    std::string tor_round;              // changes when the configuration of Tor does: every tab has to let it go
     bool ask_capture = false;           // Permitir captura de tela: the same
     bool picking = false;               // the app Arquivos was opened to choose the Pasta de download
     std::string dl_browse;              // the folder shown while the Pasta de download is chosen
@@ -1646,10 +1672,9 @@ struct Window {
         bool stopped = false;
         b.cancelled = [&] {
             std::string e;
-            if (appwin::next(win, 0, e) > 0) {
-                stash.push_back(e);
-                stopped = true;
-            }
+            int got = appwin::next(win, 0, e);
+            if (got > 0) stash.push_back(e);
+            if (got != 0) stopped = true;  // an event, or the window closed
             return stopped;
         };
         std::string icon = b.fetch_icon(x, b.page.u.host == x.host ? &b.page : nullptr);
@@ -1670,10 +1695,30 @@ struct Window {
     std::string look() const {
         std::string s = "hold=1;ring=#2C2C30;";
         if (ui >= UI_APP && capture_allowed()) s += "capture=1;";
+        if (ui >= UI_THEME) {  // one theme for everything
+            if (dark())
+                return s + "theme=dark;window=#222226;status=#222226;head=#222226;foot=#2A2A30;sheet=#2A2A30;sheettext=#FFFFFF;gray=#222226;pill=#3A3A42;card=#343438;bar=#FFFFFF;"
+                           "fg=#FFFFFF;dim=#FFFFFF;text=#FFFFFF;entrytext=#FFFFFF;entrydim=#FFFFFF;off=#4A4A52;officon=#6A6A72;ring=#4A4A52" + (b.page.dark ? ";paper=#222226" : "");
+            return s + (b.page.dark ? "paper=#222226;" : "") + "theme=light;window=#FFFFFF;status=#FFFFFF;head=#FFFFFF;foot=#E8EAED;sheet=#FFFFFF;sheettext=#000000;gray=#FFFFFF;pill=#EEF0F2;card=#F1F3F4;bar=#000000;"
+                       "fg=#000000;dim=#000000;text=#000000;entrytext=#000000;entrydim=#000000;off=#9AA0A6;officon=#A7ACB1";
+        }
         if (b.anon) return s + "foot=#2A2A30;off=#4A4A52;officon=#56565E";
         s += phone_dark ? "foot=#2A2A30;" : "foot=#E8EAED;";
         if (ui >= UI_APP && focused && !phone_dark) s += "gray=#FFFFFF;pill=#EEF0F2;entrytext=#000000;entrydim=#000000;text=#000000;status=#FFFFFF;";
         return s + "sheet=#FFFFFF;sheettext=#2E2E33;off=#9AA0A6;officon=#A7ACB1";
+    }
+    // Ajustes > Geral > Tema: "claro", "escuro" or the one of the system; anonymous tabs are always dark
+    bool dark() const {
+        if (b.anon) return true;
+        std::string t = setting("tema");
+        return t == "escuro" || (t != "claro" && phone_dark);
+    }
+    // the internal page on the screen again, when the theme changed
+    void apply_theme() {
+        bool now = ui >= UI_THEME && dark();
+        if (now == b.dark) return;
+        b.dark = now;
+        if (b.page.url.compare(0, 6, "about:") == 0) b.load(b.page.url, "GET", "", false);
     }
     // Permitir captura de tela: "abas", "anonimas" or "ambas"; in the tab manager, the kind it shows
     bool capture_allowed() const {
@@ -1759,10 +1804,9 @@ struct Window {
         bool stopped = false;
         b.cancelled = [&] {
             std::string e;
-            if (appwin::next(win, 0, e) > 0) {
-                stash.push_back(e);
-                stopped = true;
-            }
+            int got = appwin::next(win, 0, e);
+            if (got > 0) stash.push_back(e);
+            if (got != 0) stopped = true;  // an event, or the window closed
             return stopped;
         };
         Response r = b.get(parse_url(url), true);
@@ -1831,10 +1875,11 @@ struct Window {
     }
     // the bar of the level: it fills up as options are turned on, in the color of the level (red, yellow, green);
     // the rest of it the same color, faded
-    static std::string level_picture(int score, int W, int H, bool dark) {
+    static std::string level_picture(int score, int W, int H, uint32_t back) {
         std::vector<uint16_t> px((size_t)W * H);
         auto rgb = [](uint32_t c) { return (uint16_t)((((c >> 16) & 0xFF) >> 3) << 11 | (((c >> 8) & 0xFF) >> 2) << 5 | ((c & 0xFF) >> 3)); };
-        uint16_t bg = rgb(dark ? 0x222226 : 0xFAFAFB);
+        uint16_t bg = rgb(back);
+        bool dark = back == 0x222226;
         for (auto &p : px) p = bg;
         static const uint32_t full[] = {0xD93025, 0xF9AB00, 0x1E8E3E}, faded[] = {0xF6CBC8, 0xFDE6B0, 0xBFE0C8}, faded_dark[] = {0x5A2E2C, 0x5C4A1E, 0x23452E};
         int level = score < 40 ? 0 : score < 70 ? 1 : 2, r = H / 2;
@@ -2070,7 +2115,7 @@ struct Window {
         };
         auto el = [&](const char *type, int id, const std::string &text, const std::string &extra) { add(type), add(std::to_string(id)), add(text), add(extra); };
         if (!finding && !b.find_q.empty()) b.clear_find();
-        bool over = editing || !screen.empty() || warn_direct || focused || locked;
+        bool over = editing || !screen.empty() || focused || locked;
         add(std::to_string(ack));
         add((over ? std::string("Véu") : page_title().empty() ? std::string("Véu") : page_title()).substr(0, 120));
         add(over || !loading.empty() || !b.back_list.empty() ? "" : "1");  // back goes back in the page or closes a screen
@@ -2078,6 +2123,8 @@ struct Window {
         b.notice.clear();
         if (b.anon) el("mode", -1, "dark", "");
         if (ui >= UI_STYLE) el("style", -1, look(), "");
+        if (ui >= UI_THEME && (b.tor_starting || b.net.tor > 0))  // in every frame: the notification goes away with it
+            el("pin", -1, b.tor_starting ? u::tr("Conectando à rede tor") : u::tr("Conectado à rede tor"), "");
         for (auto &a : actions) el("action", -1, a, "");
         actions.clear();
         if (locked) {  // only the lock until the phone confirms who uses Véu
@@ -2111,7 +2158,7 @@ struct Window {
                 el("text", ID_STATUS, b.found.empty() ? u::tr("Nenhum resultado") : u::fmt(u::tr("%d de %zu"), b.found_at + 1, b.found.size()), "");
         } else if (ui >= UI_PILL) {
             // the search bar, with the star and reload inside it on a site (not while typing)
-            bool tools = is_site() && !focused && loading.empty() && screen.empty() && !editing && !warn_direct;
+            bool tools = is_site() && !focused && loading.empty() && screen.empty() && !editing;
             bool fav = tools && favorite_index() >= 0;
             el("pill", -1, "", "");
             if (tools) el("icon", ID_FAV_TOGGLE, fav ? u::tr("Remover dos favoritos") : u::tr("Adicionar aos favoritos"), fav ? ICON_STAR : ICON_STAR_OUTLINE);
@@ -2131,8 +2178,7 @@ struct Window {
         } else if (!finding && searchbar) {
             // under the bar only a risk is shown; what was blocked and JavaScript are in the menu
             std::string warn;
-            if (b.direct && !b.anon && !b.page.u.onion()) warn = u::tr("⚠ Conexão direta: os sites veem o seu endereço IP");
-            else if (b.page.u.scheme == "http" && !b.page.u.onion()) warn = u::tr("⚠ Sem criptografia: o que você vê e envia pode ser lido no caminho");
+            if (b.page.u.scheme == "http" && !b.page.u.onion()) warn = u::tr("⚠ Sem criptografia: o que você vê e envia pode ser lido no caminho");
             if (!warn.empty()) el("text", ID_STATUS, warn, "");
         }
         el("end", -1, "", "");
@@ -2151,14 +2197,9 @@ struct Window {
         }
 
         if (!loading.empty()) return o;
-        if (warn_direct) {
-            el("title", -1, u::tr("Conexão direta"), "");
-            el("text", -1, u::tr("Sem o Tor, os sites e a sua rede veem o seu endereço IP e quais sites você visita. Use só quando o Tor não funcionar."), "");
-            el("row", -1, "", "");
-            el("button", ID_WARN_YES, u::tr("Usar conexão direta"), "");
-            el("button", ID_WARN_NO, u::tr("Continuar com o Tor"), "");
-            el("end", -1, "", "");
-            return o;
+        if (ask_shortcut) {  // over the home page
+            el("form", ID_SC_FORM, std::string(u::tr("Novo atalho")) + "\t" + u::tr("Salvar"), std::string(u::tr("Nome")) + "\x1f" + sc_name + "\t" + u::tr("Link") + "\x1f" + sc_url);
+            ask_shortcut = false;
         }
         if (editing) {
             std::string type = lower(editing->get("type"));
@@ -2285,6 +2326,19 @@ struct Window {
         }
         if (screen == "set-geral") {
             heading(el, u::tr("Geral"));
+            if (ui >= UI_THEME) {
+                std::string t = setting("tema");
+                if (ask_theme) {
+                    el("choose", ID_THEME_CHOOSE, u::tr("Tema"),
+                       std::string(u::tr("Claro")) + "\x1f" + u::tr("Fundo claro e textos pretos.") + "\t" + u::tr("Escuro") + "\x1f" + u::tr("Fundo cinza e textos brancos.") + "\t" +
+                           u::tr("Igual ao sistema") + "\x1f" + u::tr("Segue o tema do Shield OS."));
+                    ask_theme = false;
+                }
+                const char *name = t == "claro" ? u::tr("Claro") : t == "escuro" ? u::tr("Escuro") : u::tr("Igual ao sistema");
+                card(u::tr("Aparência"));
+                el("item", ID_THEME, u::fmt(u::tr("Tema: %s"), name), icon(ICON_IMAGE));
+                card_end();
+            }
             card(u::tr("Páginas"));
             el("switch", ID_SET_DESKTOP, u::tr("Abrir páginas no modo desktop"), on(flag("desktop_padrao"), ICON_DESKTOP));
             el("switch", ID_SET_IMAGES, u::tr("Carregar imagens sempre"), on(b.images_all, ICON_IMAGE));
@@ -2321,14 +2375,14 @@ struct Window {
                 std::string full = u::tr("Sem restrição"), part = u::tr("Com restrição");
                 if (ui >= UI_TITLE)
                     el("choose", ID_JS_CHOOSE, u::tr("Ativar javascript"),
-                       full + "\x1f" + u::tr("O JavaScript roda por completo em todos os sites.") + "\t" + part + "\x1f" +
-                           u::tr("Roda em todos os sites, sem as funções que podem vazar seus dados: senhas, outros sites, abas e relógio preciso."));
+                       full + "\x1f" + u::tr("Todas as funções do site funcionam normalmente.") + "\t" + part + "\x1f" +
+                           u::tr("Todas as funções dos sites ficam limitadas."));
                 else el("dialog", ID_JS_CHOOSE, u::tr("Ativar javascript"), std::string(u::tr("Cancelar")) + "\t" + full + "\t" + part);
                 ask_js = false;
             }
             // the level, at the top: a bar that fills up with the options on, in the color of the level, and the names
             static const char *levels[] = {"Sem segurança", "Seguro", "Muito seguro"};
-            el("canvas", ID_SEC_LEVEL, "700x28", level_picture(safety_score(), 700, 28, phone_dark));
+            el("canvas", ID_SEC_LEVEL, "700x28", level_picture(safety_score(), 700, 28, ui >= UI_THEME ? (dark() ? 0x222226 : 0xFFFFFF) : phone_dark ? 0x222226 : 0xFAFAFB));
             el("grid", -1, "", "3");
             for (auto *n : levels) el("text", -1, u::tr(n), "");
             el("end", -1, "", "");
@@ -2362,10 +2416,15 @@ struct Window {
         }
         if (screen == "set-tor") {
             heading(el, u::tr("Rede Tor"));
+            if (!b.anon) {  // off, the sites see the address; anonymous tabs always use Tor
+                if (compact) el("list", -1, "", "");
+                el("switch", ID_TOR_ON, u::tr("Ativar tor"), on(!b.direct, ICON_SHIELD));
+                card_end();
+                if (b.direct) return o;
+            }
             card(u::tr("Conexão"));
-            std::string st = b.direct && !b.anon ? u::tr("Conexão direta (sem Tor)") : b.net.tor > 0 ? u::tr("Conectado ao Tor") : u::tr("Desconectado: conecta ao abrir uma página");
+            std::string st = b.net.tor > 0 ? u::tr("Conectado ao Tor") : b.tor_starting ? tor_step : u::tr("Desconectado: conecta ao abrir uma página");
             el("item", ID_TOR_STATE, u::fmt(u::tr("Estado: %s"), st.c_str()), icon(ICON_INFO));
-            if (!b.anon) el("switch", ID_DIRECT, u::tr("Conexão direta (sem Tor)"), on(b.direct, ICON_DIRECT));
             el("item", ID_TOR_RECONNECT, u::tr("Reconectar ao Tor"), icon(ICON_RELOAD));
             card_end();
             card(u::tr("Caminho"));
@@ -2972,10 +3031,11 @@ struct Window {
     }
 
     // events that arrive while loading: only "stop" and closing matter
-    bool stop_asked = false, closing = false;
+    bool stop_asked = false;
     bool poll_cancel() {
         std::string e;
-        while (appwin::next(win, 0, e) > 0) {
+        int got;
+        while ((got = appwin::next(win, 0, e)) > 0) {
             auto f = u::split(e, '\0', false);
             f.resize(4);
             ack = atoi(f[0].c_str());
@@ -2984,14 +3044,77 @@ struct Window {
             else if (f[1] == "metrics") b.metrics.load(f[3]);
             else if (f[1] == "got") note_got(f[3]);
         }
-        return stop_asked;
+        return stop_asked || got < 0;  // a closed window stops too
     }
 
     void note_got(const std::string &ids) {
         for (auto &s : u::split(ids, ',')) acked.insert(atoi(s.c_str()));
     }
 
+    // Ativar tor, as it is now in the Ajustes (any tab may have changed it); true if it changed. Never turns to the
+    // direct connection by itself: only the person does
+    bool sync_tor() {
+        std::string round = setting("tor_vez");
+        bool direct = !b.anon && !flag("tor"), again = round != tor_round;
+        if (direct == b.direct && !again) return false;
+        tor_round = round;
+        bool used = b.net.tor > 0;
+        b.direct = direct;
+        b.tor_conf = tor_text();
+        b.restart_tor();
+        tor_due = !direct && (!b.anon || used);
+        if (again) wait_tabs();
+        return true;
+    }
+
+    // Tor is one for every tab and only ends when the last one lets it go: time for the others to see the change
+    void wait_tabs() { tor_after = sys_uptime() + (tabs().size() > 1 ? 3000 : 0); }
+
+    // Tor starts again, for every tab, with the configuration of now
+    void renew_tor() {
+        tor_round = std::to_string(atoll(setting("tor_vez").c_str()) + 1);
+        set_setting("tor_vez", tor_round);
+        b.restart_tor();
+        tor_due = !b.direct || b.anon;
+        wait_tabs();
+    }
+
+    // connects with the screens still there: any touch stops it, is answered, and it goes on by itself after
+    void tor_connect() {
+        tor_due = false;
+        if ((b.direct && !b.anon) || b.net.tor > 0) return;
+        bool touched = false;
+        long last = -1000;
+        b.progress = [&](const std::string &msg) {
+            long now = sys_uptime();
+            if (now - last < 300 && msg == tor_step) return;
+            last = now;
+            tor_step = msg;
+            post();
+        };
+        b.cancelled = [&] {
+            std::string e;
+            int got;
+            while ((got = appwin::next(win, 0, e)) > 0) {
+                auto f = u::split(e, '\0', false);
+                f.resize(4);
+                if (f[1] == "metrics") b.metrics.load(f[3]);
+                else if (f[1] == "got") note_got(f[3]);
+                else stash.push_back(e), touched = true;
+            }
+            return touched || got < 0;
+        };
+        std::string why;
+        bool ok = b.ensure_net(why);
+        b.progress = nullptr;
+        b.cancelled = nullptr;
+        if (!ok && touched) tor_due = true;
+        else if (!ok) b.notice = why;
+        post();
+    }
+
     void busy(const std::function<void()> &work) {
+        if (sys_uptime() - tor_checked >= 500) tor_checked = sys_uptime(), sync_tor();
         std::string was = b.page.url;
         struct Done {  // another page closes Find in page
             Window *w;
@@ -3023,6 +3146,7 @@ struct Window {
             sc_name.clear();
             sc_url.clear();
             b.request.clear();
+            if (screen == "add" && ui >= UI_THEME) screen.clear(), ask_shortcut = true;
         }
     }
 
@@ -3045,18 +3169,19 @@ struct Window {
         busy([&] { b.go(to); });
     }
 
-    void save_shortcut() {
+    // false when the address is not valid
+    bool save_shortcut() {
         std::string url = address_from_input(trim(sc_url), "");
         Url x = parse_url(url);
         if (trim(sc_url).empty() || !x.valid || !x.http() || x.host.find('.') == std::string::npos) {
             b.notice = u::tr("Endereço inválido.");
-            return;
+            return false;
         }
         auto all = store.read("atalhos");
         if (b.shortcuts().size() >= MAX_SHORTCUTS) {
             b.notice = u::tr("Já há quatro atalhos seus. Remova um para adicionar outro.");
             screen.clear();
-            return;
+            return true;
         }
         std::string name = trim(sc_name).empty() ? host_of(x.str()) : trim(sc_name);
         all.push_back({name, x.str()});
@@ -3069,6 +3194,7 @@ struct Window {
         std::string path = b.icon_path(x.str());
         if (!icon.empty() && !path.empty() && u::mkdir_p(u::dirname(path), 0700) >= 0) u::write_file(path, icon, false, 0600);
         if (b.page.url == HOME) b.load(HOME, "GET", "", false);
+        return true;
     }
 
     // a switch of the Ajustes or of the blocker; false if the id is not one of them
@@ -3134,7 +3260,8 @@ struct Window {
             case ID_SET_SUGGEST: set_setting("sugestoes", one); return true;
             case ID_SET_SUGGEST_WEB:
                 set_setting("sugestoes_pesquisa", one);
-                if (v) b.notice = u::tr("As sugestões de pesquisa enviam o que você digita ao mecanismo de pesquisa, pelo Tor.");
+                if (v) b.notice = b.direct && !b.anon ? u::tr("As sugestões de pesquisa enviam o que você digita ao mecanismo de pesquisa.")
+                                                  : u::tr("As sugestões de pesquisa enviam o que você digita ao mecanismo de pesquisa, pelo Tor.");
                 return true;
             case ID_SET_DNS:
                 set_setting("dns_seguro", one);
@@ -3174,7 +3301,7 @@ struct Window {
     // the bridges or the exit country changed: Tor starts again with them at the next page
     void tor_changed() {
         apply_settings();
-        b.restart_tor();
+        renew_tor();
         b.notice = u::tr("O Tor vai reconectar com a nova configuração.");
     }
 
@@ -3379,7 +3506,8 @@ struct Window {
         } else if (id == ID_SCREEN_BACK) {
             editing = nullptr;
             go_back();
-        } else if (id == ID_SC_ADD) {
+        } else if (id == ID_THEME) ask_theme = true;
+        else if (id == ID_SC_ADD) {
             if (b.shortcuts().size() >= MAX_SHORTCUTS) b.notice = u::tr("Já há quatro atalhos seus. Remova um para adicionar outro.");
             else {
                 sc_name.clear();
@@ -3419,12 +3547,8 @@ struct Window {
             b.notice = u::tr("Estatísticas zeradas.");
         }
         else if (id == ID_TOR_RECONNECT) {
-            b.restart_tor();
+            renew_tor();
             b.notice = u::tr("Reconectando ao Tor...");
-            if (is_site()) {
-                screen.clear();
-                busy([&] { b.reload(); });
-            }
         } else if (id == ID_TOR_STATE) {
         } else if (id == ID_SET_DOWNLOADS) {  // the app Arquivos, in the folder; older windows have the list of Véu
             if (ui >= UI_APP) {
@@ -3471,6 +3595,14 @@ struct Window {
             }
         };
         apply_settings();
+        tor_round = setting("tor_vez");
+        sync_tor();
+        b.dark = b.anon || setting("tema") == "escuro";  // until the window says what it understands
+        // Tor was on by default before: who already used Véu is told once
+        if (!b.anon && setting("tor").empty() && !flag("tor_aviso")) {
+            if (!store.read("ajustes").empty() || !store.read("historico").empty()) b.notice = u::tr("O Tor agora vem desligado: os sites veem o seu endereço IP. Ative em Ajustes > Rede Tor.");
+            set_setting("tor_aviso", "1");
+        }
         desktop = flag("desktop_padrao");
         std::string first = start;
         if (first == HOME && !b.anon) {
@@ -3501,6 +3633,14 @@ struct Window {
             } else r = appwin::next(win, (int)wait, e);
             if (r < 0) break;
             if (r == 0) {
+                if (sys_uptime() - tor_checked >= 2000) {  // another tab may have turned it on or off
+                    tor_checked = sys_uptime();
+                    if (sync_tor()) post();
+                }
+                if (tor_due && !focused && !locked && sys_uptime() >= tor_after) {
+                    tor_connect();
+                    continue;
+                }
                 if (screen == "down" && sys_uptime() - torrent_drawn >= 1000 && any_torrent_running()) {  // the progress of the torrents
                     torrent_drawn = sys_uptime();
                     post();
@@ -3525,7 +3665,7 @@ struct Window {
                 if (now == focused) continue;
                 focused = now;
                 query.clear();
-                if (focused) screen.clear(), editing = nullptr, warn_direct = false;
+                if (focused) screen.clear(), editing = nullptr;
                 else address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
                 post();
                 continue;
@@ -3533,6 +3673,7 @@ struct Window {
             if (kind == "ui") {  // what the window understands, said once when it opens
                 ui = atoi(val.c_str());
                 phone_dark = val.find("dark") != std::string::npos;
+                apply_theme();
                 lock_if_away();  // a lock of the Ajustes: only windows that can confirm who uses them
                 post();
                 continue;
@@ -3540,6 +3681,8 @@ struct Window {
             if (kind == "resume") {  // other tabs may have opened or closed meanwhile
                 lock_if_away();
                 take_picked();
+                sync_tor();
+                apply_theme();
                 post();
                 continue;
             }
@@ -3563,7 +3706,7 @@ struct Window {
                 if (u::starts_with(val, "tabs:")) {
                     screen = "tabs";
                     tabs_anon = val == "tabs:1";
-                    editing = nullptr, warn_direct = false;
+                    editing = nullptr;
                 }
                 post();
                 continue;
@@ -3596,6 +3739,22 @@ struct Window {
                     apply_settings();
                     reload_site();
                 }
+                post();
+                continue;
+            }
+            if (kind == "dialog" && id == ID_THEME_CHOOSE) {
+                static const char *themes[] = {"claro", "escuro", "sistema"};
+                int k = atoi(val.c_str());
+                if (k >= 0 && k <= 2) set_setting("tema", themes[k]);
+                apply_theme();
+                post();
+                continue;
+            }
+            if (kind == "form" && id == ID_SC_FORM) {
+                size_t cut = val.find('\x1f');
+                sc_name = val.substr(0, cut);
+                sc_url = cut == std::string::npos ? "" : val.substr(cut + 1);
+                if (!save_shortcut()) ask_shortcut = true;  // again, with what was typed
                 post();
                 continue;
             }
@@ -3643,8 +3802,8 @@ struct Window {
                     focused = false;
                     actions.push_back("blur");
                     address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
-                } else if (!editing && !warn_direct && !screen.empty() && !trail.empty()) go_back();
-                else if (editing || !screen.empty() || warn_direct) editing = nullptr, screen.clear(), warn_direct = false, fav_editing = false;
+                } else if (!editing && !screen.empty() && !trail.empty()) go_back();
+                else if (editing || !screen.empty()) editing = nullptr, screen.clear(), fav_editing = false;
                 else if (finding) finding = false;
                 else busy([&] { b.history(-1); });
             } else if (kind == "submit") {
@@ -3681,20 +3840,16 @@ struct Window {
                     screen.clear();
                     busy([&] { b.reload(); });
                     redraw = true;
-                } else if (id == ID_DIRECT && !b.anon) {
-                    if (val == "1") warn_direct = true;
-                    else {
-                        b.direct = false;
-                        b.http->drop_all();
-                        b.notice = u::tr("De volta ao Tor.");
-                    }
-                    screen.clear();
+                } else if (id == ID_TOR_ON && !b.anon) {
+                    set_setting("tor", val == "1" ? "1" : "0");
+                    sync_tor();
+                    if (b.direct) b.notice = u::tr("Tor desligado: os sites veem o seu endereço IP.");
                     redraw = true;
                 }
             } else if (kind == "hold") {  // touch and hold: the ad blocker opens its options
                 if (id == ID_BLOCKED) {
                     trail.clear();
-                    editing = nullptr, warn_direct = false;
+                    editing = nullptr;
                     screen = "bloqueador";
                 }
             } else if (kind == "tap") {
@@ -3719,13 +3874,13 @@ struct Window {
                     }
                 } else if (id == ID_SHEET) screen.clear();
                 else if (id == ID_HOME) {
-                    screen.clear(), editing = nullptr, warn_direct = false;
+                    screen.clear(), editing = nullptr;
                     if (b.page.url != HOME) busy([&] { b.go(HOME); });
                 }
                 else if (id == ID_TABS) {
                     screen = "tabs";
                     tabs_anon = b.anon;
-                    editing = nullptr, warn_direct = false, fav_editing = false;
+                    editing = nullptr, fav_editing = false;
                 } else if (id == ID_TAB_NEW) new_tab(tabs_anon);
                 else if (id >= ID_TAB && id < ID_SC_DEL) {
                     size_t i = (size_t)(id - ID_TAB);
@@ -3741,7 +3896,7 @@ struct Window {
                 } else if (id == ID_MENU) {
                     screen = screen == "menu" ? "" : "menu";
                     trail.clear();
-                    editing = nullptr, warn_direct = false, fav_editing = false;
+                    editing = nullptr, fav_editing = false;
                 } else if (id == ID_RELOAD) {
                     screen.clear();
                     busy([&] { b.reload(); });
@@ -3842,12 +3997,7 @@ struct Window {
                 } else if (id == ID_ABOUT) {
                     screen.clear();
                     busy([&] { b.go("about:sobre"); });
-                } else if (id == ID_WARN_YES) {
-                    warn_direct = false;
-                    b.direct = true;
-                    b.http->drop_all();
-                    b.notice = u::tr("Conexão direta: os sites veem o seu endereço IP.");
-                } else if (id == ID_WARN_NO) warn_direct = false;
+                }
                 else if (id == ID_FIELD_OK && editing) {
                     Node *n = editing;
                     editing = nullptr;
@@ -3881,6 +4031,7 @@ struct Window {
             }
             if (redraw) post();
         }
+        b.restart_tor();  // lets Tor go: it ends with the last tab that uses it
         // Apagar o histórico ao fechar o Véu: when the last normal tab closes
         if (!b.anon && flag("apagar_ao_sair")) {
             bool other = false;

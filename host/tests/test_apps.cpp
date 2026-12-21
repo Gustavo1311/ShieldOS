@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cerrno>
 #include <string>
+#include <algorithm>
 #include <thread>
 #include <unistd.h>
 #include <fcntl.h>
@@ -25,7 +26,8 @@ int g_host_raw_tty = 0;
 
 static int failures = 0;
 static void check(bool ok, const char *name) {
-    fprintf(stderr, "%s %s\n", ok ? "ok    " : "FAILED", name);
+    static const time_t start = time(nullptr);
+    fprintf(stderr, "%s [%ds] %s\n", ok ? "ok    " : "FAILED", (int)(time(nullptr) - start), name);
     if (!ok) failures++;
 }
 static std::string out;
@@ -47,6 +49,9 @@ static void hostfs_read(const std::string &p, std::string &s) {
 
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
+    // two halves that do not depend on each other, each on its own system (apps_test.py runs them side by side)
+    const std::string part = argc > 3 ? argv[3] : "";
+    const bool programs = part != "veu", veu = part != "programs";
     std::string dir = argv[2], err, root = dir + "/rootfs";
     if (system(("rm -rf '" + dir + "' && mkdir -p '" + root + "' '" + dir + "/private'").c_str())) return 1;
     std::vector<ZipEntry> ents;
@@ -122,7 +127,7 @@ int main(int argc, char **argv) {
     check(sh("hdownload site.org/a/my%20file.bin -o /tmp/x") == 1 && has("memória"), "folder that only exists in memory");
     check(sh("sh -c 'ps aux; cat /proc/*/cmdline' hdownload site.org/zzz") >= 0 && !has("site.org/zzz"), "other programs do not see the address");
     sh("rm -f *.bin f");
-    {
+    if (programs) {
         // ---- torrent: a seeder and a downloader on this computer, by a .torrent and by a magnet link ----
         std::string data;
         uint32_t x = 12345;
@@ -177,6 +182,7 @@ int main(int argc, char **argv) {
     // ---- repository and installation without root ----
     std::string pk = dir + "/private/packages/";
     auto host = [](const std::string &c) { return system(c.c_str()) == 0; };
+    if (programs) {
     check(sh("spi search tools") == 0 && has("shield-tools") && has("Cria aplicativos") && !has("[instalado]") && !has("hello-shield"), "search looks in the repository");
     check(sh("spi list repo") == 0 && has("shield-tools") && has("hello-shield [instalado]"), "list repo marks what is installed");
     check(sh("spi list") == 0 && has("hello-shield [instalado] 1.0.0") && !has("shield-tools"), "list shows only what is installed");
@@ -193,10 +199,12 @@ int main(int argc, char **argv) {
     check(root_("spi remove shield-security") != 0 && call({"exists", "/usr/share/applications/shield-security.app"}) == 0, "parts of the system cannot be removed, not even by root");
     check(sh("spi install shield-utils --reinstall") == 3 && has("roda comandos"), "package with a script needs an administrator");
     check(sh("/sbin/spi-user trust x") != 0 && sh("/sbin/spi-user list") != 0 && sh("/sbin/spi-user preinstall") != 0, "the helper only installs");
+    }
     sh("spi keygen");
     auto pack = [&](const std::string &n, const std::string &file, const std::string &extra) {
         return "rm -rf q; mkdir -p \"q/root/$(dirname " + file + ")\"; echo 'echo oi' > q/root/" + file + "; chmod 755 q/root/" + file + "; echo 'name=" + n + "\nversion=1.0\n" + extra + "' > q/manifest; spi build q q.spi > /dev/null && ";
     };
+    if (programs) {
     check(sh(pack("p-one", "usr/bin/p-one", "") + "spi install q.spi") == 3, "unknown author needs an administrator");
     check(sh(pack("app-p", "usr/lib/apps/p.run", "") + "spi install q.spi") == 3 && has("isolado"), "own package that is not an isolated app is refused");
     root_("spi trust /home/ana/.spi/signing.pub");
@@ -288,6 +296,7 @@ int main(int argc, char **argv) {
     check(root_("spi trust /home/ana/.spi/signing.pub && spi install /home/ana/counter/build/app-counter.spi") == 0, "installs the app");
     call({"apps"});
     check(has("counter") && has("type=program"), "app is listed");
+    }
     int64_t win = 0;
     int seen = 0;
     std::string frame;
@@ -316,6 +325,7 @@ int main(int argc, char **argv) {
         std::string id = frame.substr(b + 1, e - b - 1);
         appwin::send(win, std::string("1") + '\0' + kind + '\0' + std::to_string(seen) + ":" + id + '\0' + value);
     };
+    if (programs) {
     check(open("counter") == 0 && wait("Total: 0"), "app opens");
     tap("+1");
     check(wait("Total: 1"), "button works");
@@ -342,6 +352,8 @@ int main(int argc, char **argv) {
     usleep(300000);
     call({"ps"});
     check(!has("sxdemo"), "closing the 3D Demos window ends the program");
+    }
+    if (veu) {
     // Véu: the browser draws its page (a list of things to draw), with fixed bars above and below it
     int vr = open("sxweb");
     // no line under the bar on the home page: only a risk would be shown there
@@ -725,7 +737,11 @@ int main(int argc, char **argv) {
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "94" + '\0' + "Rede Tor");
             event("tap", 94, "");
-            check(wait("País de saída: Automático") && in("item", "78", "Reconectar ao Tor", "path:M17.65"), "Rede Tor");
+            check(wait(std::string("switch") + '\0' + "8531" + '\0' + "Ativar tor" + '\0' + " path:") && frame.find("País de saída") == std::string::npos && frame.find("Pontes") == std::string::npos,
+                  "Rede Tor: off at first, with only the switch");
+            event("value", 8531, "1");
+            check(wait("Estado: Conectado ao Tor") && saved("tor\t1"), "Ativar tor connects at once, without opening a page");
+            check(in("item", "76", "País de saída: Automático") && in("item", "78", "Reconectar ao Tor", "path:M17.65"), "Rede Tor");
             event("tap", 76, "");
             check(wait("Os sites veem o Tor saindo") && in("item", "8001", "Alemanha"), "País de saída lists the countries");
             event("tap", 8001, "");
@@ -784,9 +800,11 @@ int main(int argc, char **argv) {
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "94");
             event("tap", 94, "");
-            wait(std::string("item") + '\0' + "78");
+            wait(std::string("switch") + '\0' + "8531");
+            event("value", 8531, "1");  // the Ajustes were erased above, and Tor is off without them
+            wait("Estado: Conectado ao Tor");
             event("tap", 78, "");
-            wait("Reconectando ao Tor...");
+            check(wait("Reconectando ao Tor..."), "Reconectar ao Tor");
             // the ad blocker of the menu: a tap turns it off and on (green), the options are in Ajustes
             auto block_extra = [&]() {
                 std::string k = std::string("icon") + '\0' + "24" + '\0' + "Bloqueador de anúncio" + '\0' + "path:M";
@@ -1033,6 +1051,118 @@ int main(int argc, char **argv) {
                 wait("foot=#2A2A30");
                 check(style_of().find("status=") == std::string::npos, "a dark phone keeps the dark gray");
                 event("focus", 2, "");
+                // level 10: one theme for the whole window, whatever the one of the system
+                usleep(300000);
+                event("ui", -1, "10 dark");
+                event("focus", 2, "1");
+                check(wait("theme=dark") && style_of().find("window=#222226") != std::string::npos && style_of().find("gray=#222226") != std::string::npos &&
+                          style_of().find("entrytext=#FFFFFF") != std::string::npos && style_of().find("entrydim=#FFFFFF") != std::string::npos,
+                      "level 10, a dark system: the history is white on gray");
+                event("ui", -1, "10 light");
+                check(wait("theme=light") && style_of().find("gray=#FFFFFF") != std::string::npos && style_of().find("entrytext=#000000") != std::string::npos &&
+                          style_of().find("entrydim=#000000") != std::string::npos && style_of().find("sheettext=#000000") != std::string::npos,
+                      "a light system: the history is black on white");
+                event("focus", 2, "");
+                usleep(300000);
+                event("ui", -1, "10 dark");
+                event("tap", 44, "");
+                wait(std::string("item") + '\0' + "88");
+                event("tap", 88, "");
+                check(wait(std::string("item") + '\0' + "8532" + '\0' + "Tema: Igual ao sistema"), "Geral has the theme, the one of the system at first");
+                event("tap", 8532, "");
+                check(wait(std::string("choose") + '\0' + "8533" + '\0' + "Tema" + '\0' + "Claro\x1f") && frame.find("\tEscuro\x1f") != std::string::npos, "Tema asks in the center");
+                event("dialog", 8533, "0");
+                check(wait("Tema: Claro") && saved("tema\tclaro") && style_of().find("theme=light") != std::string::npos, "Claro wins over a dark system");
+                event("tap", 10, "");
+                check(wait(std::string("page") + '\0') && style_of().find("paper=") == std::string::npos, "the home page on white");
+                event("tap", 44, "");
+                wait(std::string("item") + '\0' + "88");
+                event("tap", 88, "");
+                wait("Tema: Claro");
+                event("tap", 8532, "");
+                wait(std::string("choose") + '\0' + "8533");
+                event("dialog", 8533, "1");
+                check(wait("Tema: Escuro") && style_of().find("theme=dark") != std::string::npos && saved("tema\tescuro"), "Escuro");
+                event("tap", 87, "");
+                wait(std::string("item") + '\0' + "92");
+                event("tap", 92, "");
+                wait(std::string("switch") + '\0' + "8511");
+                event("value", 8511, "1");
+                check(wait("Todas as funções do site funcionam normalmente.") && frame.find("Todas as funções dos sites ficam limitadas.") != std::string::npos, "Ativar javascript says what each option does");
+                event("dialog", 8512, "-1");
+                // the + of the home page: the question in the center, over the page
+                call({"read", "/data/user/ana/shield-browser/atalhos"});
+                const std::string four = out;
+                call({"write", "/data/user/ana/shield-browser/atalhos", ""});
+                event("tap", 10, "");
+                wait("paper=#222226");
+                event("value", 2, "file:///home/ana/ad.html");
+                event("submit", 2, "file:///home/ana/ad.html");
+                wait("Pagina");
+                check(style_of().find("theme=dark") != std::string::npos && style_of().find("paper=") == std::string::npos, "a site keeps its own white paper in the dark theme");
+                event("tap", 10, "");  // drawn again, without the shortcuts
+                wait("\x1f+\n");
+                const std::string ask = std::string("form") + '\0' + "8534" + '\0' + "Novo atalho\tSalvar" + '\0';
+                check(page_tap("+") && wait(ask + "Nome\x1f\tLink\x1f") && in("page"), "+ asks the name and the link in the center, over the home page");
+                event("form", 8534, "Bia\x1fnada");
+                check(wait(ask + "Nome\x1f" "Bia\tLink\x1fnada") && frame.find("Endereço inválido.") != std::string::npos, "a bad link: asked again with what was typed");
+                event("form", 8534, "Bia\x1f" "exemplo.org");
+                bool kept = wait("\x1f" "Bia\n");
+                call({"read", "/data/user/ana/shield-browser/atalhos"});
+                check(kept && has("Bia\thttps://exemplo.org"), "Salvar keeps the shortcut and shows it");
+                page_tap("+");
+                wait(ask);
+                event("dialog", 8534, "-1");
+                usleep(300000);
+                call({"read", "/data/user/ana/shield-browser/atalhos"});
+                check(std::count(out.begin(), out.end(), '\n') == 1, "Cancelar adds nothing");
+                call({"write", "/data/user/ana/shield-browser/atalhos", four});
+                // Ativar tor: the notification that stays, .onion, and a Tor that does not start
+                auto rede = [&] {
+                    event("tap", 44, "");
+                    wait(std::string("item") + '\0' + "94");
+                    event("tap", 94, "");
+                    wait(std::string("switch") + '\0' + "8531");
+                };
+                const std::string on_pin = std::string("pin") + '\0' + "-1" + '\0' + "Conectado à rede tor";
+                rede();
+                check(frame.find(on_pin) != std::string::npos, "connected: the notification is in every frame");
+                event("value", 8531, "0");
+                check(wait("Tor desligado: os sites veem o seu endereço IP.") && frame.find(std::string("pin") + '\0') == std::string::npos &&
+                          frame.find("País de saída") == std::string::npos && saved("tor\t0"), "off: the options and the notification go away");
+                event("tap", 10, "");
+                wait(std::string("page") + '\0');
+                event("value", 2, "http://x.onion/f");
+                event("submit", 2, "http://x.onion/f");
+                check(wait("só abrem pelo Tor"), "with Tor off, an .onion address is not looked up");
+                root_("cp /usr/lib/tor/libtor.sig /root/sig; echo x > /usr/lib/tor/libtor.sig");
+                rede();
+                event("value", 8531, "1");
+                check(wait("O Tor foi recusado") && frame.find(std::string("pin") + '\0') == std::string::npos && frame.find("País de saída") != std::string::npos,
+                      "a Tor that does not start: says why, no notification");
+                event("tap", 10, "");
+                wait(std::string("page") + '\0');
+                event("value", 2, "https://site.org/go");
+                event("submit", 2, "https://site.org/go");
+                check(wait("A página não abriu") && frame.find("O Tor foi recusado") != std::string::npos, "and never goes to the direct connection by itself");
+                root_("cp /root/sig /usr/lib/tor/libtor.sig");
+                rede();
+                event("tap", 78, "");
+                check(wait(on_pin), "Reconectar brings it back");
+                // another tab turned it off: this one sees it by itself
+                {
+                    call({"read", "/data/user/ana/shield-browser/ajustes"});
+                    std::string all = out;
+                    size_t at = all.find("tor\t1");
+                    if (at != std::string::npos) all[at + 4] = '0';
+                    call({"write", "/data/user/ana/shield-browser/ajustes", all});
+                    check(at != std::string::npos && wait("Ativar tor" + std::string(1, '\0') + " path:") && frame.find(std::string("pin") + '\0') == std::string::npos, "every tab follows the switch");
+                }
+                event("tap", 10, "");
+                wait(std::string("page") + '\0');
+                event("value", 2, "file:///home/ana/ad.html");
+                event("submit", 2, "file:///home/ana/ad.html");
+                wait("Pagina");
                 event("ui", -1, "7 dark");
             }
             call({"write", "/data/user/ana/shield-browser/ajustes", ""});
@@ -1125,11 +1255,13 @@ int main(int argc, char **argv) {
         tap("Ajustes");
         wait(std::string("item") + '\0' + "94");
         appwin::send(win, std::string("3") + '\0' + "tap" + '\0' + std::to_string(seen) + ":94" + '\0' + "");
-        check(wait("País de saída") && frame.find("Conexão direta") == std::string::npos, "an anonymous tab cannot use the direct connection");
-        check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
+        check(wait("País de saída") && frame.find("Ativar tor") == std::string::npos, "an anonymous tab cannot use the direct connection");
         call({"win_close", std::to_string(win)});
         usleep(300000);
     }
+    }
+    if (!programs) return failures ? 1 : 0;
+    check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
     call({"write", "/home/ana/nao.run", "#!native ls\n"});
     check(call({"win_open", "/home/ana/nao.run"}) == -ENOEXEC, "other native commands do not get a window");
 

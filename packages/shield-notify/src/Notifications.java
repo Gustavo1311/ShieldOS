@@ -46,6 +46,8 @@ public final class Notifications implements Modules.Notify {
     private final List<Item> items = new ArrayList<>();  // newest first
     private final Map<String, Alarm> alarms = new LinkedHashMap<>();
     private final TreeSet<String> blocked = new TreeSet<>(), seen = new TreeSet<>();
+    private final Map<String, String> pinned = new LinkedHashMap<>();  // app: text; only while the app says so, never kept
+    private final Map<String, TextView> pinnedViews = new LinkedHashMap<>();  // of the panel that was opened last
     private boolean quiet, loaded;
 
     public Notifications(Shell s) { shell = s; }
@@ -214,7 +216,30 @@ public final class Notifications implements Modules.Notify {
         return k.getTimeInMillis();
     }
 
-    @Override public int count() { return items.size(); }
+    @Override
+    public void pin(String app, String title) {
+        if (title != null && seen.add(app) && loaded) saveSettings();
+        if (title == null) pinned.remove(app);
+        else pinned.put(app, title);
+        TextView t = pinnedViews.get(app);
+        if (t != null && t.isAttachedToWindow()) {  // the panel is open
+            if (title == null) ((View) t.getParent()).setVisibility(View.GONE);
+            else {
+                t.setText(title);
+                ((View) t.getParent()).setContentDescription(T.t("Notificação: %s", title));
+                ((View) t.getParent()).setVisibility(View.VISIBLE);
+            }
+        }
+        shell.refreshStatus();
+    }
+
+    private List<String> pins() {
+        List<String> l = new ArrayList<>();
+        for (String app : pinned.keySet()) if (!blocked.contains(app)) l.add(app);
+        return l;
+    }
+
+    @Override public int count() { return items.size() + pins().size(); }
 
     @Override
     public void clear() {
@@ -227,7 +252,9 @@ public final class Notifications implements Modules.Notify {
 
     @Override
     public View center(Runnable close) {
-        if (items.isEmpty()) return null;
+        pinnedViews.clear();
+        List<String> stay = pins();
+        if (items.isEmpty() && stay.isEmpty()) return null;
         Context c = shell.getContext();
         LinearLayout box = Ui.column(c);
         LinearLayout head = new LinearLayout(c);
@@ -240,18 +267,31 @@ public final class Notifications implements Modules.Notify {
             clear();
             close.run();
         });
-        head.addView(all);
+        if (!items.isEmpty()) head.addView(all);
         box.addView(head, Ui.wide(0));
+        for (String app : stay) {  // no button to dismiss it: it goes away with what it tells
+            LinearLayout r = new LinearLayout(c);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+            r.setBackground(Ui.press(Ui.round(0x1FFFFFFF, 16), 16, Color.WHITE));
+            r.addView(picture(c, app), new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+            TextView t = Ui.bold(Ui.text(c, pinned.get(app), 15, Color.WHITE));
+            t.setPadding(Ui.dp(12), 0, 0, 0);
+            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            r.setContentDescription(T.t("Notificação: %s", pinned.get(app)));
+            r.setOnClickListener(v -> {
+                close.run();
+                shell.launch(app, null);
+            });
+            pinnedViews.put(app, t);
+            box.addView(r, Ui.wide(8));
+        }
         for (Item i : new ArrayList<>(items)) {
             LinearLayout r = new LinearLayout(c);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(4), Ui.dp(8));
             r.setBackground(Ui.press(Ui.round(0x1FFFFFFF, 16), 16, Color.WHITE));
-            ImageView icon = new ImageView(c);
-            android.graphics.drawable.Drawable d = i.app == null ? null : shell.appIcon(i.app);
-            if (d != null) icon.setImageDrawable(d);
-            else icon.setImageResource(R.drawable.ic_bell);
-            r.addView(icon, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+            r.addView(picture(c, i.app), new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
             LinearLayout col = Ui.column(c);
             col.setPadding(Ui.dp(12), 0, Ui.dp(4), 0);
             TextView t = Ui.bold(Ui.text(c, i.title, 15, Color.WHITE));
@@ -265,7 +305,7 @@ public final class Notifications implements Modules.Notify {
             r.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Dispensar %s", i.title), Color.WHITE, v -> {
                 dismiss(i);
                 ((LinearLayout) r.getParent()).removeView(r);
-                if (items.isEmpty()) box.setVisibility(View.GONE);
+                if (items.isEmpty() && pins().isEmpty()) box.setVisibility(View.GONE);
             }));
             r.setContentDescription(T.t("Notificação: %s", i.title + (i.text.isEmpty() ? "" : ". " + i.text)));
             r.setOnClickListener(v -> {
@@ -275,6 +315,14 @@ public final class Notifications implements Modules.Notify {
             box.addView(r, Ui.wide(8));
         }
         return box;
+    }
+
+    private ImageView picture(Context c, String app) {
+        ImageView icon = new ImageView(c);
+        android.graphics.drawable.Drawable d = app == null ? null : shell.appIcon(app);
+        if (d != null) icon.setImageDrawable(d);
+        else icon.setImageResource(R.drawable.ic_bell);
+        return icon;
     }
 
     /** "now", the hour today, or the date. */

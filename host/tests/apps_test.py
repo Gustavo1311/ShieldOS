@@ -127,6 +127,15 @@ for d, n in (("old", "5"), ("new", "9")):
 cached = [x.split("/")[-1] for x in zipfile.ZipFile(f"{work}/new/shieldos.zip").namelist() if "/var/cache/spi/" in "/" + x]
 check("shield-browser-1.5.7.spi" in cached and "hello-shield-1.0.1.spi" in cached,
       "a package whose content did not change keeps its version in the next build; a changed one gets a new one")
-r = subprocess.run([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data"], stdout=subprocess.DEVNULL, timeout=600)
-check(r.returncode == 0, "tools and apps on the real kernel")
+# two halves, each on a system of its own, side by side
+runs = {p: subprocess.Popen([f"{build}/test_apps", f"{work}/shieldos.zip", f"{work}/data-{p}", p], stdout=subprocess.DEVNULL,
+                            stderr=open(f"{work}/{p}.log", "wb")) for p in ("programs", "veu")}
+for p, r in runs.items():
+    try:
+        code = r.wait(timeout=800)
+    except subprocess.TimeoutExpired:
+        r.kill()
+        code = -1
+    sys.stderr.write(open(f"{work}/{p}.log", encoding="utf-8", errors="replace").read())
+    check(code == 0, f"tools and apps on the real kernel: {p}")
 sys.exit(1 if fails else 0)
