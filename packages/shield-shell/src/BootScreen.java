@@ -16,6 +16,7 @@ import com.shield.app.R;
 final class BootScreen extends ScrollView {
     private final Shell shell;
     private final Ui.Clamp col;
+    private final FrameLayout center;  // fills the screen: it gets the touch and hold (a ScrollView never sees one)
 
     BootScreen(Shell s) {
         super(s.getContext());
@@ -23,7 +24,7 @@ final class BootScreen extends ScrollView {
         setFillViewport(true);
         setClickable(true);
         setBackgroundColor(Theme.window());
-        FrameLayout center = new FrameLayout(getContext());
+        center = new FrameLayout(getContext());
         col = new Ui.Clamp(getContext(), 400);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.setPadding(Ui.dp(28), Ui.dp(28), Ui.dp(28), Ui.dp(28));
@@ -34,8 +35,7 @@ final class BootScreen extends ScrollView {
     private void head(String title, String body) {
         Context c = getContext();
         stopAnimation();
-        setOnLongClickListener(null);
-        setLongClickable(false);
+        held(null);
         setBackgroundColor(Theme.window());
         col.removeAllViews();
         View logo = new View(c);
@@ -81,8 +81,7 @@ final class BootScreen extends ScrollView {
     void animation(boolean fresh) {
         Context c = getContext();
         col.removeAllViews();
-        setOnLongClickListener(null);  // the menu of the boot loader is only asked on its own screen
-        setLongClickable(false);
+        held(null);  // the menu of the boot loader is only asked on its own screen
         setBackgroundColor(Color.BLACK);
         animating = true;
         shownAt = android.os.SystemClock.uptimeMillis();
@@ -127,6 +126,20 @@ final class BootScreen extends ScrollView {
 
     boolean animating() { return animating; }
 
+    /** Touch and hold anywhere on the screen runs r, once (null: nothing). */
+    private void held(Runnable r) {
+        if (r == null) {
+            center.setOnLongClickListener(null);
+            center.setLongClickable(false);
+            return;
+        }
+        center.setOnLongClickListener(v -> {
+            held(null);
+            r.run();
+            return true;
+        });
+    }
+
     // ---------- Shield Boot: the boot loader ----------
 
     /** The screen of the boot loader: which kernel, the mode, and how to open the menu (touch and hold). */
@@ -142,18 +155,14 @@ final class BootScreen extends ScrollView {
             text.addView(t, Ui.wide(i == 0 ? 0 : i == lines.length - 1 ? 24 : 8));
         }
         col.addView(text, new LinearLayout.LayoutParams(-1, -2));
-        setOnLongClickListener(v -> {
-            setOnLongClickListener(null);
-            held.run();
-            return true;
-        });
+        held(held);
     }
 
     /** The boot menu: chosen gets "normal", "seguranca", "reserva", "reparar" or "apagar". */
     void bootMenu(java.util.function.Consumer<String> chosen) {
         Context c = getContext();
         stopAnimation();
-        setOnLongClickListener(null);
+        held(null);
         col.removeAllViews();
         setBackgroundColor(Color.BLACK);
         TextView t = Ui.text(c, T.t("Shield Boot · menu de inicialização"), 17, Color.WHITE);
