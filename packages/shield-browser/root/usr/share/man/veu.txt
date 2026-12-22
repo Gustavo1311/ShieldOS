@@ -76,8 +76,9 @@ AJUSTES
   Menus por categoria; cada um abre a sua tela (a barra de pesquisa
   so aparece na pagina inicial e nos sites; nas outras telas o topo
   tem Voltar e o nome da tela, em letras grandes).
-  Geral               tema (claro, com textos pretos; escuro, cinza com
-                      textos brancos; ou igual ao sistema), modo
+  Geral               Tema do navegador, escolhido no centro da tela
+                      (claro, com textos pretos; escuro, cinza com
+                      textos brancos; ou manter tema do sistema), modo
                       desktop e carregar imagens sempre.
   Pesquisa            o mecanismo de pesquisa (DuckDuckGo, Startpage,
                       Mojeek ou Brave Search, cada um com o seu icone),
@@ -100,9 +101,10 @@ AJUSTES
   Rede Tor            Ativar tor; ligado, conecta na hora e mostra
                       estado, reconectar, pais de saida e pontes. Uma
                       notificacao fixa no painel diz se esta conectando
-                      ou conectado. Se o Tor falhar, as paginas nao
-                      abrem: o Veu nao passa sozinho para a conexao
-                      direta.
+                      (com a porcentagem) ou conectado; ela aparece
+                      tambem no topo da tela ate conectar. Se o Tor
+                      falhar, as paginas nao abrem: o Veu nao passa
+                      sozinho para a conexao direta.
   Downloads           salvar sem perguntar, a pasta de download
                       (escolhida no app Arquivos, dentro da sua pasta
                       pessoal) e ver os arquivos baixados, so essa

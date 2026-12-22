@@ -1200,5 +1200,31 @@ Do pacote shield-kernel	From the package shield-kernel
 Cópia de reserva do app	Backup copy in the app
 Em uso porque: %s	In use because: %s
 Reiniciar para usar o núcleo novo	Restart to use the new kernel
+O núcleo do pacote volta ao reiniciar.	The kernel of the package comes back after restarting.
+Reiniciar com o núcleo do pacote	Restart with the kernel of the package
 Interface do pacote shield-shell	Interface from the package shield-shell
 Interface: cópia de reserva do app	Interface: backup copy in the app
+Núcleo: pacote build %s · assinatura conferida	Kernel: package build %s · signature checked
+Núcleo: reserva do APK (build %s) · %s	Kernel: backup in the APK (build %s) · %s
+Modo: segurança	Mode: safe
+Modo: normal	Mode: normal
+Iniciando o núcleo…	Starting the kernel…
+Toque e segure para abrir o menu de inicialização	Touch and hold to open the boot menu
+escolhido no menu	chosen in the menu
+Não foi possível reparar o sistema: conecte à internet e tente de novo pelo menu de inicialização.	The system could not be repaired: connect to the internet and try again from the boot menu.
+Reparando o sistema…	Repairing the system…
+Shield Boot · menu de inicialização	Shield Boot · boot menu
+Iniciar normalmente	Start normally
+Com tudo o que está instalado.	With everything that is installed.
+Só o que veio com o sistema. Vale até reiniciar.	Only what came with the system. Lasts until restarting.
+Núcleo de reserva (do APK)	Backup kernel (from the APK)
+Usa o núcleo que vem dentro do app, em vez do pacote.	Uses the kernel inside the app instead of the package.
+Recuperação	Recovery
+Reparar o sistema ou apagar tudo.	Repair the system or erase everything.
+Shield Boot · recuperação	Shield Boot · recovery
+Reparar o sistema	Repair the system
+Baixa o sistema de novo e regrava os arquivos dele. Contas, arquivos e cofre ficam.	Downloads the system again and rewrites its files. Accounts, files and the vault stay.
+%s, selecionado	%s, selected
+Modo de segurança: só o que veio com o sistema. Reinicie para sair.	Safe mode: only what came with the system. Restart to leave it.
+Modo de segurança: só o que veio com o sistema abre. Reinicie para sair.	Safe mode: only what came with the system opens. Restart to leave it.
+Tema do navegador	Browser theme

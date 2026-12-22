@@ -116,6 +116,14 @@ int main(int argc, char **argv) {
     kl_started(data);
     CHECK(kl_pick(root, data, "x64", key, &k, &why) == 1, "started fine: used again");
     free(k.so);
+    /* Shield Boot > Núcleo de reserva: picked, then the copy of the APK chosen instead (kl_started, as nativePrepare
+       does): the package was not tried, so it is neither marked as failed nor left half started */
+    kl_started(data);
+    CHECK(kl_pick(root, data, "x64", key, &k, &why) == 1, "the reserve chosen in the menu: the package is used again next time");
+    free(k.so);
+    kl_started(data);
+    CHECK(kl_pick(root, data, "x64", key, &k, &why) == 1, "and again");
+    free(k.so);
     CHECK(kl_pick(root, data, "x64", key, &k, &why) == 1, "one start that did not finish (Android closed the app): tried again");
     free(k.so);
     CHECK(kl_pick(root, data, "x64", key, &k, &why) == 0 && strcmp(why, KL_FAILED) == 0, "two in a row: the copy of the APK");

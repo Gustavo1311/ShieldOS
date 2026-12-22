@@ -75,7 +75,9 @@ final class ScriptApp extends ShellApp {
     // 10: "theme=light|dark" in "style": the whole window (and its menus and questions) in that theme, whatever the
     //    one of the system; more keys: "window", "card", "fg", "dim" and "paper" (behind a web page); "form": a
     //    question in the center with fields; "pin": a notification that stays while the program shows it
-    static final int UI_LEVEL = 10;
+    // 11: "pick": a choice in the center with round marks (extra: the option now, \x1e, the options by tab); "text" with the extra "lead":
+    //    centered at the top of a screen; "pin" with a percentage (0 to 100) in its extra: how far it is
+    static final int UI_LEVEL = 11;
     /** The element of events that belong to no element: programs made before them ignore it. */
     private static final String NOWHERE = "0:-1";
     private int sent;
@@ -132,6 +134,20 @@ final class ScriptApp extends ShellApp {
         } finally {
             Theme.dark = system;
             wearing = false;
+        }
+    }
+
+    /** Runs r with the theme of the system: what goes outside the window (a banner at the top, a toast). */
+    private void unskinned(Runnable r) {
+        if (!wearing) {
+            r.run();
+            return;
+        }
+        Theme.dark = system;
+        try {
+            r.run();
+        } finally {
+            Theme.dark = skin;
         }
     }
 
@@ -267,7 +283,7 @@ final class ScriptApp extends ShellApp {
     private List<String> paint(String[] f, boolean fresh) {
         page.title(f[2], null);
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
-        if (fresh && !f[4].isEmpty()) shell.toast(f[4]);
+        if (fresh && !f[4].isEmpty()) unskinned(() -> shell.toast(f[4]));
         Item now = new Item("root");
         List<Item> open = new ArrayList<>();
         open.add(now);
@@ -284,6 +300,7 @@ final class ScriptApp extends ShellApp {
         hold = false;
         capture = false;
         String menu = null, menuDesc = "", fabIcon = null, fabDesc = "", fabId = "", dockId = null, dockText = "", pin = null;
+        int pinPct = -1;
         List<String> actions = new ArrayList<>();
         for (int i = 5; i + 3 < f.length; i += 4) {
             if (f[i].equals("pageimg")) continue;
@@ -312,12 +329,22 @@ final class ScriptApp extends ShellApp {
                 if (fresh) choose(f[0] + ":" + f[i + 1], f[i + 2], f[i + 3]);
                 continue;
             }
+            if (f[i].equals("pick")) {  // a choice with round marks in the center, asked once
+                int cut = f[i + 3].indexOf('\u001e');  // extra: the option now, \x1e, the options
+                if (fresh) pick(f[0] + ":" + f[i + 1], f[i + 2], cut < 0 ? f[i + 3] : f[i + 3].substring(cut + 1), cut < 0 ? "" : f[i + 3].substring(0, cut));
+                continue;
+            }
             if (f[i].equals("form")) {  // a question with fields in the center, asked once
                 if (fresh) form(f[0] + ":" + f[i + 1], f[i + 2], f[i + 3]);
                 continue;
             }
             if (f[i].equals("pin")) {
                 pin = f[i + 2];
+                try {
+                    pinPct = f[i + 3].isEmpty() ? -1 : Math.max(0, Math.min(100, Integer.parseInt(f[i + 3])));
+                } catch (NumberFormatException e) {
+                    pinPct = -1;
+                }
                 continue;
             }
             if (f[i].equals("dock")) {  // a button fixed at the bottom, centered
@@ -372,7 +399,11 @@ final class ScriptApp extends ShellApp {
         docked(dockId, dockText);
         page.root.setBackgroundColor(look("window", Theme.window()));
         Shell.Window me = myWindow();
-        if (me != null) shell.pin(this, me.entry.id, pin);
+        if (me != null) {
+            String pinText = pin;
+            int pinLevel = pinPct;
+            unskinned(() -> shell.pin(this, me.entry.id, pinText, pinLevel));
+        }
         if (got.length() > 0)
             for (Item x : root.kids)
                 if (x.type.equals("page"))
@@ -652,6 +683,90 @@ final class ScriptApp extends ShellApp {
         d[0].button(T.t("Cancelar"), Ui.FLAT, () -> send("dialog", id, "-1"));
     }
 
+    /** A choice in the center: each option a line with a round mark, the one now blue and full. A tap marks it,
+     * and the question closes a moment later so the mark is seen; the answer is its number, or -1. */
+    private void pick(String id, String title, String options, String now) {
+        String[] o = options.split("\t");
+        int was;
+        try {
+            was = Integer.parseInt(now.trim());
+        } catch (NumberFormatException e) {
+            was = -1;
+        }
+        LinearLayout list = Ui.column(c);
+        Shell.Dialog[] d = new Shell.Dialog[1];
+        RadioMark[] marks = new RadioMark[o.length];
+        boolean[] answered = {false};
+        for (int i = 0; i < o.length; i++) {
+            LinearLayout r = new LinearLayout(c);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setMinimumHeight(Ui.dp(52));
+            r.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(12), Ui.dp(6));
+            r.setBackground(Ui.press(null, 14, fg()));
+            marks[i] = new RadioMark(c, i == was, fg());
+            r.addView(marks[i], new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24)));
+            TextView t = Ui.text(c, o[i], 16, fg());
+            t.setPadding(Ui.dp(16), 0, 0, 0);
+            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            r.setContentDescription(i == was ? T.t("%s, selecionado", o[i]) : o[i]);
+            String n = String.valueOf(i);
+            int k = i;
+            r.setOnClickListener(v -> {
+                if (answered[0]) return;
+                answered[0] = true;
+                for (int j = 0; j < marks.length; j++) marks[j].set(j == k);
+                send("dialog", id, n);
+                v.postDelayed(() -> {
+                    if (d[0] != null) d[0].close();
+                }, 250);
+            });
+            list.addView(r, Ui.wide(i == 0 ? 0 : 2));
+        }
+        d[0] = shell.dialog(title, null, list).closed(() -> {
+            if (!answered[0]) {
+                answered[0] = true;
+                send("dialog", id, "-1");
+            }
+        });
+        d[0].button(T.t("Cancelar"), Ui.FLAT, () -> {});
+    }
+
+    /** The round mark of an option: a ring, and blue and full with a white dot when it is the one chosen. */
+    static final class RadioMark extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final int ring;
+        private boolean on;
+
+        RadioMark(Context c, boolean on, int ring) {
+            super(c);
+            this.on = on;
+            this.ring = ring;
+        }
+
+        void set(boolean v) {
+            if (on == v) return;
+            on = v;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas cv) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = Math.min(cx, cy) - Ui.dp(2);
+            if (on) {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(Theme.accent);
+                cv.drawCircle(cx, cy, r + Ui.dp(1), paint);
+                paint.setColor(0xFFFFFFFF);
+                cv.drawCircle(cx, cy, r * 0.42f, paint);
+            } else {
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(Ui.dp(2));
+                paint.setColor((ring & 0x00FFFFFF) | 0x99000000);
+                cv.drawCircle(cx, cy, r, paint);
+            }
+        }
+    }
+
     /** A question with fields: title is "title \t button", fields are separated by tabs, each "name \x1f value". The
      * answer is "form" with the values separated by \x1f, or "dialog" -1 when it was closed. */
     private void form(String id, String title, String fields) {
@@ -807,9 +922,9 @@ final class ScriptApp extends ShellApp {
                 return;
             case "text": {
                 TextView t = (TextView) x.view;
-                boolean center = x.extra.equals("center");  // a message alone on the screen
-                t.setGravity(center ? Gravity.CENTER : Gravity.START);
-                t.setPadding(center ? Ui.dp(20) : 0, center ? Ui.dp(60) : 0, center ? Ui.dp(20) : 0, 0);
+                boolean center = x.extra.equals("center"), lead = x.extra.equals("lead");  // a message alone; a line at the top
+                t.setGravity(center || lead ? Gravity.CENTER : Gravity.START);
+                t.setPadding(center || lead ? Ui.dp(20) : 0, center ? Ui.dp(60) : lead ? Ui.dp(4) : 0, center || lead ? Ui.dp(20) : 0, lead ? Ui.dp(12) : 0);
                 t.setTextColor(center ? dim() : look("text", fg()));
                 if (x.parent.equals("grid")) {  // the name under an icon of a grid: centered, the same size in every column
                     t.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1456,86 +1571,6 @@ final class ScriptApp extends ShellApp {
         }
     }
 
-    /** A row that can be swiped to either side: past a third of its width (or flung) it slides out and says so. */
-    static final class SwipeRow extends FrameLayout {
-        private final View row;
-        private final Runnable removed;
-        private final int slop;
-        private float downX, downY;
-        private boolean dragging, gone;
-        private VelocityTracker speed;
-
-        SwipeRow(Context c, View row, Runnable removed) {
-            super(c);
-            this.row = row;
-            this.removed = removed;
-            slop = ViewConfiguration.get(c).getScaledTouchSlop();
-        }
-
-        void reset() {
-            if (dragging) return;
-            gone = false;
-            row.animate().cancel();
-            row.setTranslationX(0);
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent e) {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = e.getX();
-                    downY = e.getY();
-                    dragging = false;
-                    if (speed != null) speed.recycle();
-                    speed = VelocityTracker.obtain();
-                    speed.addMovement(e);
-                    return false;
-                case MotionEvent.ACTION_MOVE: {
-                    if (speed != null) speed.addMovement(e);
-                    float dx = e.getX() - downX, dy = e.getY() - downY;
-                    if (gone || Math.abs(dx) <= slop || Math.abs(dx) <= Math.abs(dy) * 1.5f) return false;
-                    dragging = true;  // sideways: the row follows the finger and the list does not scroll
-                    downX += Math.signum(dx) * slop;
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                    return true;
-                }
-                default:
-                    return false;
-            }
-        }
-
-        @SuppressLint("ClickableViewAccessibility")
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            if (!dragging) return super.onTouchEvent(e);
-            if (speed != null) speed.addMovement(e);
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_MOVE:
-                    row.setTranslationX(e.getX() - downX);
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    dragging = false;
-                    float tx = row.getTranslationX(), v = 0;
-                    if (speed != null) {
-                        speed.computeCurrentVelocity(1000);
-                        v = speed.getXVelocity();
-                        speed.recycle();
-                        speed = null;
-                    }
-                    boolean flung = Math.abs(v) > Ui.dp(900) && Math.signum(v) == Math.signum(tx);
-                    if (e.getActionMasked() == MotionEvent.ACTION_UP && tx != 0 && (Math.abs(tx) > getWidth() * 0.35f || flung)) {
-                        gone = true;
-                        row.animate().translationX(Math.signum(tx) * getWidth()).setDuration(160).withEndAction(removed).start();
-                    } else row.animate().translationX(0).setDuration(160).start();
-                    return true;
-                }
-                default:
-                    return true;
-            }
-        }
-    }
-
     /** Places its children in columns of the same width, row after row ("grid"). */
     static final class Grid extends LinearLayout {
         private int cols = 2;
@@ -1626,7 +1661,7 @@ final class ScriptApp extends ShellApp {
     @Override
     public void closed() {
         closed = true;
-        shell.pin(this, null, null);
+        unskinned(() -> shell.pin(this, null, null, -1));
         if (win != 0) Session.call(null, "win_close", win);
     }
 }

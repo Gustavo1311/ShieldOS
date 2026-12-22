@@ -12,6 +12,8 @@ import com.shield.app.R;
 import com.shield.app.ui.Modules;
 import com.shield.app.ui.Session;
 import com.shield.app.ui.Shell;
+import com.shield.app.ui.SwipeRow;
+import com.shield.app.ui.Theme;
 import com.shield.app.ui.T;
 import com.shield.app.ui.Ui;
 
@@ -30,6 +32,8 @@ import java.util.TreeSet;
  */
 public final class Notifications implements Modules.Notify {
     private static final int KEEP = 50;
+    /** The notifications that stay of the system itself (no app opens from them). */
+    private static final String SYSTEM = "system";
     private static final long LATE = 24 * 3600000L;
 
     private static final class Item {
@@ -47,7 +51,9 @@ public final class Notifications implements Modules.Notify {
     private final Map<String, Alarm> alarms = new LinkedHashMap<>();
     private final TreeSet<String> blocked = new TreeSet<>(), seen = new TreeSet<>();
     private final Map<String, String> pinned = new LinkedHashMap<>();  // app: text; only while the app says so, never kept
-    private final Map<String, TextView> pinnedViews = new LinkedHashMap<>();  // of the panel that was opened last
+    private final Map<String, Integer> pinnedPct = new LinkedHashMap<>();  // app: how far it is, or -1
+    private final Map<String, View> pinnedViews = new LinkedHashMap<>();  // of the panel that was opened last
+    private final Map<String, Shell.Banner> pinBanners = new LinkedHashMap<>();  // at the top of the screen now
     private boolean quiet, loaded;
 
     public Notifications(Shell s) { shell = s; }
@@ -148,7 +154,7 @@ public final class Notifications implements Modules.Notify {
         items.add(0, i);
         while (items.size() > KEEP) items.remove(items.size() - 1);
         saveList();
-        if (!quiet && (app == null || !shell.showing(app))) shell.banner(i.title, i.text, () -> open(i));
+        if (!quiet) shell.banner(i.title, i.text, -1, 5000, () -> open(i));  // at the top, even with the app open
         shell.refreshStatus();
     }
 
@@ -217,20 +223,47 @@ public final class Notifications implements Modules.Notify {
     }
 
     @Override
-    public void pin(String app, String title) {
-        if (title != null && seen.add(app) && loaded) saveSettings();
-        if (title == null) pinned.remove(app);
-        else pinned.put(app, title);
-        TextView t = pinnedViews.get(app);
-        if (t != null && t.isAttachedToWindow()) {  // the panel is open
-            if (title == null) ((View) t.getParent()).setVisibility(View.GONE);
+    public void pin(String app, String title) { pin(app, title, -1); }
+
+    @Override
+    public void pin(String app, String title, int percent) {
+        if (title != null && !SYSTEM.equals(app) && seen.add(app) && loaded) saveSettings();  // the system is not an app to block
+        boolean fresh = title != null && !pinned.containsKey(app);
+        if (title == null) {
+            pinned.remove(app);
+            pinnedPct.remove(app);
+        } else {
+            pinned.put(app, title);
+            pinnedPct.put(app, percent);
+        }
+        View r = pinnedViews.get(app);
+        if (r != null && r.isAttachedToWindow()) {  // the panel is open
+            if (title == null) r.setVisibility(View.GONE);
             else {
-                t.setText(title);
-                ((View) t.getParent()).setContentDescription(T.t("Notificação: %s", title));
-                ((View) t.getParent()).setVisibility(View.VISIBLE);
+                fill(r, title, percent);
+                r.setVisibility(View.VISIBLE);
             }
         }
+        banner(app, title, percent, fresh);
         shell.refreshStatus();
+    }
+
+    /** The banner of a notification that stays: shown when it comes, it follows how far it is, and once done (or
+     * without a percentage) it goes away after a few seconds. Swiped away, it does not come back. */
+    private void banner(String app, String title, int percent, boolean fresh) {
+        Shell.Banner b = pinBanners.get(app);
+        if (title == null || blocked.contains(app)) {
+            if (b != null) b.close();
+            pinBanners.remove(app);
+            return;
+        }
+        if (b == null || !b.open()) {
+            if (!fresh || quiet) return;
+            b = shell.banner(title, null, percent, 0, SYSTEM.equals(app) ? null : () -> shell.launch(app, null));
+            if (b == null) return;
+            pinBanners.put(app, b);
+        } else b.set(title, null, percent);
+        b.closeIn(percent >= 0 && percent < 100 ? 0 : 4000);
     }
 
     private List<String> pins() {
@@ -253,75 +286,103 @@ public final class Notifications implements Modules.Notify {
     @Override
     public View center(Runnable close) {
         pinnedViews.clear();
+        int ink = Shell.panelInk(), soft = Theme.dark ? 0xCCFFFFFF : 0x99000000, row = Theme.dark ? 0x1FFFFFFF : 0xFFF1F3F4;
         List<String> stay = pins();
         if (items.isEmpty() && stay.isEmpty()) return null;
         Context c = shell.getContext();
         LinearLayout box = Ui.column(c);
         LinearLayout head = new LinearLayout(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.bold(Ui.text(c, T.t("Notificações"), 15, Color.WHITE)), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView all = Ui.bold(Ui.text(c, T.t("Limpar tudo"), 14, Color.WHITE));
+        head.addView(Ui.bold(Ui.text(c, T.t("Notificações"), 15, ink)), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView all = Ui.bold(Ui.text(c, T.t("Limpar tudo"), 14, ink));
         all.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(4), Ui.dp(8));
-        all.setBackground(Ui.press(null, 12, Color.WHITE));
+        all.setBackground(Ui.press(null, 12, ink));
         all.setOnClickListener(v -> {
             clear();
             close.run();
         });
         if (!items.isEmpty()) head.addView(all);
         box.addView(head, Ui.wide(0));
-        for (String app : stay) {  // no button to dismiss it: it goes away with what it tells
+        for (String app : stay) {  // no button to dismiss it: it goes away with what it tells; swiped, it comes back
             LinearLayout r = new LinearLayout(c);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
-            r.setBackground(Ui.press(Ui.round(0x1FFFFFFF, 16), 16, Color.WHITE));
+            r.setBackground(Ui.press(Ui.round(row, 16), 16, ink));
             r.addView(picture(c, app), new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
-            TextView t = Ui.bold(Ui.text(c, pinned.get(app), 15, Color.WHITE));
-            t.setPadding(Ui.dp(12), 0, 0, 0);
-            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-            r.setContentDescription(T.t("Notificação: %s", pinned.get(app)));
+            LinearLayout col = Ui.column(c);
+            col.setPadding(Ui.dp(12), 0, 0, 0);
+            TextView t = Ui.bold(Ui.text(c, "", 15, ink));
+            col.addView(t);
+            android.widget.ProgressBar bar = new android.widget.ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Theme.accent));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Theme.dark ? 0x33FFFFFF : 0x22000000));
+            col.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(6)) {{ topMargin = Ui.dp(8); }});
+            r.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             r.setOnClickListener(v -> {
                 close.run();
-                shell.launch(app, null);
+                if (!SYSTEM.equals(app)) shell.launch(app, null);
             });
-            pinnedViews.put(app, t);
-            box.addView(r, Ui.wide(8));
+            r.setTag(new View[] {t, bar});
+            SwipeRow sw = new SwipeRow(c, r, null);
+            sw.addView(r);
+            fill(sw, pinned.get(app), pinnedPct.containsKey(app) ? pinnedPct.get(app) : -1);
+            pinnedViews.put(app, sw);
+            box.addView(sw, Ui.wide(8));
         }
         for (Item i : new ArrayList<>(items)) {
             LinearLayout r = new LinearLayout(c);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(4), Ui.dp(8));
-            r.setBackground(Ui.press(Ui.round(0x1FFFFFFF, 16), 16, Color.WHITE));
+            r.setBackground(Ui.press(Ui.round(row, 16), 16, ink));
             r.addView(picture(c, i.app), new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
             LinearLayout col = Ui.column(c);
             col.setPadding(Ui.dp(12), 0, Ui.dp(4), 0);
-            TextView t = Ui.bold(Ui.text(c, i.title, 15, Color.WHITE));
+            TextView t = Ui.bold(Ui.text(c, i.title, 15, ink));
             t.setMaxLines(2);
             col.addView(t);
             String sub = (i.text.isEmpty() ? "" : i.text + "  ·  ") + when(c, i.when);
-            TextView s = Ui.text(c, sub, 13, 0xCCFFFFFF);
+            TextView s = Ui.text(c, sub, 13, soft);
             s.setMaxLines(3);
             col.addView(s);
             r.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-            r.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Dispensar %s", i.title), Color.WHITE, v -> {
+            View[] holder = new View[1];
+            Runnable gone = () -> {  // the X, or swiped to a side
                 dismiss(i);
-                ((LinearLayout) r.getParent()).removeView(r);
+                box.removeView(holder[0]);
                 if (items.isEmpty() && pins().isEmpty()) box.setVisibility(View.GONE);
-            }));
+            };
+            SwipeRow sw = new SwipeRow(c, r, gone);
+            sw.addView(r);
+            holder[0] = sw;
+            r.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Dispensar %s", i.title), ink, v -> gone.run()));
             r.setContentDescription(T.t("Notificação: %s", i.title + (i.text.isEmpty() ? "" : ". " + i.text)));
             r.setOnClickListener(v -> {
                 close.run();
                 open(i);
             });
-            box.addView(r, Ui.wide(8));
+            box.addView(sw, Ui.wide(8));
         }
         return box;
+    }
+
+    /** The row of a notification that stays: its text, and a bar while it is not done. */
+    private static void fill(View sw, String title, int percent) {
+        View r = ((android.view.ViewGroup) sw).getChildAt(0);
+        View[] v = (View[]) r.getTag();
+        ((TextView) v[0]).setText(title);
+        android.widget.ProgressBar bar = (android.widget.ProgressBar) v[1];
+        boolean going = percent >= 0 && percent < 100;
+        bar.setVisibility(going ? View.VISIBLE : View.GONE);
+        if (going) bar.setProgress(percent);
+        r.setContentDescription(T.t("Notificação: %s", title));
     }
 
     private ImageView picture(Context c, String app) {
         ImageView icon = new ImageView(c);
         android.graphics.drawable.Drawable d = app == null ? null : shell.appIcon(app);
         if (d != null) icon.setImageDrawable(d);
-        else icon.setImageResource(R.drawable.ic_bell);
+        else icon.setImageResource(SYSTEM.equals(app) ? R.drawable.ic_shield : R.drawable.ic_bell);
         return icon;
     }
 

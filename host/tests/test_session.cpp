@@ -44,6 +44,17 @@ int main(int argc, char **argv) {
         fwrite(e.data.data(), 1, e.data.size(), f);
         fclose(f);
     }
+    {
+        // safe mode (Shield Boot): init starts the scripts of the system and skips one of a package of outside
+        auto put = [&](const std::string &p, const std::string &d, bool add) {
+            FILE *f = fopen((root + p).c_str(), add ? "ab" : "wb");
+            if (f) fwrite(d.data(), 1, d.size(), f), fclose(f);
+        };
+        put("/boot/modo", "seguranca\n", false);
+        put("/etc/init.d/90-fora", "echo x > /run/fora-rodou\n", false);
+        put("/etc/init.d/91-dentro", "echo x > /run/dentro-rodou\n", false);
+        put("/var/lib/spi/owners.db", "jogo-de-fora /etc/init.d/90-fora\nshield-base /etc/init.d/91-dentro\n", true);
+    }
     snprintf(g_host_data_dir, sizeof g_host_data_dir, "%s/private", dir.c_str());
     kernel_set_gui(1);
     userland_init();
@@ -94,6 +105,8 @@ int main(int argc, char **argv) {
     check(call({"admin", "", "", "whoami"}) == -EACCES, "login and unlocking do not grant administration");
     check(call({"admin", "errada", "", "whoami"}) == -EACCES, "administration with the wrong password fails");
     check(call({"admin", "segredo1", "", "whoami"}) == 0 && out == "root\n", "administration with password");
+    check(call({"admin", "", "", "cat", "/run/dentro-rodou"}) == 0 && call({"admin", "", "", "cat", "/run/fora-rodou"}) != 0,
+          "safe mode: the scripts of the system start, the one of a package of outside does not");
     check(call({"admin", "", "", "privacy", "location", "on"}) == 0, "changes a privacy switch");
     check(call({"read", "/sys/kernel/privacy"}) == 0 && out.find("location=on") != std::string::npos, "switch applied");
     check(call({"admin", "", "", "useradd", "bia"}) != 0 && call({"admin", "", "segredo3\nsegredo3\n", "useradd", "bia"}) == 0, "password arrives through a pipe");

@@ -1083,6 +1083,23 @@ int main(int argc, char **argv) {
                 wait(std::string("choose") + '\0' + "8533");
                 event("dialog", 8533, "1");
                 check(wait("Tema: Escuro") && style_of().find("theme=dark") != std::string::npos && saved("tema\tescuro"), "Escuro");
+                // level 11: the round marks in the center, with the option now
+                event("ui", -1, "11 dark");
+                check(wait(std::string("item") + '\0' + "8532" + '\0' + "Tema: Escuro"), "level 11: Geral as before");
+                event("tap", 8532, "");
+                check(wait(std::string("pick") + '\0' + "8533" + '\0' + "Tema do navegador" + '\0' + "1\x1e" "Claro\tEscuro\tManter tema do sistema"),
+                      "level 11: Tema do navegador with round marks, Escuro marked");
+                event("dialog", 8533, "2");
+                check(wait("Tema: Manter tema do sistema") && saved("tema\tsistema"), "Manter tema do sistema is kept");
+                event("tap", 8532, "");
+                check(wait(std::string("pick") + '\0' + "8533" + '\0' + "Tema do navegador" + '\0' + "2\x1e"), "the system one marked now");
+                event("dialog", 8533, "-1");
+                usleep(300000);
+                check(saved("tema\tsistema"), "Cancelar changes nothing");
+                event("tap", 8532, "");
+                wait(std::string("pick") + '\0' + "8533");
+                event("dialog", 8533, "1");
+                check(wait("Tema: Escuro") && saved("tema\tescuro"), "back to Escuro");
                 event("tap", 87, "");
                 wait(std::string("item") + '\0' + "92");
                 event("tap", 92, "");
@@ -1126,7 +1143,9 @@ int main(int argc, char **argv) {
                 };
                 const std::string on_pin = std::string("pin") + '\0' + "-1" + '\0' + "Conectado à rede tor";
                 rede();
-                check(frame.find(on_pin) != std::string::npos, "connected: the notification is in every frame");
+                check(frame.find(on_pin + '\0' + "100") != std::string::npos, "connected: the notification is in every frame (level 11: at 100%)");
+                check(frame.find(std::string("text") + '\0' + "-1" + '\0' + "Ativar a rede tor para navegar em segurança." + '\0' + "lead") != std::string::npos,
+                      "Rede Tor: the centered line at the top");
                 event("value", 8531, "0");
                 check(wait("Tor desligado: os sites veem o seu endereço IP.") && frame.find(std::string("pin") + '\0') == std::string::npos &&
                           frame.find("País de saída") == std::string::npos && saved("tor\t0"), "off: the options and the notification go away");
@@ -1148,7 +1167,28 @@ int main(int argc, char **argv) {
                 root_("cp /root/sig /usr/lib/tor/libtor.sig");
                 rede();
                 event("tap", 78, "");
-                check(wait(on_pin), "Reconectar brings it back");
+                {  // the notification says how far it is, until connected
+                    const std::string going = std::string("pin") + '\0' + "-1" + '\0' + "Conectando à rede tor · ";
+                    std::vector<int> pct;
+                    bool up = false, ok = true;
+                    for (int n = 0; n < 200 && !up; n++) {
+                        std::string f;
+                        if (!appwin::wait_frame(win, seen, 250, f)) break;
+                        if (f.empty()) continue;
+                        seen = atoi(f.c_str());
+                        frame = f;
+                        size_t at = f.find(going);
+                        if (at != std::string::npos) {
+                            int a = atoi(f.c_str() + at + going.size());
+                            size_t x = f.find('\0', at + going.size());
+                            int b = x == std::string::npos ? -1 : atoi(f.c_str() + x + 1);
+                            ok = ok && a == b && a >= 0 && a <= 100 && (pct.empty() || a >= pct.back());
+                            pct.push_back(a);
+                        }
+                        up = f.find(on_pin) != std::string::npos;
+                    }
+                    check(up && !pct.empty() && ok, "Reconectar: the percentage grows, then Conectado à rede tor");
+                }
                 // another tab turned it off: this one sees it by itself
                 {
                     call({"read", "/data/user/ana/shield-browser/ajustes"});
