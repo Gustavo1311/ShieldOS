@@ -137,6 +137,20 @@ final class ScriptApp extends ShellApp {
         }
     }
 
+    /** Runs r with the theme of the system: what goes outside the window (a banner at the top, a toast). */
+    private void unskinned(Runnable r) {
+        if (!wearing) {
+            r.run();
+            return;
+        }
+        Theme.dark = system;
+        try {
+            r.run();
+        } finally {
+            Theme.dark = skin;
+        }
+    }
+
     private int fg() { return look("fg", Theme.fg()); }
 
     private int dim() { return look("dim", Theme.dim()); }
@@ -269,7 +283,7 @@ final class ScriptApp extends ShellApp {
     private List<String> paint(String[] f, boolean fresh) {
         page.title(f[2], null);
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
-        if (fresh && !f[4].isEmpty()) shell.toast(f[4]);
+        if (fresh && !f[4].isEmpty()) unskinned(() -> shell.toast(f[4]));
         Item now = new Item("root");
         List<Item> open = new ArrayList<>();
         open.add(now);
@@ -385,7 +399,11 @@ final class ScriptApp extends ShellApp {
         docked(dockId, dockText);
         page.root.setBackgroundColor(look("window", Theme.window()));
         Shell.Window me = myWindow();
-        if (me != null) shell.pin(this, me.entry.id, pin, pinPct);
+        if (me != null) {
+            String pinText = pin;
+            int pinLevel = pinPct;
+            unskinned(() -> shell.pin(this, me.entry.id, pinText, pinLevel));
+        }
         if (got.length() > 0)
             for (Item x : root.kids)
                 if (x.type.equals("page"))
@@ -1643,7 +1661,7 @@ final class ScriptApp extends ShellApp {
     @Override
     public void closed() {
         closed = true;
-        shell.pin(this, null, null, -1);
+        unskinned(() -> shell.pin(this, null, null, -1));
         if (win != 0) Session.call(null, "win_close", win);
     }
 }
