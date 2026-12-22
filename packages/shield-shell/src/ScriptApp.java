@@ -608,7 +608,7 @@ final class ScriptApp extends ShellApp {
         if (x.type.equals("page")) return Ui.wide(0);  // the web page touches the bar
         if (parent.type.equals("foot")) return new LinearLayout.LayoutParams(0, Ui.dp(54), 1);
         if (parent.type.equals("head") && x.type.equals("progress") && x.extra.startsWith("thin"))  // edge to edge, under the bar
-            return new LinearLayout.LayoutParams(-1, Ui.dp(3)) {{ leftMargin = -Ui.dp(12); rightMargin = -Ui.dp(12); topMargin = Ui.dp(5); bottomMargin = -Ui.dp(5); }};
+            return new LinearLayout.LayoutParams(-1, Ui.dp(3)) {{ leftMargin = -Ui.dp(12); rightMargin = -Ui.dp(12); topMargin = Ui.dp(4); }};  // inside the bar's own height: outside it would be cut off
         if (parent.type.equals("head")) return Ui.wide(x.type.equals("text") ? 2 : 8);
         if (!parent.type.equals("row")) return Ui.wide(x.type.equals("title") || x.type.equals("text") ? 8 : 10);
         if (x.type.equals("title")) return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);  // the name of the screen, next to back
