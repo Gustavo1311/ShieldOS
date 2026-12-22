@@ -1200,6 +1200,8 @@ Do pacote shield-kernel	From the package shield-kernel
 Cópia de reserva do app	Backup copy in the app
 Em uso porque: %s	In use because: %s
 Reiniciar para usar o núcleo novo	Restart to use the new kernel
+O núcleo do pacote volta ao reiniciar.	The kernel of the package comes back after restarting.
+Reiniciar com o núcleo do pacote	Restart with the kernel of the package
 Interface do pacote shield-shell	Interface from the package shield-shell
 Interface: cópia de reserva do app	Interface: backup copy in the app
 Núcleo: pacote build %s · assinatura conferida	Kernel: package build %s · signature checked

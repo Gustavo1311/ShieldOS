@@ -402,15 +402,18 @@ public final class SettingsApp extends ShellApp {
             // the kernel: the one of the package shield-kernel, or the copy inside the app (and why)
             String[] k = (com.shield.app.ShieldNative.kernel() + "    ").split(" ");
             boolean fresh = k.length > 3 && k[3].equals("novo");
+            boolean chosen = k[2].equals("escolhido");  // the backup picked in Shield Boot: the package is not new, it comes back
             String why = reason(k[2]);
-            Ui.Group kernel = new Ui.Group(c, T.t("Núcleo"), fresh ? T.t("Um núcleo novo foi instalado. Ele vale depois de reiniciar.") : null)
+            Ui.Group kernel = new Ui.Group(c, T.t("Núcleo"), !fresh ? null : chosen ? T.t("O núcleo do pacote volta ao reiniciar.")
+                    : T.t("Um núcleo novo foi instalado. Ele vale depois de reiniciar."))
                     .add(Ui.row(c, R.drawable.ic_package, k[0].equals("pacote") ? T.t("Do pacote shield-kernel") : T.t("Cópia de reserva do app"),
                             k[0].equals("pacote") ? T.t("Versão %s", k[1]) : T.t("Em uso porque: %s", why), null, null));
             // the interface: the one of the package shield-shell, or the copy of the APK (and why)
             String ui = com.shield.app.host.ShellLoader.origin();
             kernel.add(Ui.row(c, R.drawable.ic_grid, ui.equals("pacote") ? T.t("Interface do pacote shield-shell") : T.t("Interface: cópia de reserva do app"),
                     ui.equals("pacote") ? null : T.t("Em uso porque: %s", reason(ui.substring(Math.min(ui.length(), 8)))), null, null));
-            if (fresh) kernel.add(Ui.nextRow(c, R.drawable.ic_restart, T.t("Reiniciar para usar o núcleo novo"), null, v -> shell.confirmPower()));
+            if (fresh) kernel.add(Ui.nextRow(c, R.drawable.ic_restart, chosen ? T.t("Reiniciar com o núcleo do pacote") : T.t("Reiniciar para usar o núcleo novo"),
+                    null, v -> shell.confirmPower()));
             p.body(Ui.page(c, Ui.status(c, R.drawable.ic_shield, "Shield OS", r.text().trim()), kernel, dev,
                     Ui.button(c, T.t("Desligar ou reiniciar"), Ui.FLAT, v -> shell.confirmPower()),
                     shell.isAdmin() ? Ui.button(c, T.t("Apagar tudo e reinstalar"), Ui.DESTRUCTIVE, v -> shell.confirmReset()) : null));
