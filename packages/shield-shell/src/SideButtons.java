@@ -41,12 +41,11 @@ final class SideButtons extends FrameLayout {
         Context c = getContext();
         setClipChildren(false);
         // the grip: thin, but its touch area is wider
-        FrameLayout touch = new FrameLayout(c);
+        FrameLayout touch = new Labeled(c, "Botões do aparelho");
         grip = new View(c);
         grip.setBackground(Ui.round(0x80FFFFFF, 2));
         grip.setElevation(Ui.dp(2));
         touch.addView(grip, new LayoutParams(Ui.dp(4), Ui.dp(56), Gravity.CENTER_VERTICAL | Gravity.START));
-        touch.setContentDescription(T.t("Botões do aparelho"));
         touch.setOnTouchListener(new OnTouchListener() {
             private float x0;
 
@@ -76,7 +75,7 @@ final class SideButtons extends FrameLayout {
         panel.setBackground(Ui.round(0xE6202024, 28));
         panel.setElevation(Ui.dp(10));
         panel.setVisibility(GONE);
-        View power = button(R.drawable.ic_power, null, T.t("Energia"));
+        View power = button(R.drawable.ic_power, null, /* translate */ "Energia");
         power.setOnClickListener(v -> {
             close();
             shell.lock();
@@ -86,11 +85,11 @@ final class SideButtons extends FrameLayout {
             shell.confirmPower();
             return true;
         });
-        up = button(R.drawable.ic_sound, "+", T.t("Volume +"));
+        up = button(R.drawable.ic_sound, "+", /* translate */ "Volume +");
         up.setOnClickListener(v -> volume(AudioManager.ADJUST_RAISE));
-        down = button(R.drawable.ic_sound, "−", T.t("Volume −"));
+        down = button(R.drawable.ic_sound, "−", /* translate */ "Volume −");
         down.setOnClickListener(v -> volume(AudioManager.ADJUST_LOWER));
-        View recovery = button(R.drawable.ic_restart, null, T.t("Recuperação"));
+        View recovery = button(R.drawable.ic_restart, null, /* translate */ "Recuperação");
         recovery.setOnClickListener(v -> {
             close();
             shell.dialog(T.t("Reiniciar no modo de recuperação?"), T.t("O Shield OS reinicia e abre a recuperação do Shield Boot."), null)
@@ -121,7 +120,7 @@ final class SideButtons extends FrameLayout {
 
     private View button(int icon, String sign, String name) {
         Context c = getContext();
-        FrameLayout b = new FrameLayout(c);
+        FrameLayout b = new Labeled(c, name);
         GradientDrawable round = new GradientDrawable();
         round.setShape(GradientDrawable.OVAL);
         round.setColor(0xFF3A3A40);
@@ -131,7 +130,6 @@ final class SideButtons extends FrameLayout {
             TextView t = Ui.bold(Ui.text(c, sign, 15, Color.WHITE));
             b.addView(t, new LayoutParams(-2, -2, Gravity.END | Gravity.TOP) {{ rightMargin = Ui.dp(7); topMargin = Ui.dp(2); }});
         }
-        b.setContentDescription(name);
         b.setClickable(true);
         return b;
     }
@@ -230,6 +228,19 @@ final class SideButtons extends FrameLayout {
 
     private float held() {
         return holdingSince == 0 ? 0 : Math.min(1f, (android.os.SystemClock.uptimeMillis() - holdingSince) / (float) FORCE_MS);
+    }
+
+    /** A view whose name is translated when it is read: the shell is made before the language is loaded. */
+    private static final class Labeled extends FrameLayout {
+        private final String key;
+
+        Labeled(Context c, String key) {
+            super(c);
+            this.key = key;
+        }
+
+        @Override
+        public CharSequence getContentDescription() { return T.t(key); }
     }
 
     /** The level of the sound, standing: fills from the bottom. */
