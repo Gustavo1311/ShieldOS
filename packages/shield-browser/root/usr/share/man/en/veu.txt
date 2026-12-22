@@ -28,9 +28,13 @@ WHAT IT DOES
                       Enable JavaScript turns it on for all: unrestricted,
                       or restricted (only the site's own scripts,
                       passwords read empty, the clock in seconds, no
-                      tabs nor leaving the page without a tap).
-                      Scripts have no fetch, XMLHttpRequest, cookies
-                      or localStorage: they cannot send anything out.
+                      tabs nor leaving the page without a tap, and no
+                      network nor data kept). Unrestricted, scripts have
+                      fetch, XMLHttpRequest, cookies and localStorage
+                      (kept per site; in anonymous tabs only until the
+                      tab closes; Delete history erases it), async/await
+                      and modules (import). Still no WebSocket,
+                      indexedDB or canvas.
   Link tracking       utm_, fbclid, gclid and the like are removed.
   Isolated tabs       each tab is a process: if a page breaks the
                       browser, only that tab closes.

@@ -142,12 +142,18 @@ final class BootScreen extends ScrollView {
 
     // ---------- Shield Boot: the boot loader ----------
 
+    private String footer = "";  // the kernel and the mode, said by the boot loader: shown under the menu
+
     /** The screen of the boot loader: which kernel, the mode, and how to open the menu (touch and hold). */
     void loader(String[] lines, Runnable held) {
         Context c = getContext();
         stopAnimation();
         col.removeAllViews();
         setBackgroundColor(Color.BLACK);
+        if (lines.length > 2) footer = lines[1] + "  ·  " + lines[2];
+        View logo = new View(c);
+        logo.setBackground(new AppIcon(c, R.drawable.ic_shield, Theme.accent));
+        col.addView(logo, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)) {{ bottomMargin = Ui.dp(18); }});
         LinearLayout text = Ui.column(c);
         for (int i = 0; i < lines.length; i++) {
             TextView t = Ui.text(c, lines[i], i == 0 ? 17 : 14, i == lines.length - 1 ? 0x99FFFFFF : Color.WHITE);
@@ -160,47 +166,99 @@ final class BootScreen extends ScrollView {
 
     /** The boot menu: chosen gets "normal", "seguranca", "reserva", "reparar" or "apagar". */
     void bootMenu(java.util.function.Consumer<String> chosen) {
-        Context c = getContext();
         stopAnimation();
         held(null);
+        top(T.t("Menu de inicialização"), null);
+        option(R.drawable.ic_play, 0xFF34A853, T.t("Iniciar normalmente"), T.t("Com tudo o que está instalado."), () -> chosen.accept("normal"));
+        option(R.drawable.ic_shield, 0xFFF9AB00, T.t("Modo de segurança"), T.t("Só o que veio com o sistema. Vale até reiniciar."), () -> chosen.accept("seguranca"));
+        option(R.drawable.ic_package, 0xFF4285F4, T.t("Núcleo de reserva (do APK)"), T.t("Usa o núcleo que vem dentro do app, em vez do pacote."), () -> chosen.accept("reserva"));
+        option(R.drawable.ic_settings, 0xFF6F7378, T.t("Recuperação"), T.t("Reparar o sistema ou apagar tudo."), () -> recovery(chosen, null));
+        foot();
+    }
+
+    /** Recovery; why (not null) when the system could not start: then it also offers the ways to start. */
+    void recovery(java.util.function.Consumer<String> chosen, String why) {
+        stopAnimation();
+        held(null);
+        top(T.t("Recuperação"), why);
+        if (why != null) {
+            option(R.drawable.ic_play, 0xFF34A853, T.t("Tentar iniciar normalmente"), T.t("Com tudo o que está instalado."), () -> chosen.accept("normal"));
+            option(R.drawable.ic_shield, 0xFFF9AB00, T.t("Modo de segurança"), T.t("Só o que veio com o sistema. Vale até reiniciar."), () -> chosen.accept("seguranca"));
+            option(R.drawable.ic_package, 0xFF4285F4, T.t("Núcleo de reserva (do APK)"), T.t("Usa o núcleo que vem dentro do app, em vez do pacote."), () -> chosen.accept("reserva"));
+        }
+        option(R.drawable.ic_restart, 0xFF4285F4, T.t("Reparar o sistema"), T.t("Baixa o sistema de novo e regrava os arquivos dele. Contas, arquivos e cofre ficam."), () -> chosen.accept("reparar"));
+        option(R.drawable.ic_trash, 0xFFE53935, T.t("Apagar tudo e reinstalar"), T.t("Contas, arquivos, cofre e programas do Shield OS serão perdidos para sempre."), () -> chosen.accept("apagar"));
+        if (why == null) option(R.drawable.ic_back, 0, T.t("Voltar"), null, () -> bootMenu(chosen));
+        foot();
+    }
+
+    /** The top of the menus: the small logo, "Shield Boot" and what this screen is; why: a problem, in red. */
+    private void top(String what, String why) {
+        Context c = getContext();
         col.removeAllViews();
         setBackgroundColor(Color.BLACK);
-        TextView t = Ui.text(c, T.t("Shield Boot · menu de inicialização"), 17, Color.WHITE);
-        t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        option(T.t("Iniciar normalmente"), T.t("Com tudo o que está instalado."), () -> chosen.accept("normal"));
-        option(T.t("Modo de segurança"), T.t("Só o que veio com o sistema. Vale até reiniciar."), () -> chosen.accept("seguranca"));
-        option(T.t("Núcleo de reserva (do APK)"), T.t("Usa o núcleo que vem dentro do app, em vez do pacote."), () -> chosen.accept("reserva"));
-        option(T.t("Recuperação"), T.t("Reparar o sistema ou apagar tudo."), () -> recovery(chosen));
+        LinearLayout head = new LinearLayout(c);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        View logo = new View(c);
+        logo.setBackground(new AppIcon(c, R.drawable.ic_shield, Theme.accent));
+        head.addView(logo, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        LinearLayout names = Ui.column(c);
+        names.addView(Ui.bold(Ui.text(c, "Shield Boot", 20, Color.WHITE)));
+        names.addView(Ui.text(c, what, 14, 0x99FFFFFF));
+        head.addView(names, new LinearLayout.LayoutParams(0, -2, 1) {{ leftMargin = Ui.dp(14); }});
+        col.addView(head, new LinearLayout.LayoutParams(-1, -2) {{ bottomMargin = Ui.dp(10); }});
+        if (why != null) {
+            TextView w = Ui.text(c, why, 14, 0xFFFF8A80);
+            w.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+            w.setBackground(Ui.round(0x33E53935, 14));
+            col.addView(w, new LinearLayout.LayoutParams(-1, -2) {{ topMargin = Ui.dp(6); bottomMargin = Ui.dp(4); }});
+        }
     }
 
-    private void recovery(java.util.function.Consumer<String> chosen) {
-        Context c = getContext();
-        col.removeAllViews();
-        TextView t = Ui.text(c, T.t("Shield Boot · recuperação"), 17, Color.WHITE);
-        t.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        option(T.t("Reparar o sistema"), T.t("Baixa o sistema de novo e regrava os arquivos dele. Contas, arquivos e cofre ficam."), () -> chosen.accept("reparar"));
-        option(T.t("Apagar tudo e reinstalar"), T.t("Contas, arquivos, cofre e programas do Shield OS serão perdidos para sempre."), () -> chosen.accept("apagar"));
-        option(T.t("Voltar"), null, () -> bootMenu(chosen));
+    /** Under the options: the kernel and the mode, as the boot loader said them. */
+    private void foot() {
+        if (footer.isEmpty()) return;
+        TextView f = Ui.text(getContext(), footer, 12, 0x80FFFFFF);
+        f.setTypeface(android.graphics.Typeface.MONOSPACE);
+        col.addView(f, new LinearLayout.LayoutParams(-1, -2) {{ topMargin = Ui.dp(22); }});
     }
 
-    private void option(String name, String about, Runnable tap) {
+    /** A card: an icon in a colored circle (color 0: none), the name in bold, what it does, an arrow. Touched, it
+     * gets a blue border for a moment before going on. */
+    private void option(int icon, int color, String name, String about, Runnable tap) {
         Context c = getContext();
-        LinearLayout r = Ui.column(c);
-        r.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
-        r.setBackground(Ui.press(Ui.round(0xFF1C1C1F, 12), 12, Color.WHITE));
-        TextView n = Ui.bold(Ui.text(c, name, 16, Color.WHITE));
-        r.addView(n);
-        if (about != null) r.addView(Ui.text(c, about, 13, 0xB3FFFFFF), Ui.wide(2));
+        boolean danger = color == 0xFFE53935;
+        LinearLayout r = new LinearLayout(c);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+        r.setBackground(Ui.press(Ui.round(0xFF1C1C20, 16), 16, Color.WHITE));
+        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(color == 0 ? 0xFF2C2C31 : color);
+        FrameLayout badge = new FrameLayout(c);
+        badge.setBackground(circle);
+        badge.addView(Ui.icon(c, icon, Color.WHITE, 22), new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22), Gravity.CENTER));
+        r.addView(badge, new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));
+        LinearLayout words = Ui.column(c);
+        words.addView(Ui.bold(Ui.text(c, name, 16, danger ? 0xFFFF8A80 : Color.WHITE)));
+        if (about != null) words.addView(Ui.text(c, about, 13, 0xB3FFFFFF), Ui.wide(2));
+        r.addView(words, new LinearLayout.LayoutParams(0, -2, 1) {{ leftMargin = Ui.dp(14); rightMargin = Ui.dp(8); }});
+        if (about != null) r.addView(Ui.icon(c, R.drawable.ic_next, 0x80FFFFFF, 20));
         r.setContentDescription(name);
-        r.setOnClickListener(v -> tap.run());
+        r.setOnClickListener(v -> {
+            r.setOnClickListener(null);
+            android.graphics.drawable.GradientDrawable ring = Ui.round(0xFF1C1C20, 16);
+            ring.setStroke(Ui.dp(2), Theme.accent);
+            r.setBackground(ring);
+            r.postDelayed(tap, 150);
+        });
         col.addView(r, new LinearLayout.LayoutParams(-1, -2) {{ topMargin = Ui.dp(10); }});
     }
 
     void error(String text, Runnable retry) {
         head(T.t("Não foi possível iniciar"), text);
         col.addView(Ui.button(getContext(), T.t("Tentar de novo"), Ui.SUGGESTED, v -> retry.run()), Ui.wide(28));
+        col.addView(Ui.button(getContext(), T.t("Recuperação"), Ui.FLAT, v -> shell.restartTo("recuperacao")), Ui.wide(10));
         col.addView(Ui.button(getContext(), T.t("Apagar tudo e reinstalar"), Ui.DESTRUCTIVE, v -> shell.confirmReset()), Ui.wide(10));
     }
 

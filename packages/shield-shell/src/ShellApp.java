@@ -49,6 +49,28 @@ public abstract class ShellApp {
         start();
     }
 
+    /** For the Monitor, about how many bytes this window keeps (≈): the pictures of its views. A program that knows
+     * more (Véu) adds its own part. */
+    public long memory() { return bitmaps(host); }
+
+    /** The pictures of a tree of views: images, backgrounds. */
+    protected static long bitmaps(android.view.View v) {
+        long n = 0;
+        if (v instanceof android.widget.ImageView) n += bytes(((android.widget.ImageView) v).getDrawable());
+        n += bytes(v.getBackground());
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) n += bitmaps(g.getChildAt(i));
+        }
+        return n;
+    }
+
+    private static long bytes(android.graphics.drawable.Drawable d) {
+        if (!(d instanceof android.graphics.drawable.BitmapDrawable)) return 0;
+        android.graphics.Bitmap b = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+        return b == null || b.isRecycled() ? 0 : b.getAllocationByteCount();
+    }
+
     /** With portrait mode off, the screen follows the phone while this app is open. */
     public boolean rotates() { return false; }
 

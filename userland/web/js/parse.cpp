@@ -301,7 +301,7 @@ private:
 
 class Parser {
 public:
-    explicit Parser(const std::string &src) {
+    explicit Parser(const std::string &src, bool as_module = false) : module(as_module) {
         Lexer lx(src);
         toks = lx.all();
     }
@@ -309,8 +309,168 @@ public:
     std::unique_ptr<Ast> program() {
         std::unique_ptr<Ast> p(new Ast(Ast::Program));
         while (!at_end()) p->add(statement());
+        // the getters of the exports first: an import of this module may need them before the end
+        for (size_t i = 0; i < exports.size(); i++) p->k.insert(p->k.begin() + (long)i, std::move(exports[i]));
         return p;
     }
+
+private:
+    bool module = false;
+    bool async_next = false;                    // "async" was read: the next function is async
+    bool generator_next = false;                // "*" was read: the next function is a generator
+    std::vector<std::unique_ptr<Ast>> exports;  // module: Object.defineProperty(__exports, ...) for each name
+
+    // one statement made from code written here (imports and exports become plain JavaScript)
+    static std::unique_ptr<Ast> made(const std::string &code) {
+        Parser sub(code);
+        std::unique_ptr<Ast> prog = sub.program();
+        return std::move(prog->k.at(0));
+    }
+
+    static std::string quoted(const std::string &s) {
+        std::string o = "\"";
+        for (char ch : s) {
+            if (ch == '"' || ch == '\\') o += '\\';
+            if (ch == '\n') o += "\\n";
+            else o += ch;
+        }
+        return o + "\"";
+    }
+
+    static std::string from(const std::string &spec) { return "__import(" + quoted(spec) + ", __modurl)"; }
+
+    void export_as(const std::string &name, const std::string &value_code) {
+        exports.push_back(made("Object.defineProperty(__exports, " + quoted(name) + ", {get: function () { return " + value_code +
+                               "; }, enumerable: true, configurable: true});"));
+    }
+
+    static void names_of(const Ast *pat, std::vector<std::string> &out) {
+        switch (pat->type) {
+            case Ast::Ident: out.push_back(pat->s); return;
+            case Ast::AssignPat:
+            case Ast::RestElem: names_of(pat->k[0].get(), out); return;
+            case Ast::ArrayPat:
+                for (auto &c : pat->k)
+                    if (c->type != Ast::Hole) names_of(c.get(), out);
+                return;
+            case Ast::ObjectPat:
+                for (auto &c : pat->k) names_of(c->type == Ast::Prop ? c->k.back().get() : c.get(), out);
+                return;
+            default: return;
+        }
+    }
+
+    std::string module_name() {  // after "from"
+        if (cur().t != Tok::Str) error("expected a module name", cur().line);
+        std::string s = cur().s;
+        p++;
+        return s;
+    }
+
+    std::string export_name() {  // a name, or a string ("a b")
+        if (cur().t == Tok::Str) {
+            std::string s = cur().s;
+            p++;
+            return s;
+        }
+        return prop_name();
+    }
+
+    // import ... from "m";  (in a module)
+    Ast *import_declaration() {
+        int line = cur().line;
+        p++;  // import
+        if (cur().t == Tok::Str) {
+            std::string spec = module_name();
+            semicolon();
+            return made(from(spec) + ";").release();
+        }
+        std::vector<std::pair<std::string, std::string>> binds;  // local, what of the module ("*": all of it)
+        if (cur().t == Tok::Ident && !is("from")) {  // the default
+            binds.push_back({ident(), "default"});
+            accept(",");
+        } else if (is("from")) error("bad import", line);
+        if (accept("*")) {
+            if (!accept("as")) error("expected as", line);
+            binds.push_back({ident(), "*"});
+        } else if (accept("{")) {
+            while (!accept("}")) {
+                std::string what = export_name(), local = what;
+                if (accept("as")) local = ident();
+                binds.push_back({local, what});
+                if (!is_punct("}")) expect(",");
+            }
+        }
+        if (!accept("from")) error("expected from", line);
+        std::string spec = module_name();
+        if (accept("with")) delete object_literal();  // import attributes: ignored
+        semicolon();
+        std::string code = "const ";
+        for (size_t i = 0; i < binds.size(); i++) {
+            if (i) code += ", ";
+            code += binds[i].first + " = " + from(spec) + (binds[i].second == "*" ? "" : "[" + quoted(binds[i].second) + "]");
+        }
+        if (binds.empty()) return made(from(spec) + ";").release();
+        return made(code + ";").release();
+    }
+
+    Ast *export_declaration() {
+        int line = cur().line;
+        p++;  // export
+        if (accept("default")) {
+            bool async_fn = is("async") && peek().s == "function";
+            if (is("function") || async_fn || is("class")) {
+                size_t at = p + (async_fn ? 1 : 0);
+                bool named = at + 1 < toks.size() && (toks[at + 1].t == Tok::Ident || (toks[at + 1].s == "*" && at + 2 < toks.size() && toks[at + 2].t == Tok::Ident));
+                if (named) {
+                    Ast *d = statement();
+                    export_as("default", d->s);
+                    return d;
+                }
+            }
+            Ast *v = made("const __default = 0;").release();
+            v->k[0]->k[1].reset(assignment());
+            semicolon();
+            export_as("default", "__default");
+            return v;
+        }
+        if (accept("*")) {
+            std::string as;
+            if (accept("as")) as = export_name();
+            if (!accept("from")) error("expected from", line);
+            std::string spec = module_name();
+            semicolon();
+            if (!as.empty()) {
+                export_as(as, from(spec));
+                return node(Ast::Empty);
+            }
+            return made("__export_star(__exports, " + from(spec) + ");").release();
+        }
+        if (accept("{")) {
+            std::vector<std::pair<std::string, std::string>> names;  // exported, local
+            while (!accept("}")) {
+                std::string local = export_name(), as = local;
+                if (accept("as")) as = export_name();
+                names.push_back({as, local});
+                if (!is_punct("}")) expect(",");
+            }
+            std::string spec;
+            if (accept("from")) spec = module_name();
+            semicolon();
+            for (auto &n : names) export_as(n.first, spec.empty() ? n.second : from(spec) + "[" + quoted(n.second) + "]");
+            return node(Ast::Empty);
+        }
+        Ast *d = statement();  // var, let, const, function, class
+        std::vector<std::string> names;
+        if (d->type == Ast::Var)
+            for (auto &pair : d->k) names_of(pair->k[0].get(), names);
+        else if ((d->type == Ast::FuncDecl || d->type == Ast::ClassDecl) && !d->s.empty()) names.push_back(d->s);
+        else error("bad export", line);
+        for (auto &n : names) export_as(n, n);
+        return d;
+    }
+
+public:
 
     Ast *expression_only() {
         Ast *e = expression();
@@ -403,9 +563,9 @@ private:
                 return v;
             }
             if (w == "function" || (w == "async" && peek().s == "function" && !peek().nl)) {
-                if (w == "async") p++;
+                if (w == "async") p++, async_next = true;
                 p++;
-                accept("*");
+                generator_next = accept("*");
                 Ast *f = function_rest(Ast::FuncDecl, ident());
                 return f;
             }
@@ -512,7 +672,14 @@ private:
                 semicolon();
                 return node(Ast::Empty);
             }
-            if (w == "import" || w == "export") error("modules are not supported", t.line);
+            if (w == "import" && !(peek().s == "(" || peek().s == ".")) {
+                if (!module) error("import outside a module (use <script type=\"module\">)", t.line);
+                return import_declaration();
+            }
+            if (w == "export") {
+                if (!module) error("export outside a module", t.line);
+                return export_declaration();
+            }
             if (w == "with") error("with is not supported", t.line);
             if (peek().t == Tok::Punct && peek().s == ":" && w != "default") {
                 p += 2;
@@ -696,6 +863,9 @@ private:
     Ast *function_rest(Ast::Type t, const std::string &name) {
         Ast *f = node(t);
         f->s = name;
+        f->async_fn = async_next;
+        f->generator = generator_next;
+        async_next = generator_next = false;
         f->add(params());
         bool saved = no_in;
         no_in = false;
@@ -729,8 +899,9 @@ private:
                 std::string w = ident();
                 if (w == "get") m->kind += 2;
                 else if (w == "set") m->kind += 3;
+                else async_next = true;
             }
-            accept("*");
+            generator_next = accept("*");
             if (accept("[")) {
                 m->flag = true;
                 m->add(assignment());
@@ -744,6 +915,7 @@ private:
                 if (m->kind % 10 == 0) m->kind += 4;  // method
                 m->add(function_rest(Ast::Func, m->k[0]->s));
             } else {
+                async_next = generator_next = false;
                 // a field: name = value
                 m->kind += 1;
                 if (accept("=")) m->add(assignment());
@@ -801,14 +973,16 @@ private:
     Ast *assignment() {
         Depth d(*this);
         // arrow functions
+        bool is_async = false;
         if (is("async") && !peek().nl && (peek().t == Tok::Ident || peek().s == "(")) {
             size_t save = p;
             p++;
-            if ((cur().t == Tok::Ident && peek().s == "=>") || arrow_ahead()) {
-            } else p = save;
+            if ((cur().t == Tok::Ident && peek().s == "=>") || arrow_ahead()) is_async = true;
+            else p = save;
         }
         if (cur().t == Tok::Ident && peek().t == Tok::Punct && peek().s == "=>" && !peek().nl) {
             Ast *f = node(Ast::Arrow);
+            f->async_fn = is_async;
             Ast *ps = f->add(node(Ast::ArrayPat));
             Ast *id = ps->add(node(Ast::Ident));
             id->s = ident();
@@ -817,13 +991,21 @@ private:
         }
         if (arrow_ahead()) {
             Ast *f = node(Ast::Arrow);
+            f->async_fn = is_async;
             f->add(params());
             expect("=>");
             return arrow_body(f);
         }
         if (is("yield")) {
             p++;
-            return assignment();
+            Ast *y = node(Ast::Unary);
+            y->s = "yield";
+            if (accept("*")) y->kind = 1;  // yield*: each item of what follows
+            const Tok &n = cur();
+            bool none = y->kind == 0 && (n.nl || n.t == Tok::End ||
+                                         (n.t == Tok::Punct && (n.s == ")" || n.s == "]" || n.s == "}" || n.s == "," || n.s == ";" || n.s == ":")));
+            if (!none) y->add(assignment());
+            return y;
         }
         Ast *left = conditional();
         if (cur().t == Tok::Punct) {
@@ -977,9 +1159,13 @@ private:
             a->add(unary_or_higher());
             return a;
         }
-        if (t.t == Tok::Ident && t.s == "await" && peek().t != Tok::Punct) {
+        if (t.t == Tok::Ident && t.s == "await" && !peek().nl &&
+            (peek().t != Tok::Punct || peek().s == "(" || peek().s == "[" || peek().s == "!" || peek().s == "-" || peek().s == "+" || peek().s == "{" || peek().s == "`")) {
             p++;
-            return unary_or_higher();
+            Ast *a = node(Ast::Unary);
+            a->s = "await";
+            a->add(unary_or_higher());
+            return a;
         }
         Ast *e = postfix();
         return e;
@@ -1126,11 +1312,31 @@ private:
             case Tok::Ident: {
                 const std::string &w = t.s;
                 if (w == "function" || (w == "async" && peek().s == "function")) {
-                    if (w == "async") p++;
+                    if (w == "async") p++, async_next = true;
                     p++;
-                    accept("*");
+                    generator_next = accept("*");
                     std::string name = cur().t == Tok::Ident ? ident() : "";
                     return function_rest(Ast::Func, name);
+                }
+                if (w == "import" && peek().s == "(") {  // import("m"): a promise of the module
+                    p += 2;
+                    Ast *c = node(Ast::Call);
+                    Ast *f = c->add(node(Ast::Ident));
+                    f->s = "__dynimport";
+                    c->add(assignment());
+                    if (accept(",") && !is_punct(")")) assignment();  // options: ignored
+                    accept(",");
+                    expect(")");
+                    Ast *base = c->add(node(Ast::Ident));
+                    base->s = "__modurl";
+                    return c;
+                }
+                if (w == "import" && peek().s == ".") {  // import.meta
+                    p += 2;
+                    if (ident() != "meta") error("expected import.meta", t.line);
+                    Ast *m = node(Ast::Ident);
+                    m->s = "__modmeta";
+                    return m;
                 }
                 if (w == "class") {
                     p++;
@@ -1193,7 +1399,9 @@ private:
             }
             default: break;
         }
-        error(t.t == Tok::End ? "unexpected end of script" : "unexpected '" + t.s + "'", t.line);
+        std::string before;  // what came just before: minified scripts are one long line
+        for (size_t k = p > 4 ? p - 4 : 0; k < p; k++) before += (before.empty() ? "" : " ") + toks[k].s;
+        error(t.t == Tok::End ? "unexpected end of script" : "unexpected '" + t.s + "'" + (before.empty() ? "" : " after '" + before + "'"), t.line);
     }
 
     Ast *object_literal() {
@@ -1210,8 +1418,9 @@ private:
                 if ((is("get") || is("set") || is("async")) && !(peek().s == ":" || peek().s == "(" || peek().s == "," || peek().s == "}" || peek().s == "=")) {
                     std::string w = ident();
                     prop->kind = w == "get" ? 2 : w == "set" ? 3 : 0;
+                    if (w == "async") async_next = true;
                 }
-                accept("*");
+                generator_next = accept("*");
                 if (accept("[")) {
                     prop->flag = true;
                     prop->add(assignment());
@@ -1251,6 +1460,11 @@ private:
 
 std::unique_ptr<Ast> parse(const std::string &source) {
     Parser p(source);
+    return p.program();
+}
+
+std::unique_ptr<Ast> parse_module(const std::string &source) {
+    Parser p(source, true);
     return p.program();
 }
 

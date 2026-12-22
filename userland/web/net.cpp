@@ -561,7 +561,13 @@ Response HttpClient::once(const Request &req, const std::string &fp, const HttpO
     }
     std::string ck = cookies.header(fp, u);
     if (!ck.empty()) q += "Cookie: " + ck + "\r\n";
-    if (req.method == "POST") {
+    // like Firefox (and Tor Browser) over https: some sites (Facebook) refuse a page asked without them
+    if (u.scheme == "https" && req.top_level) {
+        Url from = req.referrer.empty() ? Url() : parse_url(req.referrer);
+        std::string site = !from.valid ? "none" : from.origin() == u.origin() ? "same-origin" : same_site(from, u) ? "same-site" : "cross-site";
+        q += "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: " + site + "\r\nSec-Fetch-User: ?1\r\n";
+    }
+    if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH" || !req.body.empty()) {
         q += "Content-Type: " + (req.content_type.empty() ? std::string("application/x-www-form-urlencoded") : req.content_type) + "\r\n";
         q += "Content-Length: " + std::to_string(req.body.size()) + "\r\n";
     }

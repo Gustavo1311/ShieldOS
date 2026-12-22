@@ -1,7 +1,8 @@
 // Véu: a small JavaScript interpreter, written from scratch. It understands most of ES5 plus let/const,
-// arrow functions, classes, template strings, destructuring, spread and optional chaining.
-// On purpose it has no network (fetch, XMLHttpRequest, WebSocket), no storage (cookies, localStorage) and no
-// canvas: a script can change the page, but cannot send what it sees anywhere or remember you.
+// arrow functions, classes, template strings, destructuring, spread, optional chaining, async/await and modules
+// (import/export). Network (fetch, XMLHttpRequest) and storage (cookies, localStorage) exist only when the
+// browser gives them (Page::fetch, Page::store): with "JavaScript com restrição" a script can change the page, but
+// cannot send what it sees anywhere or remember you. No WebSocket, indexedDB or canvas.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "../dom.h"
+#include "../net.h"
 
 namespace web {
 namespace js {
@@ -105,6 +107,8 @@ struct Ast {
     double n = 0;
     std::vector<std::unique_ptr<Ast>> k;  // children
     bool flag = false, flag2 = false;     // optional calls, prefix/postfix, computed keys, getters...
+    bool async_fn = false;                // async functions: they answer a Promise
+    bool generator = false;               // function*: run to the end at the call, what it yields kept in order
     int kind = 0;                         // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
     int line = 0;
     Ast(Type t) : type(t) {}
@@ -121,6 +125,8 @@ struct SyntaxError {
 
 // parses a whole script; throws SyntaxError
 std::unique_ptr<Ast> parse(const std::string &source);
+// a module: import and export become calls of __import and getters on __exports (see Engine::run_module)
+std::unique_ptr<Ast> parse_module(const std::string &source);
 
 // thrown values and stops
 struct Thrown {
@@ -150,6 +156,15 @@ struct Page {
     // JavaScript com restrição (Véu): passwords read empty and the clock only says the second; the browser also
     // keeps scripts of other sites out and lets a page move only after a tap
     bool restricted = false;
+    // given only with the full JavaScript: without them, fetch, XMLHttpRequest, localStorage, sessionStorage and
+    // document.cookie do not exist (typeof gives "undefined")
+    std::function<Response(Request &)> fetch;                         // fetch and XMLHttpRequest
+    std::function<bool(const std::string &url, std::string &code)> load_module;  // import: the code of a module
+    std::function<std::string()> cookie_get;                          // document.cookie
+    std::function<void(const std::string &)> cookie_set;
+    std::function<void(const std::string &key, const std::string *value)> store;  // localStorage changed (null: removed; "" key: all)
+    std::vector<std::pair<std::string, std::string>> local;           // localStorage when the page opens
+    bool storage = false;                                             // localStorage and sessionStorage
 };
 
 class Engine {
@@ -159,6 +174,13 @@ public:
 
     // runs a script; false and the error when it failed (the page goes on either way)
     bool run(const std::string &source, const std::string &name, std::string *error = nullptr);
+    // runs a module (<script type="module">, import): its exports go to ns
+    bool run_module(const std::string &source, const std::string &url, Obj *ns, std::string *error = nullptr);
+    // await: runs what is due (promise callbacks, network answers) until p settles; false if it is still pending
+    bool settle(Obj *p);
+    // a promise already settled, for async functions
+    Value resolve_promise(const Value &v);
+    Value reject_promise(const Value &v);
     // events from the page: false when a script called preventDefault()
     bool dispatch(Node *target, const std::string &type, bool bubbles = true);
     // timers due at now (milliseconds since the engine started); returns ms until the next one, or -1

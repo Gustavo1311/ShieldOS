@@ -1105,7 +1105,7 @@ int main(int argc, char **argv) {
                 event("tap", 92, "");
                 wait(std::string("switch") + '\0' + "8511");
                 event("value", 8511, "1");
-                check(wait("Todas as funções do site funcionam normalmente.") && frame.find("Todas as funções dos sites ficam limitadas.") != std::string::npos, "Ativar javascript says what each option does");
+                check(wait("Os scripts podem usar a rede e guardar dados do site (cookies e localStorage).") && frame.find("Só os scripts do próprio site, sem rede nem dados guardados.") != std::string::npos, "Ativar javascript says what each option does");
                 event("dialog", 8512, "-1");
                 // the + of the home page: the question in the center, over the page
                 call({"read", "/data/user/ana/shield-browser/atalhos"});
@@ -1117,6 +1117,16 @@ int main(int argc, char **argv) {
                 event("submit", 2, "file:///home/ana/ad.html");
                 wait("Pagina");
                 check(style_of().find("theme=dark") != std::string::npos && style_of().find("paper=") == std::string::npos, "a site keeps its own white paper in the dark theme");
+                // level 12: on a site the search bar hides while scrolling; a page loading shows the thin yellow bar
+                event("ui", -1, "12 dark");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide"), "level 12: on a site, the bar at the top may hide");
+                event("focus", 2, "1");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0'), "typing in it: it stays");
+                event("focus", 2, "");
+                wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide");
+                check(frame.find("thin:FFC107") == std::string::npos && frame.find("Carregando") == std::string::npos, "loaded: no loading bar and no line of text");
+                event("ui", -1, "11 dark");
+                wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0');
                 event("tap", 10, "");  // drawn again, without the shortcuts
                 wait("\x1f+\n");
                 const std::string ask = std::string("form") + '\0' + "8534" + '\0' + "Novo atalho\tSalvar" + '\0';

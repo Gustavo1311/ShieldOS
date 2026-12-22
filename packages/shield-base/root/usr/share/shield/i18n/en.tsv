@@ -1228,3 +1228,29 @@ Baixa o sistema de novo e regrava os arquivos dele. Contas, arquivos e cofre fic
 Modo de segurança: só o que veio com o sistema. Reinicie para sair.	Safe mode: only what came with the system. Restart to leave it.
 Modo de segurança: só o que veio com o sistema abre. Reinicie para sair.	Safe mode: only what came with the system opens. Restart to leave it.
 Tema do navegador	Browser theme
+O app fechou com um erro: %s	The app closed with an error: %s
+O Shield OS fechou com erro %s vezes em 10 minutos.	Shield OS closed with an error %s times in 10 minutes.
+O Shield OS não conseguiu iniciar %s vezes seguidas.	Shield OS could not start %s times in a row.
+O sistema não chegou à tela de bloqueio.	The system did not reach the lock screen.
+Por aplicativo	By app
+≈ estimado: estes apps dividem o processo do Shield App	≈ estimated: these apps share the Shield App process
+Sistema (interface, núcleo e serviços)	System (interface, kernel and services)
+Rede Tor	Tor network
+Programa Java %s	Java program %s
+Shield OS: %s	Shield OS: %s
+%s da memória do aparelho	%s of the device's memory
+Menu de inicialização	Boot menu
+Tentar iniciar normalmente	Try to start normally
+Carregando: %s%%	Loading: %s%%
+Botões do aparelho	Device buttons
+Volume +	Volume +
+Volume −	Volume −
+Reiniciar no modo de recuperação?	Restart in recovery mode?
+O Shield OS reinicia e abre a recuperação do Shield Boot.	Shield OS restarts and opens the Shield Boot recovery.
+Volume	Volume
+Volume: %s de %s	Volume: %s of %s
+Segure para forçar o reinício	Hold to force a restart
+Instalando atualizações…	Installing updates…
+Atualizado. Reiniciar agora para usar as partes novas?	Updated. Restart now to use the new parts?
+As partes novas do sistema começam a valer ao reiniciar o Shield OS.	The new parts of the system take effect when Shield OS restarts.
+Depois	Later

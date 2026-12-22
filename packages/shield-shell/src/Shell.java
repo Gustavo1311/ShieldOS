@@ -79,6 +79,7 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     public final Platform platform;
+    private SideButtons side;  // the buttons of the side of the phone: above everything, always
     public final List<Entry> entries = new ArrayList<>();
     public final List<Window> windows = new ArrayList<>();
     private final List<Window> recent = new ArrayList<>();  // last used at the end, for Alt+Tab
@@ -156,6 +157,8 @@ public final class Shell extends FrameLayout implements Desk {
         handle.setOnClickListener(v -> showOverview());
         handle.setOnTouchListener((v, e) -> touch != null && touch.handle(v, e));
         addView(handle);
+        side = new SideButtons(this);
+        addView(side, new LayoutParams(-1, -1));
         place();
         tick();
         orient();
@@ -488,6 +491,41 @@ public final class Shell extends FrameLayout implements Desk {
 
     @Override public void bootReset() { confirmReset(); }
 
+    /** Whatever comes over the screen (start, lock screen, panels, dialogs) stays under the side buttons. */
+    @Override
+    public void onViewAdded(View child) {
+        super.onViewAdded(child);
+        if (side != null && child != side) post(() -> {
+            if (side.getParent() == this && indexOfChild(side) != getChildCount() - 1) side.bringToFront();
+        });
+    }
+
+    /** The test: "abrir" shows the side buttons; "forcar" holds volume + and − together; "soltar" lets go. */
+    @Override
+    public void sideTest(String what) {
+        if (what.equals("abrir")) side.show();
+        else side.holdBoth(what.equals("forcar"));
+    }
+
+    @Override public void bootRecovery(String why, Consumer<String> chosen) { bootScreen().recovery(chosen, why); }
+
+    /** Restarts now ("recuperacao": into the recovery of Shield Boot; "": forced). An older app does not know it. */
+    void restartTo(String what) {
+        try {
+            platform.restartTo(what);
+        } catch (LinkageError e) {
+            if (what.isEmpty() || what.equals("recuperacao")) com.shield.app.ShieldNative.shutdown(com.shield.app.ShieldNative.POWER_REBOOT);
+        }
+    }
+
+    /** The start worked (lock screen or account creation): tells the app, which stops counting it as failed. */
+    void bootReached() {
+        try {
+            platform.bootReached();
+        } catch (LinkageError ignored) {
+        }
+    }
+
     /** The start screen goes away fading, over what comes after it. */
     private void dropBoot() {
         BootScreen b = boot;
@@ -510,6 +548,7 @@ public final class Shell extends FrameLayout implements Desk {
             String[] f = r.text().split("\0");
             if (!f[0].equals("1")) postDelayed(this::booted, 300);
             else loadBase(() -> loadModules(() -> {
+                bootReached();
                 if (f.length < 2) bootScreen().setup();
                 else {
                     showLock(nextUser != null && java.util.Arrays.asList(f).subList(1, f.length).contains(nextUser) ? nextUser : f[1]);
@@ -670,6 +709,11 @@ public final class Shell extends FrameLayout implements Desk {
         if (notify != null) notify.pin("system", text, -1);
     }
 
+    /** The notification that stays while the updates install (text null: done). */
+    public void pinUpdate(String text, int percent) {
+        if (notify != null) notify.pin("update-center", text, percent);
+    }
+
     /** Notification at a time, while Shield App is open; what came due with it closed shows up when it opens. */
     public void remind(String id, long when, String title, String text, String app, String arg, String repeat) {
         if (notify != null) notify.schedule(id, when, title, text, app, arg, repeat);
@@ -683,6 +727,27 @@ public final class Shell extends FrameLayout implements Desk {
     public Modules.Notify notifier() { return notify; }
 
     public Modules.Update updater() { return update; }
+
+    /** For the Monitor: each open window, about how many bytes it keeps in the process of Shield App (≈):
+     * {name, icon of the entry, bytes, "1" when the program itself said its part}. */
+    public List<Object[]> memoryByWindow() {
+        List<Object[]> out = new ArrayList<>();
+        for (Window w : windows) {
+            long n = w.thumb == null || w.thumb.isRecycled() ? 0 : w.thumb.getAllocationByteCount();
+            boolean said = false;
+            String name = w.entry.name;
+            if (w.app != null) {
+                n += w.app.memory();
+                if (w.app instanceof ScriptApp) {
+                    ScriptApp s = (ScriptApp) w.app;
+                    said = s.memoryKnown();
+                    if (!s.caption().isEmpty() && !s.caption().equals(name)) name += " · " + s.caption();
+                }
+            }
+            out.add(new Object[] {name, w.entry, n, said});
+        }
+        return out;
+    }
 
     // ---------------- Desk: what the Activity asks ----------------
 
@@ -1089,6 +1154,10 @@ public final class Shell extends FrameLayout implements Desk {
     // ---------------- windows ----------------
 
     public void launch(String id, Object arg) {
+        if (id.equals("update-center") && "instalar".equals(arg) && update != null) {  // "Atualizações disponíveis": the message, not the app
+            update.showNews();
+            return;
+        }
         Entry e = entry(id);
         if (e != null) launch(e, arg);
         else offerInstall(id, arg);

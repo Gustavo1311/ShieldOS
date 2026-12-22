@@ -1,6 +1,7 @@
-// Véu: what scripts see of the page. window, document, elements, events and timers.
-// navigator, screen and the clock say the same as Tor Browser does, for everybody. There is no fetch,
-// XMLHttpRequest, WebSocket, cookie, localStorage, indexedDB or canvas: scripts cannot send or keep anything.
+// Véu: what scripts see of the page. window, document, elements, events, timers and modules.
+// navigator, screen and the clock say the same as Tor Browser does, for everybody. fetch, XMLHttpRequest,
+// document.cookie, localStorage and sessionStorage only when the browser gives them (the full JavaScript);
+// there is no WebSocket, indexedDB or canvas.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -433,7 +434,7 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
         else if (key == "location") out = E.get(Value(E.global), "location");
         else if (key == "defaultView") out = Value(E.global);
         else if (key == "readyState") out = Value("complete");
-        else if (key == "cookie") out = Value("");  // no cookies for scripts
+        else if (key == "cookie") out = Value(E.page.cookie_get ? E.page.cookie_get() : "");  // none with JavaScript com restrição
         else if (key == "referrer") out = Value("");
         else if (key == "domain") out = Value(parse_url(E.page.url).host);
         else if (key == "characterSet" || key == "charset") out = Value("UTF-8");
@@ -647,7 +648,10 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
             changed(E);
             return true;
         }
-        if (n->type == NodeType::Document && key == "cookie") return true;  // dropped
+        if (n->type == NodeType::Document && key == "cookie") {  // dropped with JavaScript com restrição
+            if (E.page.cookie_set) E.page.cookie_set(E.to_string(v));
+            return true;
+        }
         return false;
     }
     const std::string &tag = n->tag;
@@ -1380,7 +1384,7 @@ void Engine::setup_dom() {
     define(nav, "languages", Value(make_array({Value("en-US"), Value("en")})));
     define(nav, "hardwareConcurrency", Value(2));
     define(nav, "maxTouchPoints", Value(0));
-    define(nav, "cookieEnabled", Value(false));
+    define(nav, "cookieEnabled", Value(page.cookie_get != nullptr));
     define(nav, "onLine", Value(true));
     define(nav, "doNotTrack", Value("unspecified"));
     define(nav, "webdriver", Value(false));
@@ -1638,8 +1642,428 @@ void Engine::setup_dom() {
         return Value(o);
     });
 
-    // deliberately absent: fetch, XMLHttpRequest, WebSocket, EventSource, localStorage, sessionStorage, indexedDB,
-    // caches, serviceWorker, RTCPeerConnection, Worker, canvas getContext. typeof gives "undefined" for all of them.
+    // ----- modules: import, import(), import.meta -----
+    define(global, "__modurl", Value(page.url));  // classic scripts: relative to the page
+    Obj *meta = make();
+    define(meta, "url", Value(page.url));
+    define(global, "__modmeta", Value(meta));
+    Obj *loaded = make();  // address -> the exports of the module, each module runs once
+    define(global, "__modules", Value(loaded));
+    Obj *importer = fn(global, "__import", 2, [loaded](Engine &E, Value, std::vector<Value> &a) -> Value {
+        Url base = parse_url(arg(a, 1).undef() ? E.page.url : E.to_string(a[1]));
+        Url u = parse_url(E.to_string(arg(a, 0)), base.valid ? &base : nullptr);
+        if (!u.valid) E.throw_error("TypeError", "Failed to resolve module specifier \"" + E.to_string(arg(a, 0)) + "\"");
+        std::string url = u.str(false);
+        auto it = loaded->props.find(url);
+        if (it != loaded->props.end()) return it->second;
+        std::string code;
+        if (!E.page.load_module || !E.page.load_module(url, code)) E.throw_error("TypeError", "Failed to fetch dynamically imported module: " + url);
+        Obj *ns = E.make(Kind::Plain, nullptr);
+        E.define(loaded, url, Value(ns));
+        std::string error;
+        if (!E.run_module(code, url, ns, &error)) {
+            E.remove(loaded, url);
+            E.throw_error(error.find("SyntaxError") != std::string::npos ? "SyntaxError" : "Error", error);
+        }
+        return Value(ns);
+    });
+    fn(global, "__dynimport", 2, [importer](Engine &E, Value, std::vector<Value> &a) -> Value {
+        try {
+            return E.resolve_promise(E.call(Value(importer), Value(), a));
+        } catch (Thrown &t) {
+            return E.reject_promise(t.v);
+        }
+    });
+    fn(global, "__export_star", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        if (!arg(a, 0).obj() || !arg(a, 1).obj()) return Value();
+        Obj *to = a[0].o;
+        Value from = a[1];
+        for (auto &k : E.keys(from.o))
+            if (k != "default" && !to->props.count(k)) E.define(to, k, E.get(from, k));
+        return Value();
+    });
+
+    // ----- Blob: text kept in memory (size, type, text(), slice()) -----
+    Obj *blob_proto = make();
+    auto make_blob = std::make_shared<std::function<Obj *(Engine &, const std::string &, const std::string &)>>();
+    *make_blob = [blob_proto](Engine &E, const std::string &data, const std::string &type) {
+        Obj *b = E.make(Kind::Plain, blob_proto);
+        b->props["__data"] = Value(data);
+        E.define(b, "size", Value((double)data.size()));
+        E.define(b, "type", Value(type));
+        return b;
+    };
+    fn(blob_proto, "text", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value { return E.resolve_promise(E.get(s, "__data")); });
+    fn(blob_proto, "slice", 2, [make_blob](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        std::string d = E.to_string(E.get(s, "__data"));
+        long n = (long)d.size(), from = arg(a, 0).undef() ? 0 : to_long(E.to_number(a[0])), to = arg(a, 1).undef() ? n : to_long(E.to_number(a[1]));
+        if (from < 0) from = std::max(0L, n + from);
+        if (to < 0) to = std::max(0L, n + to);
+        from = std::min(from, n), to = std::min(std::max(to, from), n);
+        return Value((*make_blob)(E, d.substr((size_t)from, (size_t)(to - from)), arg(a, 2).undef() ? "" : E.to_string(a[2])));
+    });
+    Obj *BlobC = make_function("Blob", [make_blob](Engine &E, Value, std::vector<Value> &a) -> Value {
+        std::string data;
+        if (arg(a, 0).obj())
+            for (auto &part : a[0].o->arr) data += part.obj() && part.o->props.count("__data") ? E.to_string(part.o->props["__data"]) : E.to_string(part);
+        std::string type = arg(a, 1).obj() && !E.get(a[1], "type").undef() ? lower(E.to_string(E.get(a[1], "type"))) : "";
+        E.account(data.size());
+        return Value((*make_blob)(E, data, type));
+    }, 1);
+    define(BlobC, "prototype", Value(blob_proto));
+    define(blob_proto, "constructor", Value(BlobC));
+    define(global, "Blob", Value(BlobC));
+
+    // ----- network: fetch and XMLHttpRequest, through the same client as the page (Tor, blocked trackers) -----
+    if (page.fetch) {
+        // one request, made when its timer runs: the script goes on meanwhile
+        auto request = std::make_shared<std::function<Response(Engine &, const std::string &, const std::string &, const std::string &, const std::string &)>>(
+            [](Engine &E, const std::string &method, const std::string &url, const std::string &body, const std::string &ctype) {
+                Request q;
+                q.method = method.empty() ? "GET" : method;
+                for (auto &ch : q.method) ch = (char)toupper((unsigned char)ch);
+                Url base = parse_url(E.page.url);
+                q.url = parse_url(url, &base);
+                q.body = body;
+                q.content_type = ctype;
+                q.accept = "*/*";
+                q.referrer = base.str(false);
+                if (!q.url.valid) {
+                    Response r;
+                    r.error = "address";
+                    return r;
+                }
+                return E.page.fetch(q);
+            });
+        auto headers_of = [](Engine &E, const Response &r) {
+            Obj *h = E.make();
+            for (auto &kv : r.headers) {
+                std::string k = kv.first;
+                for (auto &ch : k) ch = (char)tolower((unsigned char)ch);
+                if (k == "set-cookie" || k == "set-cookie2") continue;  // scripts never see them
+                Value was = h->props.count(k) ? h->props[k] : Value();
+                E.define(h, k, Value(was.undef() ? kv.second : E.to_string(was) + ", " + kv.second));
+            }
+            return h;
+        };
+        // Headers: a small map, enough for fetch(url, {headers}) and response.headers.get
+        Obj *headers_proto = make();
+        auto own_headers = [](Engine &E, const Value &self) -> Obj * {
+            Value m = E.get(self, "__map");
+            if (!m.obj()) E.throw_error("TypeError", "not a Headers object");
+            return m.o;
+        };
+        fn(headers_proto, "get", 1, [own_headers](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            std::string k = lower(E.to_string(arg(a, 0)));
+            Obj *m = own_headers(E, s);
+            return m->props.count(k) ? m->props[k] : Value::null();
+        });
+        fn(headers_proto, "has", 1, [own_headers](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            return Value(own_headers(E, s)->props.count(lower(E.to_string(arg(a, 0)))) > 0);
+        });
+        fn(headers_proto, "set", 2, [own_headers](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            E.define(own_headers(E, s), lower(E.to_string(arg(a, 0))), Value(E.to_string(arg(a, 1))));
+            return Value();
+        });
+        define(headers_proto, "append", get(Value(headers_proto), "set"));
+        fn(headers_proto, "delete", 1, [own_headers](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            E.remove(own_headers(E, s), lower(E.to_string(arg(a, 0))));
+            return Value();
+        });
+        fn(headers_proto, "forEach", 1, [own_headers](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Obj *m = own_headers(E, s);
+            for (auto &k : E.keys(m)) E.call(arg(a, 0), Value(), {m->props[k], Value(k), s});
+            return Value();
+        });
+        fn(headers_proto, "entries", 0, [own_headers](Engine &E, Value s, std::vector<Value> &) -> Value {
+            Obj *m = own_headers(E, s);
+            std::vector<Value> out;
+            for (auto &k : E.keys(m)) out.push_back(Value(E.make_array({Value(k), m->props[k]})));
+            return Value(E.make_array(out));
+        });
+        auto make_headers = [headers_proto](Engine &E, Obj *map) {
+            Obj *h = E.make(Kind::Plain, headers_proto);
+            h->props["__map"] = Value(map);
+            return h;
+        };
+        Obj *HeadersC = make_function("Headers", [make_headers](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Obj *m = E.make();
+            Value init = arg(a, 0);
+            if (init.obj()) {
+                Value inner = E.get(init, "__map");
+                Obj *src = inner.obj() ? inner.o : init.o;
+                if (src->kind == Kind::Array) {
+                    for (auto &pair : src->arr)
+                        if (pair.obj() && pair.o->arr.size() >= 2) E.define(m, lower(E.to_string(pair.o->arr[0])), Value(E.to_string(pair.o->arr[1])));
+                } else
+                    for (auto &k : E.keys(src)) E.define(m, lower(k), Value(E.to_string(E.get(Value(src), k))));
+            }
+            return Value(make_headers(E, m));
+        }, 1);
+        define(HeadersC, "prototype", Value(headers_proto));
+        define(headers_proto, "constructor", Value(HeadersC));
+        define(global, "Headers", Value(HeadersC));
+
+        Obj *response_proto = make();
+        auto body_of = [](Engine &E, const Value &self) { return E.to_string(E.get(self, "__body")); };
+        fn(response_proto, "text", 0, [body_of](Engine &E, Value s, std::vector<Value> &) -> Value { return E.resolve_promise(Value(body_of(E, s))); });
+        fn(response_proto, "json", 0, [body_of](Engine &E, Value s, std::vector<Value> &) -> Value {
+            try {
+                return E.resolve_promise(E.parse_json(body_of(E, s)));
+            } catch (Thrown &t) {
+                return E.reject_promise(t.v);
+            }
+        });
+        fn(response_proto, "clone", 0, [](Engine &, Value s, std::vector<Value> &) -> Value { return s; });
+        auto make_response = [response_proto, headers_of, make_headers](Engine &E, const Response &r) {
+            Obj *o = E.make(Kind::Plain, response_proto);
+            E.define(o, "ok", Value(r.status >= 200 && r.status < 300));
+            E.define(o, "status", Value(r.status));
+            E.define(o, "statusText", Value(r.status == 200 ? "OK" : ""));
+            E.define(o, "url", Value(r.url.str(false)));
+            E.define(o, "redirected", Value(false));
+            E.define(o, "type", Value("basic"));
+            E.define(o, "headers", Value(make_headers(E, headers_of(E, r))));
+            o->props["__body"] = Value(r.body);
+            return o;
+        };
+
+        fn(global, "fetch", 2, [request, make_response](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Value input = arg(a, 0), init = arg(a, 1);
+            std::string url = input.obj() && !E.get(input, "url").undef() ? E.to_string(E.get(input, "url")) : E.to_string(input);
+            std::string method = "GET", body, ctype;
+            if (init.obj()) {
+                if (!E.get(init, "method").undef()) method = E.to_string(E.get(init, "method"));
+                Value b = E.get(init, "body");
+                if (!b.nullish()) body = E.to_string(b);
+                Value h = E.get(init, "headers");
+                if (h.obj()) {
+                    Value inner = E.get(h, "__map");
+                    Value src = inner.obj() ? inner : h;
+                    for (auto &k : E.keys(src.o))
+                        if (lower(k) == "content-type") ctype = E.to_string(E.get(src, k));
+                }
+                if (ctype.empty() && !body.empty()) ctype = "text/plain;charset=UTF-8";
+            }
+            // the promise, settled by a timer of 0 ms: the request is made after the current script
+            Value P = E.get(Value(E.global), "Promise");
+            auto done = std::make_shared<std::pair<Value, Value>>();
+            Obj *exec = E.make_function("", [done](Engine &, Value, std::vector<Value> &x) -> Value {
+                done->first = arg(x, 0);
+                done->second = arg(x, 1);
+                return Value();
+            });
+            Value promise = E.construct(P, {Value(exec)});
+            Obj *run = E.make_function("", [=](Engine &E2, Value, std::vector<Value> &) -> Value {
+                Response r = (*request)(E2, method, url, body, ctype);
+                if (!r.error.empty() || r.status == 0) E2.call(done->second, Value(), {E2.make_error("TypeError", "Failed to fetch")});
+                else E2.call(done->first, Value(), {Value(make_response(E2, r))});
+                return Value();
+            });
+            // the resolve and reject functions live in the timer's arguments, so the collector keeps them
+            Timer t;
+            t.id = E.next_timer++;
+            t.at = E.now();
+            t.every = 0;
+            t.fn = Value(run);
+            t.args = {done->first, done->second, promise};
+            E.timers.push_back(t);
+            return promise;
+        });
+
+        // XMLHttpRequest: open, setRequestHeader, send, then onreadystatechange / onload / onerror / listeners
+        Obj *xhr_proto = make();
+        auto fire = [](Engine &E, const Value &x, const std::string &type) {
+            Obj *ev = E.make();
+            E.define(ev, "type", Value(type));
+            E.define(ev, "target", x);
+            E.define(ev, "currentTarget", x);
+            Value h = E.get(x, "on" + type);
+            if (E.callable(h)) E.call(h, x, {Value(ev)});
+            Value ls = E.get(x, "__ls");
+            if (ls.obj()) {
+                std::vector<Value> list = ls.o->arr;
+                for (auto &l : list)
+                    if (l.obj() && l.o->arr.size() >= 2 && E.to_string(l.o->arr[0]) == type) E.call(l.o->arr[1], x, {Value(ev)});
+            }
+        };
+        fn(xhr_proto, "addEventListener", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Value ls = E.get(s, "__ls");
+            if (!ls.obj()) {
+                ls = Value(E.make_array());
+                s.o->props["__ls"] = ls;
+            }
+            ls.o->arr.push_back(Value(E.make_array({Value(E.to_string(arg(a, 0))), arg(a, 1)})));
+            return Value();
+        });
+        fn(xhr_proto, "removeEventListener", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Value ls = E.get(s, "__ls");
+            if (!ls.obj()) return Value();
+            auto &v = ls.o->arr;
+            for (size_t i = 0; i < v.size(); i++)
+                if (v[i].obj() && v[i].o->arr.size() >= 2 && E.to_string(v[i].o->arr[0]) == E.to_string(arg(a, 0)) && E.strict_equal(v[i].o->arr[1], arg(a, 1))) {
+                    v.erase(v.begin() + (long)i);
+                    break;
+                }
+            return Value();
+        });
+        fn(xhr_proto, "open", 3, [fire](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            E.set(s, "__method", Value(E.to_string(arg(a, 0))));
+            E.set(s, "__url", Value(E.to_string(arg(a, 1))));
+            E.set(s, "__sync", Value(a.size() > 2 && !E.truthy(a[2])));
+            E.set(s, "__type", Value(""));
+            E.set(s, "readyState", Value(1));
+            fire(E, s, "readystatechange");
+            return Value();
+        });
+        fn(xhr_proto, "setRequestHeader", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            if (lower(E.to_string(arg(a, 0))) == "content-type") E.set(s, "__type", Value(E.to_string(arg(a, 1))));
+            return Value();
+        });
+        fn(xhr_proto, "getResponseHeader", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Value h = E.get(s, "__headers");
+            std::string k = lower(E.to_string(arg(a, 0)));
+            return h.obj() && h.o->props.count(k) ? h.o->props[k] : Value::null();
+        });
+        fn(xhr_proto, "getAllResponseHeaders", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+            Value h = E.get(s, "__headers");
+            std::string out;
+            if (h.obj())
+                for (auto &k : E.keys(h.o)) out += k + ": " + E.to_string(h.o->props[k]) + "\r\n";
+            return Value(out);
+        });
+        fn(xhr_proto, "overrideMimeType", 1, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+        fn(xhr_proto, "abort", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+            E.set(s, "__aborted", Value(true));
+            return Value();
+        });
+        auto finish = std::make_shared<std::function<void(Engine &, Value)>>([request, headers_of, fire](Engine &E, Value x) {
+            if (E.truthy(E.get(x, "__aborted"))) return;
+            std::string body = E.get(x, "__body").nullish() ? "" : E.to_string(E.get(x, "__body"));
+            Response r = (*request)(E, E.to_string(E.get(x, "__method")), E.to_string(E.get(x, "__url")), body, E.to_string(E.get(x, "__type")));
+            if (E.truthy(E.get(x, "__aborted"))) return;
+            bool failed = !r.error.empty() || r.status == 0;
+            E.set(x, "status", Value(failed ? 0 : r.status));
+            E.set(x, "statusText", Value(failed ? "" : r.status == 200 ? "OK" : ""));
+            E.set(x, "responseURL", Value(failed ? "" : r.url.str(false)));
+            x.o->props["__headers"] = Value(headers_of(E, r));
+            std::string type = E.to_string(E.get(x, "responseType"));
+            E.set(x, "responseText", Value(failed ? "" : r.body));
+            Value resp = Value(failed ? "" : r.body);
+            if (type == "json" && !failed) {
+                try {
+                    resp = E.parse_json(r.body);
+                } catch (Thrown &) {
+                    resp = Value::null();
+                }
+            }
+            E.set(x, "response", resp);
+            E.set(x, "readyState", Value(4));
+            fire(E, x, "readystatechange");
+            fire(E, x, failed ? "error" : "load");
+            fire(E, x, "loadend");
+        });
+        fn(xhr_proto, "send", 1, [finish](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            if (!s.obj()) E.throw_error("TypeError", "not an XMLHttpRequest");
+            s.o->props["__body"] = arg(a, 0).nullish() ? Value() : Value(E.to_string(arg(a, 0)));
+            if (E.truthy(E.get(s, "__sync"))) {
+                (*finish)(E, s);
+                return Value();
+            }
+            Obj *run = E.make_function("", [finish](Engine &E2, Value, std::vector<Value> &x) -> Value {
+                (*finish)(E2, arg(x, 0));
+                return Value();
+            });
+            Timer t;
+            t.id = E.next_timer++;
+            t.at = E.now();
+            t.every = 0;
+            t.fn = Value(run);
+            t.args = {s};
+            E.timers.push_back(t);
+            return Value();
+        });
+        Obj *XhrC = make_function("XMLHttpRequest", [xhr_proto](Engine &E, Value, std::vector<Value> &) -> Value {
+            Obj *x = E.make(Kind::Plain, xhr_proto);
+            E.define(x, "readyState", Value(0));
+            E.define(x, "status", Value(0));
+            E.define(x, "statusText", Value(""));
+            E.define(x, "responseText", Value(""));
+            E.define(x, "response", Value(""));
+            E.define(x, "responseType", Value(""));
+            E.define(x, "responseURL", Value(""));
+            E.define(x, "withCredentials", Value(false));
+            E.define(x, "timeout", Value(0));
+            return Value(x);
+        }, 0);
+        define(XhrC, "prototype", Value(xhr_proto));
+        define(xhr_proto, "constructor", Value(XhrC));
+        for (auto &kv : std::vector<std::pair<const char *, int>>{{"UNSENT", 0}, {"OPENED", 1}, {"HEADERS_RECEIVED", 2}, {"LOADING", 3}, {"DONE", 4}}) {
+            define(XhrC, kv.first, Value(kv.second));
+            define(xhr_proto, kv.first, Value(kv.second));
+        }
+        define(global, "XMLHttpRequest", Value(XhrC));
+    }
+
+    // ----- storage: localStorage (kept by the browser for the site) and sessionStorage (this page only) -----
+    if (page.storage) {
+        Obj *storage_proto = make();
+        auto data_of = [](Engine &E, const Value &self) -> Obj * {
+            Value d = E.get(self, "__data");
+            if (!d.obj()) E.throw_error("TypeError", "Illegal invocation");
+            return d.o;
+        };
+        auto count = [](Engine &E, const Value &self, Obj *d) { self.o->props["length"] = Value((double)E.keys(d).size()); };
+        auto keeps = [](Engine &E, const Value &self) { return E.truthy(E.get(self, "__local")); };
+        fn(storage_proto, "getItem", 1, [data_of](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Obj *d = data_of(E, s);
+            std::string k = E.to_string(arg(a, 0));
+            return d->props.count(k) ? d->props[k] : Value::null();
+        });
+        fn(storage_proto, "setItem", 2, [data_of, count, keeps](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Obj *d = data_of(E, s);
+            std::string k = E.to_string(arg(a, 0)), v = E.to_string(arg(a, 1));
+            E.account(k.size() + v.size());
+            E.define(d, k, Value(v));
+            count(E, s, d);
+            if (keeps(E, s) && E.page.store) E.page.store(k, &v);
+            return Value();
+        });
+        fn(storage_proto, "removeItem", 1, [data_of, count, keeps](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            Obj *d = data_of(E, s);
+            std::string k = E.to_string(arg(a, 0));
+            E.remove(d, k);
+            count(E, s, d);
+            if (keeps(E, s) && E.page.store) E.page.store(k, nullptr);
+            return Value();
+        });
+        fn(storage_proto, "clear", 0, [data_of, count, keeps](Engine &E, Value s, std::vector<Value> &) -> Value {
+            Obj *d = data_of(E, s);
+            d->props.clear();
+            d->order.clear();
+            count(E, s, d);
+            if (keeps(E, s) && E.page.store) E.page.store("", nullptr);
+            return Value();
+        });
+        fn(storage_proto, "key", 1, [data_of](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            auto k = E.keys(data_of(E, s));
+            long i = to_long(E.to_number(arg(a, 0)));
+            return i >= 0 && i < (long)k.size() ? Value(k[(size_t)i]) : Value::null();
+        });
+        for (int local = 1; local >= 0; local--) {
+            Obj *st = make(Kind::Plain, storage_proto);
+            Obj *d = make();
+            st->props["__data"] = Value(d);
+            st->props["__local"] = Value(local == 1);
+            if (local)
+                for (auto &kv : page.local) define(d, kv.first, Value(kv.second));
+            st->props["length"] = Value((double)keys(d).size());
+            define(global, local ? "localStorage" : "sessionStorage", Value(st));
+        }
+    }
+
+    // still absent: WebSocket, EventSource, indexedDB, caches, serviceWorker, RTCPeerConnection, Worker, canvas
+    // getContext. typeof gives "undefined" for all of them.
 }
 
 }  // namespace js
