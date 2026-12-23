@@ -186,6 +186,13 @@ final class ScriptApp extends ShellApp {
             // while the bar folds or unfolds the page changes height, and the ScrollView may move by itself to keep
             // what has the focus in sight: that is not the finger, and would fold the bar again
             if (headAnim != null && headAnim.isRunning()) return;
+            // the last frame of the animation is laid out after it ends: the page got shorter or taller then, and
+            // the move that comes with the new height is not the finger either
+            if (v.getHeight() != headPageH) {
+                headPageH = v.getHeight();
+                headRun = 0;
+                return;
+            }
             int d = y - oy;
             if (d == 0) return;
             if ((d > 0) != (headRun > 0)) headRun = 0;  // the other way: start counting again
@@ -629,6 +636,7 @@ final class ScriptApp extends ShellApp {
 
     // ---------- the bar at the top that hides while the page scrolls down (Véu, on a site) ----------
     private boolean headHides, headShown = true;
+    private int headPageH;  // the height of the page at the last move, to tell a move made by a new height
     private int headRun;  // how far the page went the same way, to tell a swipe from a small move
     private android.animation.ValueAnimator headAnim;
 
@@ -658,6 +666,7 @@ final class ScriptApp extends ShellApp {
 
             @Override
             public void onAnimationEnd(android.animation.Animator a) {
+                headRun = 0;  // count the next swipe from here
                 if (cancelled || !headShown) return;
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;  // shown: follows what the program puts in it again
                 b.setLayoutParams(lp);
