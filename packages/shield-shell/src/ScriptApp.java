@@ -77,11 +77,15 @@ final class ScriptApp extends ShellApp {
     //    question in the center with fields; "pin": a notification that stays while the program shows it
     // 11: "pick": a choice in the center with round marks (extra: the option now, \x1e, the options by tab); "text" with the extra "lead":
     //    centered at the top of a screen; "pin" with a percentage (0 to 100) in its extra: how far it is
-    static final int UI_LEVEL = 11;
+    // 12: "head" with the extra "hide": the bar at the top hides while the page scrolls down; "progress" with the extra
+    //    "thin:RRGGBB": a thin bar of that color, edge to edge (under the search bar)
+    static final int UI_LEVEL = 12;
     /** The element of events that belong to no element: programs made before them ignore it. */
     private static final String NOWHERE = "0:-1";
     private int sent;
     private final Map<Integer, Bitmap> pictures = new HashMap<>();  // pictures of web pages (Véu), sent once
+    private String caption = "";      // the title the program shows now (Véu: the tab)
+    private long programMemory = -1;  // what the program said it keeps (the answer to "memoria?"), -1: not said
     /** The look the program asked for in its last frame ("style"): what it leaves out keeps the look of the theme. */
     private final Map<String, Integer> style = new HashMap<>();
     private Boolean skin;       // the theme the program picked (true: dark), or null for the one of the system
@@ -172,6 +176,12 @@ final class ScriptApp extends ShellApp {
         foot.box.setGravity(Gravity.CENTER_VERTICAL);
         ScrollView s = Ui.page(c, root.box);
         scroll = s;
+        headShown = true;
+        s.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            if (!headHides || y <= 0) headShow(true);
+            else if (y - oy > Ui.dp(4)) headShow(false);
+            else if (oy - y > Ui.dp(4)) headShow(true);
+        });
         column = (ViewGroup) s.getChildAt(0);
         middle = new FrameLayout(c);
         sheetLayer = null;
@@ -282,6 +292,7 @@ final class ScriptApp extends ShellApp {
 
     private List<String> paint(String[] f, boolean fresh) {
         page.title(f[2], null);
+        caption = f[2];
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
         if (fresh && !f[4].isEmpty()) unskinned(() -> shell.toast(f[4]));
         Item now = new Item("root");
@@ -310,6 +321,13 @@ final class ScriptApp extends ShellApp {
             }
             if (f[i].equals("style")) {  // the look the program picks for this frame
                 parseStyle(f[i + 2]);
+                continue;
+            }
+            if (f[i].equals("memory")) {  // the answer to "memoria?": how much the program keeps
+                try {
+                    programMemory = Long.parseLong(f[i + 2].trim());
+                } catch (NumberFormatException ignored) {
+                }
                 continue;
             }
             if (f[i].equals("action")) {  // something only the system can do, asked once
@@ -390,6 +408,8 @@ final class ScriptApp extends ShellApp {
         paper(first == null ? 0 : first.type.equals("page") ? 1 : first.type.equals("list") && first.extra.equals("gray") ? 2 : 0);
         sheet(over, ack);
         update(head, top, ack);
+        headHides = top.extra.contains("hide");
+        if (!headHides) headShow(true);
         update(foot, bottom, ack);
         paintBars();
         shell.statusBar(this, style.get("status"));  // the bar of the system, while this window is in front
@@ -587,11 +607,95 @@ final class ScriptApp extends ShellApp {
         if (parent.type.equals("head") && x.type.equals("pill")) return Ui.wide(0);
         if (x.type.equals("page")) return Ui.wide(0);  // the web page touches the bar
         if (parent.type.equals("foot")) return new LinearLayout.LayoutParams(0, Ui.dp(54), 1);
+        if (parent.type.equals("head") && x.type.equals("progress") && x.extra.startsWith("thin"))  // edge to edge, under the bar
+            return new LinearLayout.LayoutParams(-1, Ui.dp(3)) {{ leftMargin = -Ui.dp(12); rightMargin = -Ui.dp(12); topMargin = Ui.dp(4); }};  // inside the bar's own height: outside it would be cut off
         if (parent.type.equals("head")) return Ui.wide(x.type.equals("text") ? 2 : 8);
         if (!parent.type.equals("row")) return Ui.wide(x.type.equals("title") || x.type.equals("text") ? 8 : 10);
         if (x.type.equals("title")) return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);  // the name of the screen, next to back
         if (x.type.equals("icon") || x.type.equals("more")) return new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));  // an icon next to a field keeps its size
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+    }
+
+    // ---------- the bar at the top that hides while the page scrolls down (Véu, on a site) ----------
+    private boolean headHides, headShown = true;
+    private android.animation.ValueAnimator headAnim;
+
+    /** Shows (the finger goes down, or the top of the page) or hides (the finger goes up) the bar at the top: its
+     * height folds with it, so what is under it does not jump. */
+    private void headShow(boolean on) {
+        if (on == headShown || head == null || head.box == null) return;
+        headShown = on;
+        View b = head.box;
+        ViewGroup.LayoutParams lp = b.getLayoutParams();
+        int from = b.getHeight();
+        int to = 0;
+        if (on) {
+            b.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, ((View) b.getParent()).getWidth()), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            to = b.getMeasuredHeight();
+        }
+        if (headAnim != null) headAnim.cancel();
+        headAnim = android.animation.ValueAnimator.ofInt(from, to).setDuration(160);
+        headAnim.addUpdateListener(a -> {
+            lp.height = (int) a.getAnimatedValue();
+            b.setLayoutParams(lp);
+        });
+        headAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override public void onAnimationCancel(android.animation.Animator a) { cancelled = true; }
+
+            @Override
+            public void onAnimationEnd(android.animation.Animator a) {
+                if (cancelled || !headShown) return;
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;  // shown: follows what the program puts in it again
+                b.setLayoutParams(lp);
+            }
+        });
+        headAnim.start();
+    }
+
+    /** For the Monitor (≈): the pictures of the window and of the page, and what the program says it keeps; asks it
+     * again for the next time. */
+    @Override
+    public long memory() {
+        long n = bitmaps(host);
+        for (Bitmap b : pictures.values()) if (b != null && !b.isRecycled()) n += b.getAllocationByteCount();
+        if (UI_LEVEL >= 12) send("memoria?", NOWHERE, "");
+        return n + Math.max(0, programMemory);
+    }
+
+    /** The title the program shows now. */
+    public String caption() { return caption; }
+
+    /** Whether the program answered how much it keeps (older programs do not). */
+    public boolean memoryKnown() { return programMemory >= 0; }
+
+    /** A thin progress bar of one color, edge to edge (Véu: the page loading). */
+    private static final class Thin extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint();
+        private float value;
+
+        Thin(Context c, int color) {
+            super(c);
+            p.setColor(color);
+        }
+
+        void set(float v) {
+            value = Math.max(0, Math.min(1, v));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) { c.drawRect(0, 0, getWidth() * value, getHeight(), p); }
+    }
+
+    private static int thinColor(String extra) {
+        int i = extra.indexOf("thin:");
+        try {
+            return i < 0 ? 0xFFFFC107 : 0xFF000000 | Integer.parseInt(extra.substring(i + 5, Math.min(extra.length(), i + 11)), 16);
+        } catch (NumberFormatException e) {
+            return 0xFFFFC107;
+        }
     }
 
     /** The bars of anonymous tabs are dark, in any theme. */
@@ -870,13 +974,18 @@ final class ScriptApp extends ShellApp {
                 } else if (!((TextView) x.view).getText().toString().equals(x.text)) ((TextView) x.view).setText(x.text);
                 return;
             }
-            case "progress":
+            case "progress": {
+                float v;
                 try {
-                    ((Ui.Level) x.view).set(Math.max(0, Float.parseFloat(x.text) / 100));
+                    v = Math.max(0, Float.parseFloat(x.text) / 100);
                 } catch (NumberFormatException e) {
-                    ((Ui.Level) x.view).set(1);
+                    v = 1;
                 }
+                if (x.view instanceof Thin) ((Thin) x.view).set(v);
+                else ((Ui.Level) x.view).set(v);
+                x.view.setContentDescription(T.t("Carregando: %s%%", Math.round(v * 100)));
                 return;
+            }
             case "space": case "row": return;
             case "grid": {
                 int n = 2;
@@ -963,7 +1072,7 @@ final class ScriptApp extends ShellApp {
                 v.setMinimumHeight(Ui.dp(20));
                 return v;
             }
-            case "progress": x.view = new Ui.Level(c, 0); break;
+            case "progress": x.view = x.extra.startsWith("thin") ? new Thin(c, thinColor(x.extra)) : new Ui.Level(c, 0); break;
             case "canvas": x.view = new Picture(c, (kind, value) -> send(kind, x.id, value)); break;
             case "page": x.view = new PageView(c, pictures, (kind, value) -> send(kind, x.id, value)); break;
             case "button":

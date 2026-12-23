@@ -30,6 +30,8 @@ namespace {
 const char *SEARCH = "https://html.duckduckgo.com/html/?q=%s";  // the version without scripts
 const char *HOME = "about:veu";
 const size_t MAX_SHEETS = 40, MAX_SHEET = 2u << 20, MAX_SCRIPTS = 60, MAX_SCRIPT = 2u << 20, MAX_IMAGE = 4u << 20;
+const int MAX_SCRIPT_REQUESTS = 300;   // fetch and XMLHttpRequest of a page
+const size_t MAX_LOCAL = 5u << 20;     // localStorage of a site
 
 // ---------------- the connection: system calls ----------------
 
@@ -251,6 +253,11 @@ public:
     std::string request;        // a veu-atalho: link asked the window for a screen
     std::function<void(const Page &)> on_visit;  // a page from a site opened (for the history)
     std::set<std::string> js_sites;  // only in memory
+    // localStorage of the sites (full JavaScript): normal tabs keep it in armazenamento/<site>, anonymous tabs
+    // only here, until the tab closes
+    std::map<std::string, std::map<std::string, std::string>> local_storage;
+    std::set<std::string> local_dirty;  // sites to write at the next safe point
+    int script_requests = 0;            // fetch and XMLHttpRequest of this page
     Page page;
     std::vector<std::string> back_list, forward_list;
     std::string notice, error_title, error_text;
@@ -261,6 +268,7 @@ public:
     std::string pending_nav;  // from scripts: done after they return
     int pending_hist = 0;
     std::function<void(const std::string &)> progress;  // what to show while loading
+    int load_pct = 0;  // how far the page is, 0 to 100: the thin yellow bar under the search bar
     std::function<bool()> cancelled;
     // Find in page: what is looked for, where it is in the drawing, and the one on the screen
     struct FindHit {
@@ -342,6 +350,8 @@ public:
         http->drop_all();
         cookies.clear();
         js_sites.clear();
+        local_storage.clear();
+        local_dirty.clear();
         back_list.clear();
         forward_list.clear();
         net.identity = std::to_string(atoi(net.identity.c_str()) + 1);  // new Tor circuits and TLS sessions
@@ -401,8 +411,11 @@ public:
         }
         HttpOptions o;
         o.limit = top ? MAX_PAGE : MAX_IMAGE;
+        if (top) load_pct = std::max(load_pct, 5);
         if (progress) progress(u::fmt(u::tr("Conectando a %s..."), u.host.c_str()));
-        o.progress = [this](long done, long total) {
+        o.progress = [this, top](long done, long total) {
+            // the page itself is 5 to 60% of the bar; without its size it creeps on slowly
+            if (top && done > 0) load_pct = std::max(load_pct, total > 0 ? (int)(5 + 55 * done / total) : (int)std::min(55L, 5 + done / 20000));
             if (progress && done > 0) progress(total > 0 ? u::fmt(u::tr("Carregando... %ld%%"), done * 100 / total) : u::fmt(u::tr("Carregando... %s"), u::human_size((uint64_t)done).c_str()));
             return !(cancelled && cancelled());
         };
@@ -664,6 +677,7 @@ public:
             if (done.count(kv.second)) continue;
             done.insert(kv.second);
             if (cancelled && cancelled()) break;
+            load_pct = std::max(load_pct, (int)(75 + 25 * (done.size() - 1) / page.image_src.size()));  // the pictures: 75 to 100%
             if (progress) progress(u::fmt(u::tr("Carregando imagens... %zu de %zu"), done.size(), page.image_src.size()));
             load_image(kv.first);
         }
@@ -697,20 +711,77 @@ public:
             if (tabs_blocked()) tab_blocked(s);
             else if (tapping && on_new_tab && parse_url(s).valid && parse_url(s).http()) on_new_tab(s);
         };
+        // modules (import): from the network like the scripts; with restriction only those of the site itself
+        jp.load_module = [this](const std::string &url, std::string &code) {
+            Url mu = parse_url(url, &page.u);
+            if (!mu.valid || should_block(mu.host, mu.site(), page)) return false;
+            if (js_restricted && mu.site() != page.first_party) return false;
+            if (mu.scheme == "file" && page.u.scheme != "file") return false;
+            Response r = get(mu, false);
+            if (!r.error.empty() || r.status != 200 || r.body.size() > MAX_SCRIPT) return false;
+            code = to_utf8(r.body, "utf-8");
+            return true;
+        };
+        // the full JavaScript: network and storage, kept like the rest of the tab (Tor, first party, trackers out)
+        if (!js_restricted) {
+            script_requests = 0;
+            jp.fetch = [this](Request &q) {
+                Response r;
+                if (++script_requests > MAX_SCRIPT_REQUESTS || !(q.url.http() || (q.url.scheme == "file" && page.u.scheme == "file"))) {
+                    r.error = "address";
+                    return r;
+                }
+                if (should_block(q.url.host, q.url.site(), page)) {
+                    if (page.blocked.size() < 200) page.blocked.push_back(u::tr("rastreador: ") + q.url.str());
+                    r.error = "blocked";
+                    return r;
+                }
+                if (https_only && q.url.scheme == "http" && page.u.scheme == "https") {
+                    r.error = "downgrade";
+                    return r;
+                }
+                return get(q.url, false, q.method, q.body, q.content_type);
+            };
+            jp.cookie_get = [this] { return cookies.header(page.first_party, page.u); };
+            jp.cookie_set = [this](const std::string &c) {
+                if (page.u.http()) cookies.store(page.first_party, page.u, c);
+            };
+            const std::string site = page.first_party;
+            if (!site.empty()) {
+                jp.storage = true;
+                auto &mine = load_local(site);
+                for (auto &kv : mine) jp.local.push_back(kv);
+                jp.store = [this, site](const std::string &k, const std::string *v) {
+                    auto &mine = local_storage[site];
+                    if (k.empty() && !v) mine.clear();
+                    else if (!v) mine.erase(k);
+                    else {
+                        size_t used = 0;
+                        for (auto &kv : mine) used += kv.first.size() + kv.second.size();
+                        if (used + k.size() + v->size() > MAX_LOCAL) return;  // 5 MB a site, like other browsers
+                        mine[k] = *v;
+                    }
+                    local_dirty.insert(site);
+                };
+            }
+        }
         js::Limits lim;
         if (js_restricted) lim.steps = 10000000, lim.timers = 50;
         page.js.reset(new js::Engine(jp, lim));
-        std::vector<Node *> scripts;
+        std::vector<Node *> scripts, modules;
         walk(page.doc->root, [&](Node *n) {
             if (n->is("script")) {
                 std::string t = lower(n->get("type"));
-                if (t.empty() || t.find("javascript") != std::string::npos || t == "module") scripts.push_back(n);
+                if (t == "module") modules.push_back(n);  // after the others, in order, like defer
+                else if ((t.empty() || t.find("javascript") != std::string::npos) && !n->has("nomodule")) scripts.push_back(n);  // nomodule: for browsers without modules
             }
             return true;
         });
+        scripts.insert(scripts.end(), modules.begin(), modules.end());
         size_t count = 0;
         for (Node *n : scripts) {
             if (count++ >= MAX_SCRIPTS) break;
+            bool module = lower(n->get("type")) == "module";
             std::string code, name = "inline";
             if (n->has("src")) {
                 Url su = parse_url(n->get("src"), &page.u);
@@ -724,18 +795,83 @@ public:
                     continue;
                 }
                 if (su.scheme == "file" && page.u.scheme != "file") continue;
+                load_pct = std::max(load_pct, 60);  // the scripts: 60 to 75%
                 if (progress) progress(u::tr("Carregando scripts..."));
                 Response r = get(su, false);
                 if (!r.error.empty() || r.status != 200 || r.body.size() > MAX_SCRIPT) continue;
                 code = to_utf8(r.body, "utf-8");
                 name = su.str();
             } else code = n->text_content();
-            page.js->run(code, name);
+            if (module) page.js->run_module(code, name == "inline" ? page.u.str(false) : name, page.js->make());
+            else page.js->run(code, name);
             page.js->collect();
         }
         page.js->dispatch(page.doc->root, "DOMContentLoaded");
         page.js->dispatch(nullptr, "load", false);
         page.js->collect();
+        save_local();
+    }
+
+    // ----- localStorage of the sites -----
+    static std::string escape_field(const std::string &s) {
+        std::string o;
+        for (char c : s) {
+            if (c == '%' || c == '\t' || c == '\n' || c == '\r') o += u::fmt("%%%02X", (unsigned char)c);
+            else o += c;
+        }
+        return o;
+    }
+
+    static std::string unescape_field(const std::string &s) {
+        std::string o;
+        for (size_t i = 0; i < s.size(); i++) {
+            if (s[i] == '%' && i + 2 < s.size()) {
+                o += (char)strtol(s.substr(i + 1, 2).c_str(), nullptr, 16);
+                i += 2;
+            } else o += s[i];
+        }
+        return o;
+    }
+
+    std::string local_file(const std::string &site) const {
+        std::string name;
+        for (char c : site) name += (isalnum((unsigned char)c) || c == '.' || c == '-') ? c : '_';
+        return store->dir + "/armazenamento/" + name;
+    }
+
+    std::map<std::string, std::string> &load_local(const std::string &site) {
+        auto it = local_storage.find(site);
+        if (it != local_storage.end()) return it->second;
+        auto &mine = local_storage[site];
+        std::string data;
+        if (!anon && store && store->on && u::read_file(local_file(site), data) >= 0)
+            for (auto &ln : u::split(data, '\n')) {
+                size_t tab = ln.find('\t');
+                if (tab != std::string::npos) mine[unescape_field(ln.substr(0, tab))] = unescape_field(ln.substr(tab + 1));
+            }
+        return mine;
+    }
+
+    // writes what changed (normal tabs only; anonymous ones forget it with the tab)
+    void save_local() {
+        if (local_dirty.empty()) return;
+        std::set<std::string> sites;
+        sites.swap(local_dirty);
+        if (anon || !store || !store->on) return;
+        u::mkdir_p(store->dir + "/armazenamento", 0700);
+        for (auto &site : sites) {
+            std::string data;
+            for (auto &kv : local_storage[site]) data += escape_field(kv.first) + "\t" + escape_field(kv.second) + "\n";
+            if (data.empty()) sys_unlink(local_file(site).c_str());
+            else u::write_file(local_file(site), data, false, 0600);
+        }
+    }
+
+    // Apagar histórico (and on closing, if asked): the localStorage of every site
+    void forget_local() {
+        local_storage.clear();
+        local_dirty.clear();
+        if (store && store->on) u::remove_tree(store->dir + "/armazenamento");
     }
 
     // after scripts changed the document
@@ -1235,6 +1371,7 @@ public:
     void after_scripts() {
         if (!page.js) return;
         page.js->collect();
+        save_local();
         if (!pending_nav.empty()) {
             std::string to = pending_nav;
             pending_nav.clear();
@@ -1333,7 +1470,7 @@ enum {
     ID_DL_DIR_ITEM = 8700, ID_COUNTRY = 8000, ID_BRIDGE_DEL = 8100, ID_ALLOWED_DEL = 8200, ID_MINE_DEL = 8300, ID_TAB_KIND = 60, ID_TAB_NEW = 61,
     ID_TAB_MENU = 62, ID_TAB_CLOSE_ALL = 63, ID_PERM_SW_JS = 8519, ID_PERM_SW_ADS = 8520, ID_PERM_SITE = 8900, ID_DOWN_FILE = 9000,
     ID_CAT_TORRENT = 8521, ID_SET_TORRENT = 8522, ID_TORRENT_WARN = 8523, ID_TORRENT_DOWN = 8524, ID_TORRENT_UP = 8525, ID_TORRENT_PEERS = 8526,
-    ID_TOR_ON = 8531, ID_THEME = 8532, ID_THEME_CHOOSE = 8533, ID_SC_FORM = 8534, ID_SET_TORRENT_SHARE = 8527, ID_SET_TORRENT_DHT = 8528, ID_MAGNET_INPUT = 8529, ID_MAGNET_OPEN = 8530, ID_DOWN_TORRENT = 9400, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
+    ID_TOR_ON = 8531, ID_THEME = 8532, ID_THEME_CHOOSE = 8533, ID_SC_FORM = 8534, ID_LOADBAR = 8535, ID_SET_TORRENT_SHARE = 8527, ID_SET_TORRENT_DHT = 8528, ID_MAGNET_INPUT = 8529, ID_MAGNET_OPEN = 8530, ID_DOWN_TORRENT = 9400, ID_OPTION = 100, ID_TAB = 3000, ID_SC_DEL = 4000, ID_FAV_ITEM = 5000, ID_HIST_ITEM = 6000, ID_SUGGEST = 7000
 };
 
 const size_t MAX_TABS = 8;  // of each kind
@@ -1391,6 +1528,9 @@ const int UI_THEME = 10;
 // 11: a choice with round marks in the center ("pick": extra = option now, \x1e, options), a centered line at the top of a
 // screen ("text" with the extra "lead") and how far a notification that stays is ("pin" with a percentage in its extra)
 const int UI_PICK = 11;
+// 12: the bar at the top hides while a site scrolls down ("head" with "hide") and a thin yellow bar under it while a
+// page loads ("progress" with "thin:FFC107"), in place of the line "Carregando..."
+const int UI_SCROLL = 12;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -1526,6 +1666,7 @@ struct Window {
     std::set<std::string> icon_asked;   // sites already queued in this window
     std::map<std::string, std::string> icon_specs;  // the icon of a site for the window, by host ("" none)
     std::vector<std::string> actions;   // requests to the system, sent once with the next frame
+    bool memory_asked = false;          // the Monitor asked how much memory this tab uses: said with the next frame
     std::vector<Tab> tabs_shown;        // the tabs on the screen, in order
     Node *editing = nullptr;
     std::string edit_value, sc_name, sc_url;
@@ -2113,6 +2254,18 @@ struct Window {
         if (compact) el("end", -1, "", "");
     }
 
+    /** About how many bytes this tab keeps: decoded pictures, the page, its nodes and its text. */
+    size_t memory_used() const {
+        size_t n = b.page.raw.size() + b.page.url.size();
+        for (auto &kv : b.page.pictures) n += kv.second.img.rgba.capacity() + sizeof(Picture) + kv.first.size();
+        if (b.page.doc) {
+            n += b.page.doc->pool.size() * (sizeof(Node) + 64);
+            for (auto &node : b.page.doc->pool) n += node->text.capacity();
+        }
+        for (auto &c : b.page.console) n += c.size();
+        return n;
+    }
+
     std::string frame(const std::string &loading = "") {
         std::string o;
         auto add = [&](const std::string &x) {
@@ -2136,6 +2289,10 @@ struct Window {
         }
         for (auto &a : actions) el("action", -1, a, "");
         actions.clear();
+        if (memory_asked) {  // for the Monitor: the pictures, the page and its nodes (an estimate)
+            memory_asked = false;
+            el("memory", -1, std::to_string(memory_used()), "");
+        }
         if (locked) {  // only the lock until the phone confirms who uses Véu
             el("title", -1, u::tr("Véu bloqueado"), "");
             el("text", -1, b.anon && !flag("digital_veu") ? u::tr("As abas anônimas pedem a sua digital.") : u::tr("O Véu pede a sua digital para abrir."), "");
@@ -2148,7 +2305,9 @@ struct Window {
         // home page and on sites: the other screens have back and their name there
         if (screen.empty()) trail.clear();
         bool searchbar = screen.empty() || screen == "menu";
-        el("head", -1, "", "");
+        // on a site, the bar hides while the page scrolls down (not while typing, loading or finding)
+        bool hides = ui >= UI_SCROLL && screen.empty() && is_site() && !focused && !editing && !finding && loading.empty();
+        el("head", -1, "", hides ? "hide" : "");
         std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
         if (!searchbar) {
             el("row", -1, "", "");
@@ -2169,17 +2328,22 @@ struct Window {
             // the search bar, with the star and reload inside it on a site (not while typing)
             bool tools = is_site() && !focused && loading.empty() && screen.empty() && !editing;
             bool fav = tools && favorite_index() >= 0;
+            bool stop = ui >= UI_SCROLL && !loading.empty();  // loading: stop takes the place of reload
             el("pill", -1, "", "");
             if (tools) el("icon", ID_FAV_TOGGLE, fav ? u::tr("Remover dos favoritos") : u::tr("Adicionar aos favoritos"), fav ? ICON_STAR : ICON_STAR_OUTLINE);
             el("input", ID_ADDRESS, hint, address);
-            if (tools) el("icon", ID_RELOAD, u::tr("Recarregar"), ICON_RELOAD);
+            if (stop) el("icon", ID_STOP, u::tr("Parar"), ICON_CLOSE);
+            else if (tools) el("icon", ID_RELOAD, u::tr("Recarregar"), ICON_RELOAD);
             el("end", -1, "", "");
         } else {
             el("row", -1, "", "");
             el("input", ID_ADDRESS, hint, address);
             el("end", -1, "", "");
         }
-        if (!loading.empty()) {
+        if (!loading.empty() && ui >= UI_SCROLL && searchbar && !finding) {
+            // a thin yellow bar under the search bar: how far the page is (no line of text)
+            el("progress", ID_LOADBAR, std::to_string(std::max(2, std::min(100, b.load_pct))), "thin:FFC107");
+        } else if (!loading.empty()) {
             el("row", -1, "", "");
             el("text", ID_STATUS, loading, "");
             el("button", ID_STOP, u::tr("Parar"), "");
@@ -2388,8 +2552,8 @@ struct Window {
                 std::string full = u::tr("Sem restrição"), part = u::tr("Com restrição");
                 if (ui >= UI_TITLE)
                     el("choose", ID_JS_CHOOSE, u::tr("Ativar javascript"),
-                       full + "\x1f" + u::tr("Todas as funções do site funcionam normalmente.") + "\t" + part + "\x1f" +
-                           u::tr("Todas as funções dos sites ficam limitadas."));
+                       full + "\x1f" + u::tr("Os scripts podem usar a rede e guardar dados do site (cookies e localStorage).") + "\t" + part + "\x1f" +
+                           u::tr("Só os scripts do próprio site, sem rede nem dados guardados."));
                 else el("dialog", ID_JS_CHOOSE, u::tr("Ativar javascript"), std::string(u::tr("Cancelar")) + "\t" + full + "\t" + part);
                 ask_js = false;
             }
@@ -3138,6 +3302,7 @@ struct Window {
             }
         } done{this, was};
         stop_asked = false;
+        b.load_pct = 0;
         long last = -1000;
         b.progress = [&](const std::string &msg) {
             long now = sys_uptime();
@@ -3670,6 +3835,11 @@ struct Window {
             std::string kind = f[1], val = f[3];
             int id = atoi(f[2].substr(f[2].find(':') + 1).c_str());
             bool redraw = true;
+            if (kind == "memoria?") {  // the Monitor: how much memory this tab uses
+                memory_asked = true;
+                post();
+                continue;
+            }
             if (kind == "pause") {  // Véu went to the background (or to another of its tabs)
                 if (auth_for.empty()) note_left();
                 continue;
@@ -3969,6 +4139,7 @@ struct Window {
                 else if (id == ID_HIST_CLEAR) {
                     store.write("historico", {});
                     store.write("bloqueio-sites", {});  // the sites with most blocked say where you went
+                    b.forget_local();                   // and what sites kept with JavaScript
                     b.notice = u::tr("Histórico apagado.");
                 } else if (id == ID_SC_SAVE) save_shortcut();
                 else if (id == ID_SC_CANCEL || id == ID_SC_DONE) {
@@ -4050,7 +4221,7 @@ struct Window {
         if (!b.anon && flag("apagar_ao_sair")) {
             bool other = false;
             for (auto &t : tabs()) other |= t.win != win && !t.anon;
-            if (!other) store.write("historico", {}), store.write("bloqueio-sites", {});
+            if (!other) store.write("historico", {}), store.write("bloqueio-sites", {}), b.forget_local();
         }
         appwin::finish(win);
         return 0;
@@ -4096,6 +4267,68 @@ int dump(Browser &b, const std::string &address, const std::string &save) {
     return ok ? 0 : 1;
 }
 
+// --js-report: what breaks the scripts of a page, the most frequent first (to know what the engine lacks)
+int js_report(Browser &b, const std::string &address) {
+    b.all_js = true;
+    b.cancelled = [] { return u::interrupted(); };
+    std::string to = address_from_input(address, SEARCH);
+    bool ok = b.load(to);
+    if (b.page.js)
+        for (int i = 0; i < 5; i++) b.page.js->run_timers(b.page.js->now() + 1000 * (i + 1));  // a few seconds of timers and answers
+    u::out("Relatório do JavaScript: %s\n", b.page.url.c_str());
+    if (!ok || !b.page.doc) {
+        u::out("a página não abriu: %s\n", b.error_title.c_str());
+        return 1;
+    }
+    size_t classic = 0, modules = 0, external = 0;
+    walk(b.page.doc->root, [&](Node *n) {
+        if (n->is("script")) {
+            std::string t = lower(n->get("type"));
+            if (t == "module") modules++;
+            else if (t.empty() || t.find("javascript") != std::string::npos) classic++;
+            else return true;
+            if (n->has("src")) external++;
+        }
+        return true;
+    });
+    u::out("scripts: %zu (%zu módulos, %zu de arquivos)\n", classic + modules, modules, external);
+    std::map<std::string, int> errors, missing;
+    for (auto &line : b.page.console) {
+        size_t at = std::string::npos;
+        for (const char *kind : {"SyntaxError: ", "ReferenceError: ", "TypeError: ", "RangeError: ", "Error: ", "Uncaught ", "stopped ("}) {
+            size_t k = line.find(kind);
+            if (k != std::string::npos && k < at) at = k;
+        }
+        if (at == std::string::npos) continue;
+        std::string what = line.substr(at);
+        errors[what]++;
+        size_t nd = what.find(" is not defined");
+        if (what.compare(0, 16, "ReferenceError: ") == 0 && nd != std::string::npos) missing[what.substr(16, nd - 16)]++;
+        size_t nf = what.find(" is not a function");
+        if (what.compare(0, 11, "TypeError: ") == 0 && nf != std::string::npos) missing[what.substr(11, nf - 11) + "()"]++;
+    }
+    auto sorted = [](const std::map<std::string, int> &m) {
+        std::vector<std::pair<int, std::string>> v;
+        for (auto &kv : m) v.push_back({kv.second, kv.first});
+        std::sort(v.begin(), v.end(), [](const std::pair<int, std::string> &x, const std::pair<int, std::string> &y) { return x.first != y.first ? x.first > y.first : x.second < y.second; });
+        return v;
+    };
+    u::out("\nerros: %zu\n", errors.size());
+    for (auto &e : sorted(errors)) u::out("  %3d×  %s\n", e.first, e.second.substr(0, 200).c_str());
+    if (!missing.empty()) {
+        u::out("\no que falta (nomes):\n");
+        for (auto &m : sorted(missing)) u::out("  %3d×  %s\n", m.first, m.second.c_str());
+    }
+    if (!b.page.blocked.empty()) {
+        u::out("\nbloqueados: %zu\n", b.page.blocked.size());
+        for (size_t i = 0; i < b.page.blocked.size() && i < 30; i++) u::out("  %s\n", b.page.blocked[i].c_str());
+    }
+    std::string text = trim(dump_text(*b.page.doc, 78).text);
+    u::out("\ntexto da página depois dos scripts: %zu caracteres\n", text.size());
+    u::out("%s\n", text.substr(0, 600).c_str());
+    return 0;
+}
+
 }  // namespace
 
 int cmd_sxweb(int argc, char **argv) {
@@ -4114,10 +4347,11 @@ int cmd_sxweb(int argc, char **argv) {
             return w.run(start);
         }
     }
-    bool direct = false;
+    bool direct = false, report = false;
     std::vector<char *> rest{argv[0]};
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--direct") == 0) direct = true;
+        else if (strcmp(argv[i], "--js-report") == 0) report = true;
         else rest.push_back(argv[i]);
     }
     u::Args a((int)rest.size(), rest.data(), "s");
@@ -4135,7 +4369,8 @@ int cmd_sxweb(int argc, char **argv) {
                "  -d  mostra a página como texto, com os links numerados (o padrão no Terminal)\n"
                "  -j  roda o JavaScript da página\n"
                "  -s  grava o HTML recebido\n"
-               "  --direct  conecta sem o Tor (os sites veem o seu endereço IP)\n");
+               "  --direct  conecta sem o Tor (os sites veem o seu endereço IP)\n"
+               "  --js-report  roda o JavaScript e conta o que quebra os scripts da página\n");
         return 0;
     }
     if (a.pos.empty()) {
@@ -4146,5 +4381,6 @@ int cmd_sxweb(int argc, char **argv) {
     b.direct = direct;
     b.all_js = a.has('j');
     if (direct) u::err("sxweb: conexão direta: os sites veem o seu endereço IP\n");
+    if (report) return js_report(b, a.pos[0]);
     return dump(b, a.pos[0], a.val('s'));
 }

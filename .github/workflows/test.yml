@@ -36,3 +36,23 @@ jobs:
           cmake -S host -B build/host -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build/host -j"$(nproc)"
           ctest --test-dir build/host --output-on-failure
+
+      # informational: what still breaks the scripts of Instagram and Facebook in Véu's engine (never fails the build)
+      - name: JavaScript report (Instagram, Facebook)
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p js-report
+          for site in https://www.instagram.com/ https://www.facebook.com/; do
+            name=$(echo "$site" | cut -d/ -f3)
+            timeout 300 build/host/js_report "$site" > "js-report/$name.txt" 2>&1 || true
+            cat "js-report/$name.txt"
+          done
+
+      - name: Keep the JavaScript report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: js-report
+          path: js-report
+          if-no-files-found: ignore

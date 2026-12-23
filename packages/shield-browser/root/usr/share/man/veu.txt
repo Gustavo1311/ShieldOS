@@ -28,9 +28,13 @@ O QUE ELE FAZ
                       javascript liga para todos: sem restricao, ou com
                       restricao (so os scripts do proprio site, senhas
                       lidas vazias, relogio em segundos, sem abrir abas
-                      nem trocar de pagina sem um toque). Os scripts nao
-                      tem fetch, XMLHttpRequest, cookies nem
-                      localStorage: nao mandam nada para fora.
+                      nem trocar de pagina sem um toque, e sem rede nem
+                      dados guardados). Sem restricao, os scripts tem
+                      fetch, XMLHttpRequest, cookies e localStorage
+                      (guardado por site; nas abas anonimas so ate
+                      fechar a aba; Apagar historico apaga), async/await
+                      e modulos (import). Ainda sem WebSocket,
+                      indexedDB e canvas.
   Rastreio no link    utm_, fbclid, gclid e parecidos saem dos links.
   Abas isoladas       cada aba e um processo: se uma pagina quebrar
                       o navegador, so aquela aba fecha.

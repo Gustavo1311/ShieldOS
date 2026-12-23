@@ -490,9 +490,158 @@ static void test_js_restricted() {
     }
 }
 
+// full JavaScript: async/await, fetch and XMLHttpRequest through the browser, storage, cookies and modules
+static void test_js_full() {
+    auto d = parse_html("");
+    std::string out, asked, kept, jar;
+    std::map<std::string, std::string> modules = {
+        {"https://example.com/m/a.js", "export const x = 1; export default function hi() { return 'hi'; } export {x as y}; export * from './b.js';"},
+        {"https://example.com/m/b.js", "export const z = 3; export let counter = 0; export function inc() { counter++; }"},
+        {"https://example.com/m/bad.js", "export const = ;"},
+    };
+    auto page = [&](bool full) {
+        js::Page pg;
+        pg.doc = d.get();
+        pg.url = "https://example.com/dir/page.html";
+        pg.log = [&](const std::string &s) { out += s + "\n"; };
+        pg.resolve = [](const std::string &s) { return "https://example.com" + s; };
+        pg.load_module = [&](const std::string &url, std::string &code) {
+            auto it = modules.find(url);
+            if (it == modules.end()) return false;
+            code = it->second;
+            return true;
+        };
+        if (!full) return pg;
+        pg.fetch = [&](Request &q) {
+            asked += q.method + " " + q.url.str(false) + (q.body.empty() ? "" : " " + q.body) + ";";
+            Response r;
+            if (q.url.path == "/fail") r.error = "net";
+            else {
+                r.status = 200;
+                r.body = "{\"a\": 7}";
+                r.url = q.url;
+                r.headers.insert({"Content-Type", "application/json"});
+                r.headers.insert({"Set-Cookie", "s=1"});
+            }
+            return r;
+        };
+        pg.storage = true;
+        pg.local = {{"k", "v"}};
+        pg.store = [&](const std::string &k, const std::string *v) { kept += k + "=" + (v ? *v : "-") + ";"; };
+        pg.cookie_get = [&] { return jar; };
+        pg.cookie_set = [&](const std::string &c) { jar += (jar.empty() ? "" : "; ") + c.substr(0, c.find(';')); };
+        return pg;
+    };
+    {
+        js::Engine e(page(false));
+        e.run("console.log(typeof fetch, typeof XMLHttpRequest, typeof localStorage, typeof sessionStorage, '[' + document.cookie + ']', navigator.cookieEnabled);"
+              "document.cookie = 'a=1';", "t.js");
+        CHECK(out == "undefined undefined undefined undefined [] false\n", "restricted: no network, storage or cookies for scripts");
+    }
+    out.clear();
+    {
+        js::Engine e(page(true));
+        e.run(R"(
+            var log = console.log;
+            async function five() { return 5; }
+            five().then(v => log("async", v));
+            const obj = { async m() { throw new Error("no"); } };
+            obj.m().catch(e => log("rejected", e.message));
+            (async () => {
+                const r = await fetch("/api?q=1");
+                const j = await r.json();
+                log("fetch", r.ok, r.status, j.a, r.headers.get("content-type"), r.headers.get("set-cookie"));
+                try { await fetch("/fail"); } catch (e) { log("failed", e.name); }
+                const t = await (await fetch("api2", {method: "post", body: "x=1", headers: {"Content-Type": "text/plain"}})).text();
+                log("posted", t.length);
+            })();
+            var x = new XMLHttpRequest();
+            x.open("GET", "/xhr");
+            x.onload = function () { log("xhr", this.status, this.readyState, JSON.parse(this.responseText).a, x.getResponseHeader("Content-Type")); };
+            x.send();
+            var y = new XMLHttpRequest();
+            y.responseType = "json";
+            y.addEventListener("load", e => log("xhr json", e.target.response.a));
+            y.open("GET", "/y", true);
+            y.send();
+            log(localStorage.getItem("k"), localStorage.length, localStorage.getItem("nada"));
+            localStorage.setItem("n", 1);
+            sessionStorage.setItem("s", "2");
+            log(sessionStorage.getItem("s"), localStorage.key(1), localStorage.length);
+            localStorage.removeItem("k");
+            document.cookie = "c=3; path=/";
+            log("cookie", document.cookie, navigator.cookieEnabled);
+            log("sync");
+        )", "t.js");
+        e.run_timers(e.now() + 100000);
+        const char *want[] = {"v 1 null", "2 n 2", "cookie c=3 true", "sync", "async 5", "rejected no", "fetch true 200 7 application/json null", "failed TypeError",
+                              "posted 8", "xhr 200 4 7 application/json", "xhr json 7"};
+        for (auto w : want) CHECK(has(out, w), (std::string("full JS: ") + w + "\n--- got:\n" + out).c_str());
+        CHECK(out.find("sync") < out.find("async 5") && out.find("sync") < out.find("xhr 200"), "fetch, XMLHttpRequest and async answer after the script");
+        CHECK(has(asked, "GET https://example.com/api?q=1;") && has(asked, "GET https://example.com/xhr;") && has(asked, "GET https://example.com/y;") &&
+                  has(asked, "GET https://example.com/fail;POST https://example.com/dir/api2 x=1;"),
+              (std::string("requests through the browser, relative to the page: ") + asked).c_str());
+        CHECK(kept == "n=1;k=-;", (std::string("only localStorage goes to the browser: ") + kept).c_str());
+    }
+    out.clear();
+    {
+        js::Engine e(page(true));
+        std::string error;
+        bool ok = e.run_module(R"(
+            import hi, {x, y as why, z} from "../m/a.js";
+            import * as b from "/m/b.js";
+            import "./m-nada-not-needed.js".length;
+        )", "https://example.com/dir/page.html", e.make(), &error);
+        CHECK(!ok && has(error, "SyntaxError"), "a bad import is a syntax error");
+        ok = e.run_module(R"(
+            import hi, {x, y as why, z} from "../m/a.js";
+            import * as b from "/m/b.js";
+            const log = console.log;
+            log("module", hi(), x, why, z, typeof b.inc, import.meta.url);
+            b.inc();
+            log("live", b.counter);
+            import("/m/a.js").then(m => log("dynamic", m.x, m.default === hi));
+            import("/m/nada.js").catch(e => log("missing", e.name));
+            import("/m/bad.js").catch(e => log("broken", e.name));
+            const v = await import("/m/b.js");
+            log("awaited", v.z);
+            export const mine = 1;
+        )", "https://example.com/dir/page.html", e.make(), &error);
+        e.run_timers(e.now() + 100000);
+        CHECK(ok, (std::string("a module runs: ") + error).c_str());
+        const char *want[] = {"module hi 1 1 3 function https://example.com/dir/page.html", "live 1", "awaited 3", "dynamic 1 true", "missing TypeError", "broken SyntaxError"};
+        for (auto w : want) CHECK(has(out, w), (std::string("modules: ") + w + "\n--- got:\n" + out).c_str());
+        out.clear();
+        e.run("import x from './a.js';", "classic.js", &error);
+        CHECK(has(error, "SyntaxError") && has(error, "module"), "import in a classic script: a syntax error that says why");
+        e.run("import('/m/b.js').then(m => console.log('classic dynamic', m.z));", "classic.js");
+        e.run_timers(e.now() + 100000);
+        CHECK(has(out, "classic dynamic 3"), "a classic script may import()");
+    }
+}
+
+static void test_js_generators() {
+    std::string o = run_js("", R"(
+        function* g() { yield 1; yield* [2, 3]; const x = yield; yield x === undefined ? 4 : 0; return 9; }
+        console.log([...g()].join(","));
+        const it = g(); console.log(it.next().value, it.next().value, JSON.stringify(it.next()));
+        for (const v of g()) if (v > 2) { console.log("for", v); break; }
+        function* forever() { let i = 0; for (;;) yield i++; }
+        const f = forever(); console.log("endless", f.next().value, f.next().value);
+        const o = { *items() { yield "a"; }, n: 1 }; class C { *[Symbol.iterator]() { yield "c"; } }
+        console.log([...o.items()].join(), [...new C()].join(), typeof g().next);
+        const b = new Blob(["ab", "cd"], {type: "Text/Plain"}); console.log("blob", b.size, b.type, b.slice(1, 3).size);
+        b.text().then(t => console.log("blob text", t));
+    )");
+    const char *want[] = {"1,2,3,,4", "1 2 {\"value\":3,\"done\":false}", "for 3", "endless 0 1", "a c function", "blob 4 text/plain 2", "blob text abcd"};
+    for (auto w : want) CHECK(has(o, w), (std::string("generators: ") + w + "\n--- got:\n" + o).c_str());
+}
+
 static void test_js() {
     test_js_open();
+    test_js_generators();
     test_js_restricted();
+    test_js_full();
     std::string o = run_js("", R"(
         var log = console.log;
         log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);

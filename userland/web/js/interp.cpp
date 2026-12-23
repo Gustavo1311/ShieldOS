@@ -46,6 +46,11 @@ enum class Flow { Normal, Break, Continue, Return };
 }  // namespace
 
 // the interpreter: one per call to run/dispatch, sharing the engine
+// the generator running now: where its yields go (generators run to the end when called)
+static thread_local std::vector<Value> *gen_out = nullptr;
+struct GenFull {};  // enough yields: the rest of an endless generator is not run
+const size_t MAX_YIELDS = 10000;
+
 class Interp {
 public:
     explicit Interp(Engine &e) : E(e) {}
@@ -240,6 +245,12 @@ public:
             for (size_t i = 0; i + 1 < o->arr.size(); i += 2) out.push_back(Value(E.make_array({o->arr[i], o->arr[i + 1]})));
             return out;
         }
+        // [Symbol.iterator]() of the page (classes, generators as methods)
+        Value make_it = E.get(v, "@@iterator");
+        if (E.callable(make_it)) {
+            Value it = E.call(make_it, v, {});
+            if (it.obj() && it.o != o) return iterate(it);
+        }
         // NodeList and other array-likes
         Value len = E.get(v, "length");
         if (len.t == Value::Num) {
@@ -338,6 +349,80 @@ public:
 
     Value call_closure(Obj *fo, const Value &self, std::vector<Value> &args, const Value &new_target) {
         const Ast *f = fo->fn;
+        static thread_local bool now_async = false;  // the deferred body of an async function: run it here
+        if (f->async_fn && !now_async) {
+            // an async function answers a pending promise at once; its body runs right after the current script, where
+            // an await may wait (this interpreter cannot stop a function halfway and come back to it)
+            Value P = E.get(Value(E.global), "Promise");
+            auto done = std::make_shared<std::pair<Value, Value>>();
+            Obj *exec = E.make_function("", [done](Engine &, Value, std::vector<Value> &x) -> Value {
+                done->first = x.size() > 0 ? x[0] : Value();
+                done->second = x.size() > 1 ? x[1] : Value();
+                return Value();
+            });
+            Value promise = E.construct(P, {Value(exec)});
+            Obj *body = E.make_function("", [](Engine &E2, Value, std::vector<Value> &x) -> Value {
+                // x: the function, this, resolve, the arguments
+                std::vector<Value> rest(x.begin() + 3, x.end());
+                now_async = true;
+                Value r;
+                Interp in(E2);
+                r = in.call_closure(x[0].o, x[1], rest, Value());  // a promise: resolved or rejected by the body
+                E2.call(x[2], Value(), {r});
+                return Value();
+            });
+            Engine::Timer t;
+            t.id = E.next_timer++;
+            t.at = E.now();
+            t.every = 0;
+            t.fn = Value(body);
+            t.args = {Value(fo), self, done->first};
+            t.args.insert(t.args.end(), args.begin(), args.end());
+            E.timers.push_back(t);
+            return promise;
+        }
+        now_async = false;
+        static thread_local bool now_gen = false;
+        if (f->generator && !now_gen) {
+            // this interpreter cannot stop a function halfway: the body runs now, and the iterator gives what it yielded
+            std::vector<Value> got;
+            std::vector<Value> *was = gen_out;
+            gen_out = &got;
+            now_gen = true;
+            try {
+                call_closure(fo, self, args, new_target);
+            } catch (GenFull &) {
+            } catch (...) {
+                gen_out = was;
+                throw;
+            }
+            gen_out = was;
+            Obj *it = E.make_array(got);
+            it->props["__i"] = Value(0.0);
+            Obj *next = E.make_function("next", [](Engine &E2, Value s, std::vector<Value> &) -> Value {
+                Obj *r = E2.make();
+                if (!s.obj()) return Value(r);
+                size_t i = (size_t)E2.to_number(s.o->props["__i"]);
+                bool done = i >= s.o->arr.size();
+                E2.define(r, "value", done ? Value() : s.o->arr[i]);
+                E2.define(r, "done", Value(done));
+                if (!done) s.o->props["__i"] = Value((double)(i + 1));
+                return Value(r);
+            });
+            E.define(it, "next", Value(next));
+            Obj *ret = E.make_function("return", [](Engine &E2, Value s, std::vector<Value> &x) -> Value {
+                if (s.obj()) s.o->props["__i"] = Value((double)s.o->arr.size());
+                Obj *r = E2.make();
+                E2.define(r, "value", x.empty() ? Value() : x[0]);
+                E2.define(r, "done", Value(true));
+                return Value(r);
+            });
+            E.define(it, "return", Value(ret));
+            E.define(it, "throw", Value(E.make_function("throw", [](Engine &, Value, std::vector<Value> &x) -> Value { throw Thrown{x.empty() ? Value() : x[0]}; })));
+            E.define(it, "@@iterator", Value(E.make_function("", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
+            return Value(it);
+        }
+        now_gen = false;
         Scopes scopes(E);
         Env *env = E.new_env(fo->scope);
         env->function_scope = true;
@@ -366,6 +451,21 @@ public:
             i++;
         }
         const Ast *body = f->k[1].get();
+        if (f->async_fn) {  // an async function answers a promise, also when it throws
+            try {
+                Value r;
+                if (f->type == Ast::Arrow && f->flag) r = eval(body, env);
+                else {
+                    hoist(body, env, false);
+                    hoist_block(body->k, env);
+                    if (exec_list(body->k, env) == Flow::Return) r = ret;
+                    ret = Value();
+                }
+                return E.resolve_promise(r);
+            } catch (Thrown &t) {
+                return E.reject_promise(t.v);
+            }
+        }
         if (f->type == Ast::Arrow && f->flag) return eval(body, env);
         hoist(body, env, false);
         hoist_block(body->k, env);
@@ -885,6 +985,26 @@ public:
             }
             case Ast::Unary: {
                 const std::string &op = n->s;
+                if (op == "yield") {
+                    if (!gen_out) return Value();
+                    Value v = n->k.empty() ? Value() : eval(n->k[0].get(), env);
+                    if (n->kind == 1)
+                        for (auto &x : iterate(v)) gen_out->push_back(x);
+                    else gen_out->push_back(v);
+                    if (gen_out->size() >= MAX_YIELDS) throw GenFull{};
+                    return Value();  // what next(x) sends is not known here
+                }
+                if (op == "await") {  // runs what is due until the promise settles (the page waits meanwhile)
+                    Value v = eval(n->k[0].get(), env);
+                    if (!v.obj() || !v.o->props.count("__state")) {
+                        if (v.obj() && E.callable(E.get(v, "then"))) v = E.resolve_promise(v);  // another thenable: through a promise
+                        else return v;
+                    }
+                    E.settle(v.o);
+                    double st = E.to_number(v.o->props["__state"]);
+                    if (st == 2) throw Thrown{v.o->props["__value"]};
+                    return st == 1 ? v.o->props["__value"] : Value();
+                }
                 if (op == "typeof") {
                     if (n->k[0]->type == Ast::Ident && !lookup(env, n->k[0]->s) && !E.global->props.count(n->k[0]->s)) {
                         const std::string &s = n->k[0]->s;
@@ -1558,6 +1678,86 @@ Value Engine::eval_program(const Ast *program) {
         in.exec(s.get(), top);
     }
     return Value();
+}
+
+bool Engine::run_module(const std::string &source, const std::string &url, Obj *ns, std::string *error) {
+    StackBase sb(*this);
+    std::unique_ptr<Ast> prog;
+    try {
+        prog = parse_module(source);
+    } catch (const SyntaxError &e) {
+        last_error = url + ":" + std::to_string(e.line) + ": SyntaxError: " + e.message;
+        if (error) *error = last_error;
+        if (page.log) page.log(last_error);
+        return false;
+    }
+    const Ast *p = prog.get();
+    programs.push_back(std::move(prog));
+    try {
+        Interp in(*this);
+        // a module keeps its names to itself: a scope of its own, with where it came from and what it exports
+        Env *m = new_env(top);
+        m->function_scope = true;
+        m->captured = true;
+        m->vars["__exports"] = Value(ns);
+        m->vars["__modurl"] = Value(url);
+        Obj *meta = make();
+        define(meta, "url", Value(url));
+        m->vars["__modmeta"] = Value(meta);
+        in.hoist(p, m, true);
+        for (auto &s : p->k) {
+            if (s->type == Ast::FuncDecl) continue;
+            in.exec(s.get(), m);
+        }
+    } catch (Thrown &t) {
+        std::string msg;
+        try {
+            if (t.v.obj() && t.v.o->kind == Kind::Error) msg = t.v.o->name + ": " + to_string(get(t.v, "message"));
+            else msg = "Uncaught " + to_string(t.v);
+        } catch (...) {
+            msg = "Uncaught exception";
+        }
+        last_error = url + ": " + msg;
+        if (error) *error = last_error;
+        if (page.log) page.log(last_error);
+        return false;
+    } catch (Interp::Short &) {
+    }
+    return true;
+}
+
+bool Engine::settle(Obj *p) {
+    static thread_local int depth = 0;
+    if (depth > 50) return false;  // awaits inside awaits: enough
+    depth++;
+    for (int rounds = 0; rounds < 100000 && to_number(p->props["__state"]) == 0; rounds++) {
+        long now_ms = now();
+        size_t best = timers.size();
+        for (size_t i = 0; i < timers.size(); i++)
+            if (timers[i].every == 0 && timers[i].at <= now_ms && (best == timers.size() || timers[i].at < timers[best].at ||
+                                                                   (timers[i].at == timers[best].at && timers[i].id < timers[best].id)))
+                best = i;
+        if (best == timers.size()) break;  // nothing due: it stays pending
+        Timer t = timers[best];
+        timers.erase(timers.begin() + (long)best);
+        try {
+            if (callable(t.fn)) call(t.fn, Value(global), t.args);
+        } catch (Thrown &th) {
+            if (page.log) page.log("await: " + (th.v.obj() && th.v.o->kind == Kind::Error ? th.v.o->name + ": " + to_string(get(th.v, "message")) : "Uncaught " + to_string(th.v)));
+        }
+    }
+    depth--;
+    return to_number(p->props["__state"]) != 0;
+}
+
+Value Engine::resolve_promise(const Value &v) {
+    Value P = get(Value(global), "Promise");
+    return call(get(P, "resolve"), P, {v});
+}
+
+Value Engine::reject_promise(const Value &v) {
+    Value P = get(Value(global), "Promise");
+    return call(get(P, "reject"), P, {v});
 }
 
 Value Engine::compile_handler(const std::string &code) {

@@ -147,7 +147,7 @@ public final class Updater implements Modules.Update {
         } else if ((apk > 0 || ready > 0) && !sig.toString().equals(told)) {
             told = sig.toString();
             int n = ready + (apk > 0 ? 1 : 0);
-            shell.notify("update-center", T.t("Atualizações disponíveis"), n == 1 ? T.t("1 atualização pronta para instalar") : T.t("%s atualizações prontas para instalar", n), null);
+            shell.notify("update-center", T.t("Atualizações disponíveis"), n == 1 ? T.t("1 atualização pronta para instalar") : T.t("%s atualizações prontas para instalar", n), "instalar");
         }
         save();
         List<Runnable> w = new ArrayList<>(waiting);
@@ -212,7 +212,7 @@ public final class Updater implements Modules.Update {
         boolean hasApk = apk > 0, hasPkgs = !ready.isEmpty();
         shell.dialog(T.t("Atualização disponível"), body, scroll)
                 .button(T.t("Atualizar agora"), com.shield.app.ui.Ui.SUGGESTED, () -> {
-                    shell.launch("update-center", null);
+                    // straight here, without opening Atualizações: the password of the administrator, then the install
                     if (hasPkgs) install(null, hasApk ? () -> installApk(null) : null);
                     else installApk(null);
                 })
@@ -266,17 +266,31 @@ public final class Updater implements Modules.Update {
         boolean system = false;
         for (String[] a : available) system |= (pkg == null || a[0].equals(pkg)) && shell.required(a[0]);
         boolean restart = system;
-        shell.toast(T.t("Instalando as atualizações…"));
+        pin(T.t("Instalando atualizações…"));
         shell.spi(T.t("Para instalar as atualizações."), r -> Session.call(q -> {
             list(q);
+            pin(null);
             if (r.ok()) {
                 told = "";
                 save();
-                shell.toast(restart ? T.t("Atualizado. Reinicie o Shield OS para usar as partes novas do sistema.") : T.t("Atualizações instaladas"));
+                if (restart)
+                    shell.dialog(T.t("Atualizado. Reiniciar agora para usar as partes novas?"), T.t("As partes novas do sistema começam a valer ao reiniciar o Shield OS."), null)
+                            .button(T.t("Reiniciar"), com.shield.app.ui.Ui.SUGGESTED, () -> shell.platform.power(2))
+                            .button(T.t("Depois"), com.shield.app.ui.Ui.FLAT, null);
+                else shell.notify("update-center", T.t("Atualizações instaladas"), "", null);
             } else if (r.status != Session.EACCES) shell.toast(last(r.text(), r.error()));
             shell.refreshApps();
             if (done != null) done.run();
         }, "run", "", "spi", "list", "updates"), args);
+    }
+
+    /** "Instalando atualizações…" while it installs (null: no longer); an older system shows a message instead. */
+    private void pin(String text) {
+        try {
+            shell.pinUpdate(text, -1);
+        } catch (LinkageError e) {
+            if (text != null) shell.toast(text);
+        }
     }
 
     @Override
