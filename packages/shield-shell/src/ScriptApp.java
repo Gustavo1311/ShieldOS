@@ -178,9 +178,20 @@ final class ScriptApp extends ShellApp {
         scroll = s;
         headShown = true;
         s.setOnScrollChangeListener((v, x, y, ox, oy) -> {
-            if (!headHides || y <= 0) headShow(true);
-            else if (y - oy > Ui.dp(4)) headShow(false);
-            else if (oy - y > Ui.dp(4)) headShow(true);
+            if (!headHides || y <= 0) {
+                headRun = 0;
+                headShow(true);
+                return;
+            }
+            // while the bar folds or unfolds the page changes height, and the ScrollView may move by itself to keep
+            // what has the focus in sight: that is not the finger, and would fold the bar again
+            if (headAnim != null && headAnim.isRunning()) return;
+            int d = y - oy;
+            if (d == 0) return;
+            if ((d > 0) != (headRun > 0)) headRun = 0;  // the other way: start counting again
+            headRun += d;
+            if (headRun > Ui.dp(12)) headShow(false);
+            else if (headRun < -Ui.dp(12)) headShow(true);
         });
         column = (ViewGroup) s.getChildAt(0);
         middle = new FrameLayout(c);
@@ -618,6 +629,7 @@ final class ScriptApp extends ShellApp {
 
     // ---------- the bar at the top that hides while the page scrolls down (Véu, on a site) ----------
     private boolean headHides, headShown = true;
+    private int headRun;  // how far the page went the same way, to tell a swipe from a small move
     private android.animation.ValueAnimator headAnim;
 
     /** Shows (the finger goes down, or the top of the page) or hides (the finger goes up) the bar at the top: its
