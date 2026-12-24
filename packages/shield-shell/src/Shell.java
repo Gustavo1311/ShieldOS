@@ -1132,8 +1132,8 @@ public final class Shell extends FrameLayout implements Desk {
         wideVideo = on && landscape;
         orient();
         if (Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
-            if (on) getWindowInsetsController().hide(WindowInsets.Type.navigationBars());
-            else getWindowInsetsController().show(WindowInsets.Type.navigationBars());
+            // the buttons of Android stay hidden also when it ends: Shield OS has its own bar at the bottom
+            getWindowInsetsController().hide(WindowInsets.Type.navigationBars());
         }
         place();
         requestApplyInsets();

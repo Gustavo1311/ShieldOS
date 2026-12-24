@@ -1125,6 +1125,14 @@ int main(int argc, char **argv) {
                 event("focus", 2, "");
                 wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide");
                 check(frame.find("thin:FFC107") == std::string::npos && frame.find("Carregando") == std::string::npos, "loaded: no loading bar and no line of text");
+                check(frame.find("pull:") == std::string::npos, "level 12: no pull to reload");
+                // level 13: pulling the page down at its top reloads it (the tap of Recarregar), not while typing
+                event("ui", -1, "13 dark");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide pull:6"), "level 13: on a site, pulling down reloads");
+                event("focus", 2, "1");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0'), "typing: no pull");
+                event("focus", 2, "");
+                wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide pull:6");
                 event("ui", -1, "11 dark");
                 wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0');
                 event("tap", 10, "");  // drawn again, without the shortcuts

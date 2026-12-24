@@ -79,7 +79,9 @@ final class ScriptApp extends ShellApp {
     //    centered at the top of a screen; "pin" with a percentage (0 to 100) in its extra: how far it is
     // 12: "head" with the extra "hide": the bar at the top hides while the page scrolls down; "progress" with the extra
     //    "thin:RRGGBB": a thin bar of that color, edge to edge (under the search bar)
-    static final int UI_LEVEL = 12;
+    // 13: "head" with the extra "pull:ID" too: the finger pulling down at the top of the page shows a ring that, let go
+    //    far enough, sends a tap on ID (Véu: reload)
+    static final int UI_LEVEL = 13;
     /** The element of events that belong to no element: programs made before them ignore it. */
     private static final String NOWHERE = "0:-1";
     private int sent;
@@ -205,6 +207,17 @@ final class ScriptApp extends ShellApp {
         sheetLayer = null;
         sheet = null;
         middle.addView(s, new FrameLayout.LayoutParams(-1, -1));
+        pullRing = new ImageView(c);
+        pullRing.setImageResource(R.drawable.ic_restart);
+        pullRing.setColorFilter(Theme.accent);
+        pullRing.setPadding(Ui.dp(9), Ui.dp(9), Ui.dp(9), Ui.dp(9));
+        pullRing.setBackground(Ui.round(Theme.dark ? 0xFF2A2A30 : 0xFFFFFFFF, 20));
+        pullRing.setElevation(Ui.dp(6));
+        pullRing.setContentDescription(T.t("Solte para recarregar"));
+        pullRing.setVisibility(View.GONE);
+        middle.addView(pullRing, new FrameLayout.LayoutParams(Ui.dp(40), Ui.dp(40), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        pullSpinning = false;
+        s.setOnTouchListener((v, e) -> pullTouch(s, e));
         fab = new ImageView(c);
         fab.setPadding(Ui.dp(16), Ui.dp(16), Ui.dp(16), Ui.dp(16));
         fab.setBackground(Ui.press(Ui.round(Theme.accent, 28), 28, 0xFFFFFFFF));
@@ -428,6 +441,9 @@ final class ScriptApp extends ShellApp {
         update(head, top, ack);
         headHides = top.extra.contains("hide");
         if (!headHides) headShow(true);
+        java.util.regex.Matcher pm = java.util.regex.Pattern.compile("pull:(\\d+)").matcher(top.extra);
+        pullId = pm.find() ? f[0] + ":" + pm.group(1) : null;
+        if (pullSpinning && pullId == null) pullEnd();  // the page is loading again: the ring has done its job
         update(foot, bottom, ack);
         paintBars();
         shell.statusBar(this, style.get("status"));  // the bar of the system, while this window is in front
@@ -632,6 +648,80 @@ final class ScriptApp extends ShellApp {
         if (x.type.equals("title")) return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);  // the name of the screen, next to back
         if (x.type.equals("icon") || x.type.equals("more")) return new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));  // an icon next to a field keeps its size
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+    }
+
+    // ---------- pull to reload (Véu, on a site): the finger goes down with the page at its top ----------
+    private String pullId;         // what a pull sends (the reload of the program), null: no pull here
+    private ImageView pullRing;
+    // where the finger was when the pull could start; NaN: not seen yet in this touch (the page sees the finger go down
+    // first, the ScrollView only from its first move), -1: an ordinary scroll this time
+    private float pullFrom = Float.NaN;
+    private boolean pulling, pullSpinning;
+
+    /** Follows the finger at the top of the page: the ring comes down and turns with it; let go far enough, it reloads. */
+    private boolean pullTouch(ScrollView s, android.view.MotionEvent e) {
+        if (pullId == null || pullSpinning) return false;
+        float max = Ui.dp(64);
+        switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+                pullFrom = s.getScrollY() == 0 ? e.getRawY() : -1;
+                pulling = false;
+                return false;
+            case android.view.MotionEvent.ACTION_MOVE: {
+                if (Float.isNaN(pullFrom)) pullFrom = s.getScrollY() == 0 ? e.getRawY() - Ui.dp(8) : -1;  // the touch slop
+                if (pullFrom < 0) return false;
+                float d = e.getRawY() - pullFrom;
+                if (!pulling) {
+                    if (s.getScrollY() != 0 || d < -Ui.dp(4)) {  // the page goes down: an ordinary scroll
+                        pullFrom = -1;
+                        return false;
+                    }
+                    if (d < Ui.dp(12)) return false;
+                    pulling = true;
+                    pullRing.animate().cancel();
+                    pullRing.setRotation(0);
+                    pullRing.setAlpha(1f);
+                    pullRing.setVisibility(View.VISIBLE);
+                }
+                float go = Math.max(0, Math.min(max * 1.6f, (d - Ui.dp(12)) * 0.6f));  // it resists a little
+                pullRing.setTranslationY(go);
+                pullRing.setRotation(go * 2.2f);
+                pullRing.setAlpha(go >= max ? 1f : 0.45f + 0.55f * go / max);
+                return true;
+            }
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL: {
+                boolean was = pulling;
+                pulling = false;
+                pullFrom = Float.NaN;
+                if (!was) return false;
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && pullRing.getTranslationY() >= max) {
+                    pullSpinning = true;
+                    pullRing.animate().translationY(max).setDuration(120).start();
+                    android.animation.ObjectAnimator spin = android.animation.ObjectAnimator.ofFloat(pullRing, "rotation", pullRing.getRotation(), pullRing.getRotation() + 360 * 20);
+                    spin.setDuration(20000);
+                    spin.setInterpolator(new android.view.animation.LinearInterpolator());
+                    spin.start();
+                    pullRing.setTag(spin);
+                    pullRing.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    send("tap", pullId, "");
+                    pullRing.postDelayed(() -> { if (pullSpinning) pullEnd(); }, 8000);  // nothing came back: not forever
+                } else {
+                    pullRing.animate().translationY(0).alpha(0f).setDuration(180).withEndAction(() -> pullRing.setVisibility(View.GONE)).start();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The reload began (or never answered): the ring goes away. */
+    private void pullEnd() {
+        pullSpinning = false;
+        if (pullRing == null) return;
+        if (pullRing.getTag() instanceof android.animation.Animator) ((android.animation.Animator) pullRing.getTag()).cancel();
+        pullRing.setTag(null);
+        pullRing.animate().translationY(0).alpha(0f).setDuration(200).withEndAction(() -> pullRing.setVisibility(View.GONE)).start();
     }
 
     // ---------- the bar at the top that hides while the page scrolls down (Véu, on a site) ----------
