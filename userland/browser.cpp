@@ -29,7 +29,7 @@ namespace {
 
 const char *SEARCH = "https://html.duckduckgo.com/html/?q=%s";  // the version without scripts
 const char *HOME = "about:veu";
-const size_t MAX_SHEETS = 40, MAX_SHEET = 2u << 20, MAX_SCRIPTS = 60, MAX_SCRIPT = 2u << 20, MAX_IMAGE = 4u << 20;
+const size_t MAX_SHEETS = 40, MAX_SHEET = 2u << 20, MAX_SCRIPTS = 60, MAX_SCRIPT = 8u << 20, MAX_IMAGE = 4u << 20;
 const int MAX_SCRIPT_REQUESTS = 300;   // fetch and XMLHttpRequest of a page
 const size_t MAX_LOCAL = 5u << 20;     // localStorage of a site
 

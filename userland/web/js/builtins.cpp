@@ -411,6 +411,8 @@ std::string Engine::json(const Value &v0, const std::string &indent) {
 
 // ================= setup =================
 
+void setup_binary(Engine &E);  // js/binary.cpp
+
 void Engine::setup_builtins() {
     object_proto = new Obj();
     objs.push_back(object_proto);
@@ -607,6 +609,8 @@ void Engine::setup_builtins() {
                 default: break;
             }
             if (s.o == E.global) return Value("[object Window]");
+            Value tag = E.get(s, "@@toStringTag");  // Symbol.toStringTag (typed arrays, generators, classes of the page)
+            if (tag.t == Value::Str) return Value("[object " + tag.str() + "]");
         }
         if (s.t == Value::Str) return Value("[object String]");
         if (s.t == Value::Num) return Value("[object Number]");
@@ -2159,6 +2163,8 @@ void Engine::setup_builtins() {
     }
     for (const char *name : {"group", "groupEnd", "groupCollapsed", "time", "timeEnd", "assert", "table", "count", "dir"})
         fn(console, name, 0, [](Engine &, Value, std::vector<Value> &) { return Value(); });
+
+    setup_binary(*this);  // ArrayBuffer, typed arrays, DataView, TextEncoder/TextDecoder, crypto
 
     (void)self_obj;
 }

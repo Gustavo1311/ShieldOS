@@ -168,6 +168,8 @@ struct CoroRun {
     }
 };
 
+std::vector<Value> typed_items(const Obj *o);  // js/binary.cpp
+
 class Interp;
 
 class Interp {
@@ -360,6 +362,7 @@ public:
         if (!v.obj()) E.throw_error("TypeError", E.to_string(v) + " is not iterable");
         Obj *o = v.o;
         if (o->kind == Kind::Array || o->kind == Kind::Arguments || o->kind == Kind::Set) return o->arr;
+        if (o->kind == Kind::Typed) return typed_items(o);
         if (o->kind == Kind::Map) {
             for (size_t i = 0; i + 1 < o->arr.size(); i += 2) out.push_back(Value(E.make_array({o->arr[i], o->arr[i + 1]})));
             return out;
@@ -1861,6 +1864,10 @@ static bool index_key(const std::string &k, size_t &i) {
     return true;
 }
 
+// bytes: ArrayBuffer, typed arrays and DataView (js/binary.cpp)
+bool binary_get(Engine &E, Obj *o, const std::string &key, Value &out);
+bool binary_set(Engine &E, Obj *o, const std::string &key, const Value &v);
+
 // the DOM bindings (js/dom.cpp)
 bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out);
 bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v);
@@ -1897,6 +1904,10 @@ Value Engine::get(const Value &v, const std::string &key) {
         if (key == "length") return Value((double)o->arr.size());
         size_t idx;
         if (index_key(key, idx)) return idx < o->arr.size() ? o->arr[idx] : Value();
+    }
+    if (o->kind == Kind::Typed || o->kind == Kind::Buffer || o->kind == Kind::DataView) {
+        Value out;
+        if (binary_get(*this, o, key, out)) return out;
     }
     if (o->kind == Kind::Function) {
         if (key == "name" && !o->props.count("name")) return Value(o->name);
@@ -1958,6 +1969,7 @@ void Engine::set(const Value &v, const std::string &key, const Value &val) {
             return;
         }
     }
+    if (o->kind == Kind::Typed && binary_set(*this, o, key, val)) return;
     if (o->kind == Kind::Dom && dom_set(*this, o, key, val)) return;
     // setters along the prototype chain
     for (Obj *p = o; p; p = p->proto) {
@@ -1988,6 +2000,11 @@ bool Engine::has(const Value &v, const std::string &key) {
         if (key == "length") return true;
         if (index_key(key, idx)) return idx < o->arr.size();
     }
+    if (o->kind == Kind::Typed) {
+        size_t idx;
+        if (index_key(key, idx)) return idx < o->length;
+        if (key == "length") return true;
+    }
     if (o->kind == Kind::Dom) {
         Value out;
         if (dom_get(*this, o, key, out)) return true;
@@ -2014,6 +2031,8 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
     std::vector<std::string> k;
     if (o->kind == Kind::Array || o->kind == Kind::Arguments)
         for (size_t i = 0; i < o->arr.size(); i++) k.push_back(std::to_string(i));
+    if (o->kind == Kind::Typed)
+        for (size_t i = 0; i < o->length; i++) k.push_back(std::to_string(i));
     // integer keys first in ascending order, then the rest in insertion order
     std::vector<std::pair<size_t, std::string>> ints;
     for (auto &key : o->order) {

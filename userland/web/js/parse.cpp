@@ -10,15 +10,24 @@ namespace js {
 
 namespace {
 
-struct Tok {
-    enum T : uint8_t { Num, Str, Template, Ident, Punct, Regex, End } t = End;
-    std::string s;      // identifier, punctuator, string value, regex body
-    std::string flags;  // regex flags
-    double n = 0;
-    bool nl = false;  // a line break before it
-    int line = 1;
+// what only templates and regular expressions have: kept apart, so a token stays small (big scripts have millions)
+struct TokExtra {
+    std::string flags;                      // regex flags
     std::vector<std::string> parts, exprs;  // template: cooked strings and expression sources
     std::vector<std::string> raws;
+};
+
+struct Tok {
+    enum T : uint8_t { Num, Str, Template, Ident, Punct, Regex, End } t = End;
+    bool nl = false;  // a line break before it
+    int line = 1;
+    double n = 0;
+    std::string s;  // identifier, punctuator, string value, regex body
+    std::shared_ptr<TokExtra> ex;
+    TokExtra &x() {
+        if (!ex) ex = std::make_shared<TokExtra>();
+        return *ex;
+    }
 };
 
 
@@ -39,7 +48,7 @@ public:
             Tok t = next(v.empty() ? nullptr : &v.back());
             v.push_back(t);
             if (t.t == Tok::End) break;
-            if (v.size() > 2000000) error("script too long", line);
+            if (v.size() > 4000000) error("script too long", line);  // about 12 MB of minified code
         }
         return v;
     }
@@ -220,8 +229,8 @@ private:
                     escape(cur);
                     raw += src.substr(s, i - s);
                 } else if (src[i] == '$' && i + 1 < src.size() && src[i + 1] == '{') {
-                    t.parts.push_back(cur);
-                    t.raws.push_back(raw);
+                    t.x().parts.push_back(cur);
+                    t.x().raws.push_back(raw);
                     cur.clear();
                     raw.clear();
                     i += 2;
@@ -242,7 +251,7 @@ private:
                         if (depth > 0) i++;
                     }
                     if (i >= src.size()) error("unterminated template", line);
-                    t.exprs.push_back(src.substr(s, i - s));
+                    t.x().exprs.push_back(src.substr(s, i - s));
                     i++;
                 } else {
                     if (src[i] == '\n') line++;
@@ -253,8 +262,8 @@ private:
             }
             if (i >= src.size()) error("unterminated template", line);
             i++;
-            t.parts.push_back(cur);
-            t.raws.push_back(raw);
+            t.x().parts.push_back(cur);
+            t.x().raws.push_back(raw);
             return t;
         }
         if (c == '/' && regex_allowed(prev)) {
@@ -278,7 +287,7 @@ private:
             i++;
             size_t f = i;
             while (i < src.size() && isalpha((unsigned char)src[i])) i++;
-            t.flags = src.substr(f, i - f);
+            t.x().flags = src.substr(f, i - f);
             return t;
         }
         static const char *puncts[] = {">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "?\?=", "=>", "==", "!=", "<=", ">=", "&&",
@@ -1274,11 +1283,13 @@ private:
     Ast *template_literal() {
         const Tok &t = toks[p++];
         Ast *a = node(Ast::Template);
-        for (size_t k = 0; k < t.parts.size(); k++) {
+        static const TokExtra none;
+        const TokExtra &x = t.ex ? *t.ex : none;
+        for (size_t k = 0; k < x.parts.size(); k++) {
             Ast *s = a->add(node(Ast::Str));
-            s->s = t.parts[k];
-            if (k < t.exprs.size()) {
-                Parser sub(t.exprs[k]);
+            s->s = x.parts[k];
+            if (k < x.exprs.size()) {
+                Parser sub(x.exprs[k]);
                 a->add(sub.expression_only());
             }
         }
@@ -1306,7 +1317,7 @@ private:
                 Ast *a = node(Ast::Regex);
                 a->s = t.s;
                 a->k.emplace_back(new Ast(Ast::Str));
-                a->k[0]->s = t.flags;
+                a->k[0]->s = t.ex ? t.ex->flags : std::string();
                 return a;
             }
             case Tok::Ident: {

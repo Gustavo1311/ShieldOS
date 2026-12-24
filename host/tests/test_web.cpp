@@ -701,8 +701,50 @@ static void test_js_coroutines() {
     CHECK(e.coroutines() == 0, "finished bodies free their stacks");
 }
 
+// bytes: ArrayBuffer, typed arrays, DataView, TextEncoder/TextDecoder, crypto; and a big script
+static void test_js_binary() {
+    std::string o = run_js("", R"(
+        const log = console.log;
+        const u = new Uint8Array([1, 2, 300, -1]);
+        log("u8", u.length, u[2], u[3], u.join("-"), Array.isArray(u), u instanceof Uint8Array, Object.prototype.toString.call(u));
+        const b = new ArrayBuffer(8); const v32 = new Uint32Array(b); v32[0] = 0xdeadbeef; const v8 = new Uint8Array(b);
+        log("shared", v8[0].toString(16), v8[3].toString(16), b.byteLength, v8.buffer === b, ArrayBuffer.isView(v8), ArrayBuffer.isView(b));
+        const sub = v8.subarray(1, 3); sub[0] = 7; log("subarray", v8[1], sub.length, sub.byteOffset);
+        const sl = v8.slice(0, 2); sl[0] = 9; log("slice copies", v8[0] !== 9, sl.length);
+        const c = new Uint8ClampedArray([300, -5, 1.5, 2.5]); log("clamped", c.join());
+        const f = new Float32Array([1.5, 0.1]); log("float", f[0], Math.abs(f[1] - 0.1) < 1e-6, new Float64Array(2).BYTES_PER_ELEMENT);
+        const i16 = Int16Array.from([1, 2, 3], x => x * -1000); log("from", i16.join(), Int8Array.of(127, 128).join());
+        log("methods", u.map(x => x * 2).join(), [...u.filter(x => x > 1)].join(), u.indexOf(44), u.includes(2), u.reduce((a, x) => a + x, 0),
+            new Uint8Array([3, 1, 2]).sort().join(), u.at(-1), new Uint16Array(3).fill(5).join());
+        const t = new Uint8Array(4); t.set([9, 8], 1); log("set", t.join(), [...t.entries()].length, Object.keys(t).join());
+        const dv = new DataView(new ArrayBuffer(8)); dv.setUint16(0, 0x1234); dv.setUint16(2, 0x1234, true); dv.setFloat64(0, 2.5);
+        log("dataview", dv.getFloat64(0), dv.getUint8(0), new DataView(new ArrayBuffer(4)).byteLength);
+        const dv2 = new DataView(new ArrayBuffer(4)); dv2.setUint16(0, 0x1234); dv2.setUint16(2, 0x1234, true);
+        log("endian", dv2.getUint8(0).toString(16), dv2.getUint8(2).toString(16), dv2.getInt16(0, false));
+        const enc = new TextEncoder().encode("héllo €"); log("encode", enc.length, enc[1], enc.constructor.name);
+        log("decode", new TextDecoder().decode(enc), new TextDecoder("utf-8").decode(enc.buffer), new TextDecoder().decode(new Uint8Array([0x68, 0xff, 0x69])));
+        try { new TextDecoder("utf-8", {fatal: true}).decode(new Uint8Array([0xff])); } catch (e) { log("fatal", e.name); }
+        const r = crypto.getRandomValues(new Uint8Array(32)); log("random", r.length, r.some(x => x !== 0), /^[0-9a-f-]{36}$/.test(crypto.randomUUID()));
+        try { new Uint8Array(new ArrayBuffer(3), 1, 4); } catch (e) { log("range", e.name); }
+        log("json", JSON.stringify(new Uint8Array([1, 2])));
+    )");
+    const char *want[] = {"u8 4 44 255 1-2-44-255 false true [object Uint8Array]", "shared ef de 8 true true false", "subarray 7 2 1", "slice copies true 2",
+                          "clamped 255,0,2,2", "float 1.5 true 8", "from -1000,-2000,-3000 127,-128", "methods 2,4,88,254 2,44,255 2 true 302 1,2,3 255 5,5,5",
+                          "set 0,9,8,0 4 0,1,2,3", "dataview 2.5 64 4", "endian 12 34 4660", "encode 10 195 Uint8Array",
+                          "decode héllo € héllo € h\xEF\xBF\xBDi", "fatal TypeError", "random 32 true true", "range RangeError", "json {\"0\":1,\"1\":2}"};
+    for (auto w : want) CHECK(has(o, w), (std::string("bytes: ") + w + "\n--- got:\n" + o).c_str());
+    // a big script (about 5 MB, the size of the bundles of big sites) parses and runs
+    std::string big = "var total = 0;\n";
+    while (big.size() < 5u << 20) big += "total += (function (a, b) { return a + b * 2; })(1, 2);\n";
+    big += "console.log('big ran', total > 0);";
+    std::string err;
+    o = run_js("", big, &err);
+    CHECK(has(o, "big ran true"), (std::string("a 5 MB script runs: ") + err).c_str());
+}
+
 static void test_js() {
     test_js_open();
+    test_js_binary();
     test_js_generators();
     test_js_coroutines();
     test_js_restricted();
