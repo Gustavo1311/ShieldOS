@@ -1,6 +1,7 @@
 // Véu: a small JavaScript interpreter, written from scratch. It understands most of ES5 plus let/const,
 // arrow functions, classes, template strings, destructuring, spread, optional chaining, async/await and modules
-// (import/export). Network (fetch, XMLHttpRequest) and storage (cookies, localStorage) exist only when the
+// (import/export), generators and async functions that really stop at yield and await (each on a stack of its own),
+// ArrayBuffer, typed arrays and DataView. Network (fetch, XMLHttpRequest) and storage (cookies, localStorage) exist only when the
 // browser gives them (Page::fetch, Page::store): with "JavaScript com restrição" a script can change the page, but
 // cannot send what it sees anywhere or remember you. No WebSocket, indexedDB or canvas.
 #pragma once
@@ -20,6 +21,7 @@ namespace js {
 struct Obj;
 struct Env;
 struct Ast;
+struct Coro;  // a function body on a stack of its own (generators, async functions): it stops at yield and await
 
 struct Value {
     enum T : uint8_t { Undef, Null, Bool, Num, Str, Object } t = Undef;
@@ -52,7 +54,9 @@ struct Value {
 class Engine;
 using Native = std::function<Value(Engine &, Value self, std::vector<Value> &args)>;
 
-enum class Kind : uint8_t { Plain, Array, Function, Error, Date, RegExp, Map, Set, Dom, Accessor, Arguments };
+enum class Kind : uint8_t { Plain, Array, Function, Error, Date, RegExp, Map, Set, Dom, Accessor, Arguments, Buffer, Typed, DataView };
+// the item of a typed array (Obj::elem)
+enum TypedKind : uint8_t { T_NONE, T_I8, T_U8, T_U8C, T_I16, T_U16, T_I32, T_U32, T_F32, T_F64 };
 
 struct Regex;
 
@@ -80,6 +84,10 @@ struct Obj {
     double num = 0;              // Date: milliseconds; RegExp: lastIndex
     Obj *getter = nullptr, *setter = nullptr;  // Accessor
     std::string name;            // functions: their name; errors: their type
+    Coro *coro = nullptr;        // generators: their body, stopped where it yielded
+    std::shared_ptr<std::vector<uint8_t>> bytes;  // ArrayBuffer and its views: the bytes (shared by the views)
+    uint32_t offset = 0, length = 0;              // views: where they start in the bytes and how many items
+    uint8_t elem = 0;                             // views: the kind of item (TypedKind), 0 for an ArrayBuffer
 };
 
 struct Env {
@@ -190,6 +198,7 @@ public:
     bool dirty = false;  // the document changed since the last check
     std::string last_error;
     size_t heap_size() const { return objs.size() + envs.size(); }
+    size_t coroutines() const { return coros.size(); }  // bodies stopped at a yield or an await, alive now
 
     // ----- used by the builtins -----
     Obj *make(Kind k = Kind::Plain, Obj *proto = nullptr);
@@ -224,7 +233,8 @@ public:
     Obj *global = nullptr, *object_proto = nullptr, *function_proto = nullptr, *array_proto = nullptr, *string_proto = nullptr, *number_proto = nullptr,
         *boolean_proto = nullptr, *error_proto = nullptr, *regexp_proto = nullptr, *date_proto = nullptr, *map_proto = nullptr, *set_proto = nullptr,
         *node_proto = nullptr, *event_proto = nullptr, *document_proto = nullptr, *style_proto = nullptr, *tokens_proto = nullptr,
-        *dataset_proto = nullptr, *location_proto = nullptr;
+        *dataset_proto = nullptr, *location_proto = nullptr, *generator_proto = nullptr, *buffer_proto = nullptr, *dataview_proto = nullptr;
+    Obj *typed_protos[10] = {};  // Int8Array.prototype ... Float64Array.prototype, by TypedKind
     // an inline handler (onclick="...") as a function with the parameter "event"
     Value compile_handler(const std::string &code);
     Page page;
@@ -248,8 +258,16 @@ public:
 
 private:
     friend class Interp;
+    friend struct CoroRun;
+    friend struct Pin;
     std::vector<Obj *> objs;
     std::vector<Env *> envs;
+    // where new environments go: the engine's, or the list of the coroutine running now (its frames free them in
+    // the order they were made, like the engine's frames do with this one)
+    std::vector<Env *> *env_list = &envs;
+    long stack_limit = 640 * 1024;  // how deep the stack of a script may go from stack_base
+    std::vector<Coro *> coros;      // alive (not finished)
+    Coro *running = nullptr;        // the coroutine running now, nullptr: the stack of the process
     std::vector<std::unique_ptr<Ast>> programs;  // kept: functions point inside them
     std::vector<Obj *> wrappers;                 // node->js_id - 1
     std::unordered_map<const Ast *, uint8_t> info;  // facts about functions and blocks, worked out once
@@ -305,6 +323,11 @@ struct Regex {
     int groups = 0;
     std::vector<std::string> names;  // named groups, index = group number - 1
 };
+// ----- the stack switch (js/coro.cpp) -----
+bool coro_supported();
+void *coro_first_sp(char *base, size_t size, void (*fn)(void *), void *arg);
+void coro_switch(void **save, void *to);
+
 std::shared_ptr<Regex> compile_regex(const std::string &source, const std::string &flags, std::string *error);
 // match at or after "from" (in bytes); caps: start and end of the match and each group, -1 when not taken
 bool regex_exec(const Regex &re, const std::string &s, size_t from, std::vector<long> &caps, long *budget);

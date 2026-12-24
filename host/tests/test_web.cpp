@@ -637,9 +637,74 @@ static void test_js_generators() {
     for (auto w : want) CHECK(has(o, w), (std::string("generators: ") + w + "\n--- got:\n" + o).c_str());
 }
 
+// generators and async functions that really stop (each on a stack of its own), and the garbage collector meanwhile
+static void test_js_coroutines() {
+    std::string o = run_js("", R"(
+        const log = console.log;
+        function* talk() { const a = yield "first"; log("got", a); const b = yield a * 2; return a + b; }
+        const t = talk(); log(JSON.stringify(t.next("lost")), JSON.stringify(t.next(5)), JSON.stringify(t.next(1)), JSON.stringify(t.next()));
+        function* fin() { try { yield 1; yield 2; } finally { log("finally ran"); } }
+        const f = fin(); f.next(); log("return", JSON.stringify(f.return(7)), JSON.stringify(f.next()));
+        function* catcher() { try { yield 1; } catch (e) { log("caught inside", e); yield 2; } }
+        const c = catcher(); c.next(); log("throw", c.throw("boom").value);
+        function* nat() { let i = 0; while (true) yield i++; }
+        const take = (it, n) => { const out = []; for (const v of it) { if (out.length >= n) break; out.push(v); } return out; };
+        log("take", take(nat(), 5).join());
+        function* inner() { const x = yield "i1"; return "ret" + x; }
+        function* outer() { const r = yield* inner(); yield r; }
+        const d = outer(); log("deleg", d.next().value, d.next("X").value);
+        let side = 0; function* lazy() { side++; yield side; }
+        const l = lazy(); log("lazy before next", side); l.next(); log("lazy after", side);
+        const order = [];
+        async function a1() { order.push("a1 start"); await null; order.push("a1 after await"); return "A"; }
+        async function a2() { order.push("a2 start"); const v = await a1(); order.push("a2 got " + v); }
+        a2(); order.push("sync end");
+        queueMicrotask(() => order.push("microtask"));
+        setTimeout(() => log("order", order.join(" | ")), 0);
+        async function failing() { await 1; throw new Error("late"); }
+        failing().catch(e => log("rejected after await", e.message));
+        async function loop() { let s = 0; for (const x of [1, 2, 3]) s += await Promise.resolve(x); return s; }
+        loop().then(v => log("awaited loop", v));
+        async function args(a, b) { return a + await b + (await new Promise(r => r(100))); }
+        args(1, Promise.resolve(10)).then(v => log("args", v));
+        const many = []; for (let i = 0; i < 400; i++) many.push((async (k) => { await null; return k; })(i));
+        Promise.all(many).then(v => log("many", v.length, v[399]));
+        function* deep(n) { if (n > 0) yield* deep(n - 1); yield n; }
+        log("deep", [...deep(30)].length);
+    )");
+    const char *want[] = {"got 5", "{\"value\":\"first\",\"done\":false} {\"value\":10,\"done\":false} {\"value\":6,\"done\":true} {\"done\":true}",
+                          "finally ran", "return {\"value\":7,\"done\":true} {\"done\":true}", "caught inside boom", "throw 2", "take 0,1,2,3,4",
+                          "deleg i1 retX", "lazy before next 0", "lazy after 1", "rejected after await late", "awaited loop 6", "args 111", "many 400 399", "deep 31"};
+    for (auto w : want) CHECK(has(o, w), (std::string("coroutines: ") + w + "\n--- got:\n" + o).c_str());
+    CHECK(has(o, "order a2 start | a1 start | sync end | a1 after await"), (std::string("an async body runs at once until its first await\n") + o).c_str());
+    // the garbage collector while bodies are stopped: what only their stacks hold stays alive
+    auto d = parse_html("");
+    js::Page pg;
+    pg.doc = d.get();
+    pg.url = "https://example.com/";
+    std::string out;
+    pg.log = [&](const std::string &x) { out += x + "\n"; };
+    js::Engine e(pg);
+    e.run(R"(
+        function* keep() { const big = { list: [1, 2, 3], name: "kept" }; let s = "s" + Math.random(); yield 1; yield big.name + big.list.length; }
+        var g = keep(); g.next();
+        var resolveLater; var p = new Promise(r => resolveLater = r);
+        (async () => { const obj = { v: "alive" }; const arr = [obj]; const got = await p; console.log("after gc", arr[0].v, got.w); })();
+    )", "t.js");
+    for (int i = 0; i < 3; i++) {
+        e.run("for (let i = 0; i < 2000; i++) ({ junk: [i] });", "junk.js");
+        e.collect();
+    }
+    e.run("console.log('gen after gc', g.next().value); g.next(); resolveLater({ w: 'sent' });", "t2.js");
+    e.run_timers(e.now() + 1000);
+    CHECK(has(out, "gen after gc kept3") && has(out, "after gc alive sent"), (std::string("values held by stopped bodies survive the collector\n") + out).c_str());
+    CHECK(e.coroutines() == 0, "finished bodies free their stacks");
+}
+
 static void test_js() {
     test_js_open();
     test_js_generators();
+    test_js_coroutines();
     test_js_restricted();
     test_js_full();
     std::string o = run_js("", R"(

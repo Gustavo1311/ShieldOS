@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <exception>
+#include <unordered_set>
 
 #include "js.h"
 
@@ -50,6 +52,123 @@ enum class Flow { Normal, Break, Continue, Return };
 static thread_local std::vector<Value> *gen_out = nullptr;
 struct GenFull {};  // enough yields: the rest of an endless generator is not run
 const size_t MAX_YIELDS = 10000;
+
+// what the next call of a function does with its body (set just before calling call_closure): run it here, as the
+// body of an async function (or of a generator) that already has its promise (or its iterator)
+static thread_local bool now_async = false, now_gen = false;
+
+// ---------- coroutines: generators and async functions that stop at yield and await ----------
+// Each body runs on a stack of its own (js/coro.cpp switches stacks on the same thread). Only one runs at a time:
+// whoever resumes it waits until it yields, awaits or ends. While stopped, the garbage collector looks at its stack
+// word by word for objects and environments (a conservative scan), at the heap vectors its frames pinned (Pin) and at
+// its own list of environments.
+#if defined(__LP64__) || defined(_LP64)
+const size_t CORO_STACK = 1024 * 1024, CORO_MAX = 256;  // reserved, not used: pages come when touched
+const long CORO_DEPTH = 640 * 1024;
+#else
+const size_t CORO_STACK = 512 * 1024, CORO_MAX = 96;    // 32 bits: less address space
+const long CORO_DEPTH = 300 * 1024;
+#endif
+
+struct GenReturn {  // gen.return(v): unwinds the body from its yield
+    Value v;
+};
+
+struct Coro {
+    Engine *E = nullptr;
+    char *stack = nullptr;
+    void *sp = nullptr, *back = nullptr;  // its stack while stopped; the one that resumed it, while it runs
+    enum State : uint8_t { Fresh, Running, Stopped, Finished } state = Fresh;
+    bool generator = false;
+    std::exception_ptr exc;  // what the body threw
+    Value fn, self, ret, out, in, resolve, reject;  // the function, this, returned, yielded, sent; the async promise
+    std::vector<Value> args;
+    int mode = 0;            // how it was resumed: 0 next(in), 1 throw(in), 2 return(in)
+    Env *body_env = nullptr; // the environment of its function: yield and await there stop this coroutine
+    std::vector<Env *> envs; // its own environments (Scopes frees them in order on this stack)
+    std::vector<std::vector<Value> *> pins;
+    const char *saved_base = nullptr;
+    long saved_limit = 0;
+    std::vector<Env *> *saved_list = nullptr;
+    Coro *saved_running = nullptr;
+};
+
+// heap vectors of values that a frame keeps across a yield or an await (the arguments of a call being evaluated, the
+// items of a for...of): the stack scan does not see inside them
+struct Pin {
+    Coro *c;
+    std::vector<Value> *v;
+    Pin(Engine &E, std::vector<Value> *vec) : c(E.running), v(vec) {
+        if (c) c->pins.push_back(v);
+    }
+    ~Pin() {
+        if (c && !c->pins.empty() && c->pins.back() == v) c->pins.pop_back();
+    }
+};
+
+struct CoroRun {
+    static void main(void *p) {
+        Coro *c = (Coro *)p;
+        try {
+            body(c);
+        } catch (...) {
+            c->exc = std::current_exception();
+        }
+        c->state = Coro::Finished;
+        coro_switch(&c->sp, c->back);  // never comes back here
+        abort();
+    }
+    static void body(Coro *c);  // after Interp
+
+    static Coro *make(Engine &E, bool generator) {
+        if (!coro_supported() || E.coros.size() >= CORO_MAX) return nullptr;
+        char *st = (char *)malloc(CORO_STACK);
+        if (!st) return nullptr;
+        Coro *c = new Coro();
+        c->E = &E;
+        c->stack = st;
+        c->generator = generator;
+        E.coros.push_back(c);
+        E.account(4096);
+        return c;
+    }
+
+    // runs it until it yields, awaits or ends
+    static void resume(Engine &E, Coro *c) {
+        if (c->state == Coro::Fresh) c->sp = coro_first_sp(c->stack, CORO_STACK, &CoroRun::main, c);
+        c->saved_base = E.stack_base;
+        c->saved_limit = E.stack_limit;
+        c->saved_list = E.env_list;
+        c->saved_running = E.running;
+        E.stack_base = c->stack + CORO_STACK;
+        E.stack_limit = CORO_DEPTH;
+        E.env_list = &c->envs;
+        E.running = c;
+        c->state = Coro::Running;
+        coro_switch(&c->back, c->sp);
+        E.stack_base = c->saved_base;
+        E.stack_limit = c->saved_limit;
+        E.env_list = c->saved_list;
+        E.running = c->saved_running;
+    }
+
+    // from inside: back to whoever resumed it
+    static void stop(Coro *c) {
+        c->state = Coro::Stopped;
+        coro_switch(&c->sp, c->back);
+    }
+
+    // a finished one: its environments that closures keep go to the engine; the stack is freed
+    static void free(Engine &E, Coro *c) {
+        for (Env *e : c->envs) E.envs.push_back(e);
+        c->envs.clear();
+        E.coros.erase(std::remove(E.coros.begin(), E.coros.end(), c), E.coros.end());
+        ::free(c->stack);
+        delete c;
+    }
+};
+
+class Interp;
 
 class Interp {
 public:
@@ -306,18 +425,19 @@ public:
     struct Scopes {
         Engine &E;
         size_t from;
-        Scopes(Engine &e) : E(e), from(e.envs.size()) {}
+        std::vector<Env *> &list;  // the engine's, or the one of the coroutine this frame runs in
+        Scopes(Engine &e) : E(e), from(e.env_list->size()), list(*e.env_list) {}
         ~Scopes() {
             size_t kept = from;
-            for (size_t i = from; i < E.envs.size(); i++) {
-                Env *x = E.envs[i];
-                if (x->captured) E.envs[kept++] = x;
+            for (size_t i = from; i < list.size(); i++) {
+                Env *x = list[i];
+                if (x->captured) list[kept++] = x;
                 else {
                     delete x;
                     E.memory = E.memory > 96 ? E.memory - 96 : 0;
                 }
             }
-            E.envs.resize(kept);
+            list.resize(kept);
         }
     };
 
@@ -347,12 +467,257 @@ public:
         return o;
     }
 
+    // ---------- generators and async functions on their own stack ----------
+
+    static thread_local bool body_next;  // the next environment made is the body of the coroutine running now
+
+    Obj *generator_proto() {
+        if (E.generator_proto) return E.generator_proto;
+        Obj *p = E.make(Kind::Plain, E.object_proto);
+        E.generator_proto = p;
+        E.define(p, "next", Value(E.make_function("next", [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
+            return gen_resume(E2, s, 0, a.empty() ? Value() : a[0]);
+        }, 1)));
+        E.define(p, "return", Value(E.make_function("return", [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
+            return gen_resume(E2, s, 2, a.empty() ? Value() : a[0]);
+        }, 1)));
+        E.define(p, "throw", Value(E.make_function("throw", [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
+            return gen_resume(E2, s, 1, a.empty() ? Value() : a[0]);
+        }, 1)));
+        E.define(p, "@@iterator", Value(E.make_function("[Symbol.iterator]", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
+        E.define(p, "@@toStringTag", Value("Generator"));
+        return p;
+    }
+
+    static Value iter_result(Engine &E, const Value &v, bool done) {
+        Obj *r = E.make();
+        E.define(r, "value", v);
+        E.define(r, "done", Value(done));
+        return Value(r);
+    }
+
+    // next(v) (mode 0), throw(v) (1) or return(v) (2) of a generator
+    static Value gen_resume(Engine &E, const Value &self, int mode, const Value &v) {
+        if (!self.obj() || !self.o->props.count("__gfn")) E.throw_error("TypeError", "next method called on an incompatible receiver");
+        Obj *g = self.o;
+        if (E.truthy(g->props["__gdone"])) {
+            if (mode == 1) throw Thrown{v};
+            return iter_result(E, mode == 2 ? v : Value(), true);
+        }
+        auto eager = g->props.find("__geager");
+        if (eager != g->props.end()) {  // ran the old way: what it yielded, in order
+            if (mode != 0) {
+                g->props["__gdone"] = Value(true);
+                if (mode == 1) throw Thrown{v};
+                return iter_result(E, v, true);
+            }
+            Obj *arr = eager->second.o;
+            size_t i = (size_t)E.to_number(g->props["__gi"]);
+            if (i >= arr->arr.size()) {
+                g->props["__gdone"] = Value(true);
+                return iter_result(E, Value(), true);
+            }
+            g->props["__gi"] = Value((double)(i + 1));
+            return iter_result(E, arr->arr[i], false);
+        }
+        Coro *c = g->coro;
+        if (!c) {
+            if (mode != 0) {  // never started: it just ends
+                g->props["__gdone"] = Value(true);
+                if (mode == 1) throw Thrown{v};
+                return iter_result(E, v, true);
+            }
+            c = CoroRun::make(E, true);
+            if (!c) {
+                // too many stopped at once: the body runs to the end now, and next() gives what it yielded
+                std::vector<Value> got;
+                std::vector<Value> *was = gen_out;
+                gen_out = &got;
+                now_gen = true;
+                try {
+                    Interp in(E);
+                    std::vector<Value> args = g->props["__gargs"].obj() ? g->props["__gargs"].o->arr : std::vector<Value>();
+                    in.call_closure(g->props["__gfn"].o, g->props["__gself"], args, Value());
+                } catch (GenFull &) {
+                } catch (...) {
+                    gen_out = was;
+                    now_gen = false;
+                    g->props["__gdone"] = Value(true);
+                    throw;
+                }
+                gen_out = was;
+                g->props["__geager"] = Value(E.make_array(got));
+                g->props["__gi"] = Value(0.0);
+                return gen_resume(E, self, 0, v);
+            }
+            g->coro = c;
+            c->fn = g->props["__gfn"];
+            c->self = g->props["__gself"];
+            if (g->props["__gargs"].obj()) c->args = g->props["__gargs"].o->arr;
+        } else if (c->state == Coro::Running) {
+            E.throw_error("TypeError", "Generator is already running");
+        }
+        c->mode = mode;
+        c->in = v;
+        CoroRun::resume(E, c);
+        if (c->state != Coro::Finished) return iter_result(E, c->out, false);
+        std::exception_ptr ex = c->exc;
+        Value r = c->ret;
+        g->coro = nullptr;
+        g->props["__gdone"] = Value(true);
+        CoroRun::free(E, c);
+        if (ex) std::rethrow_exception(ex);
+        return iter_result(E, r, true);
+    }
+
+    // an async function on a stack of its own: false when there is none to give (it runs the old way then)
+    bool async_coroutine(Obj *fo, const Value &self, std::vector<Value> &args, Value &promise) {
+        Coro *c = CoroRun::make(E, false);
+        if (!c) return false;
+        Value P = E.get(Value(E.global), "Promise");
+        auto done = std::make_shared<std::pair<Value, Value>>();
+        Obj *exec = E.make_function("", [done](Engine &, Value, std::vector<Value> &x) -> Value {
+            done->first = x.size() > 0 ? x[0] : Value();
+            done->second = x.size() > 1 ? x[1] : Value();
+            return Value();
+        });
+        promise = E.construct(P, {Value(exec)});
+        c->fn = Value(fo);
+        c->self = self;
+        c->args = args;
+        c->resolve = done->first;
+        c->reject = done->second;
+        CoroRun::resume(E, c);
+        async_after(E, c);
+        return true;
+    }
+
+    // after an async coroutine ran a while: when it ended, its promise takes what the body answered
+    static void async_after(Engine &E, Coro *c) {
+        if (c->state != Coro::Finished) return;  // stopped at an await: what it waits for resumes it
+        std::exception_ptr ex = c->exc;
+        Value resolve = c->resolve, r = c->ret;
+        CoroRun::free(E, c);
+        if (ex) std::rethrow_exception(ex);  // the page went over its limits (a throw of the page rejected r already)
+        E.call(resolve, Value(), {r});
+    }
+
+    // await inside the body of an async coroutine: stops it until the promise settles
+    Value await_stop(Coro *c, const Value &v) {
+        Value p = v;
+        if (!v.obj() || !v.o->props.count("__state")) p = E.resolve_promise(v);  // values and other thenables
+        Obj *ok = E.make_function("", [c](Engine &E2, Value, std::vector<Value> &x) -> Value {
+            c->mode = 0;
+            c->in = x.empty() ? Value() : x[0];
+            CoroRun::resume(E2, c);
+            async_after(E2, c);
+            return Value();
+        });
+        Obj *bad = E.make_function("", [c](Engine &E2, Value, std::vector<Value> &x) -> Value {
+            c->mode = 1;
+            c->in = x.empty() ? Value() : x[0];
+            CoroRun::resume(E2, c);
+            async_after(E2, c);
+            return Value();
+        });
+        E.call(E.get(p, "then"), p, {Value(ok), Value(bad)});
+        CoroRun::stop(c);
+        if (c->mode == 1) throw Thrown{c->in};
+        return c->in;
+    }
+
+    // yield inside the body of a generator coroutine: stops it until next(), throw() or return()
+    Value yield_stop(Coro *c, const Value &v) {
+        c->out = v;
+        CoroRun::stop(c);
+        if (c->mode == 1) throw Thrown{c->in};
+        if (c->mode == 2) throw GenReturn{c->in};
+        return c->in;
+    }
+
+    // yield*: what another iterator gives, one by one; its last value is the value of the yield*
+    Value yield_star(Coro *c, const Value &src) {
+        Value it;
+        if (src.obj()) {
+            Value mk = E.get(src, "@@iterator");
+            if (E.callable(mk)) it = E.call(mk, src, {});
+        }
+        Value next = it.obj() ? E.get(it, "next") : Value();
+        if (!E.callable(next)) {  // strings, arrays and the like
+            std::vector<Value> items = iterate(src);
+            Pin pin(E, &items);
+            for (auto &x : items) yield_stop(c, x);
+            return Value();
+        }
+        Value sent;
+        for (;;) {
+            Value r = E.call(next, it, {sent});
+            if (E.truthy(E.get(r, "done"))) return E.get(r, "value");
+            c->out = E.get(r, "value");
+            CoroRun::stop(c);
+            if (c->mode == 1) {
+                Value th = E.get(it, "throw");
+                if (!E.callable(th)) throw Thrown{c->in};
+                Value rr = E.call(th, it, {c->in});
+                if (E.truthy(E.get(rr, "done"))) return E.get(rr, "value");
+                sent = Value();
+                continue;
+            }
+            if (c->mode == 2) {
+                Value rt = E.get(it, "return");
+                if (E.callable(rt)) E.call(rt, it, {c->in});
+                throw GenReturn{c->in};
+            }
+            sent = c->in;
+        }
+    }
+
+    Flow for_of_lazy(const Ast *n, Env *env, const Value &it, const Value &next, const std::string &my_label) {
+        const Ast *target = n->k[0].get();
+        bool lexical = target->type == Ast::Var && target->kind != 0;
+        auto close = [&] {
+            Value rt = E.get(it, "return");
+            if (E.callable(rt)) E.call(rt, it, {});
+        };
+        for (long i = 0;; i++) {
+            Value r = E.call(next, it, {});
+            if (!r.obj()) E.throw_error("TypeError", "Iterator result " + E.to_string(r) + " is not an object");
+            if (E.truthy(E.get(r, "done"))) break;
+            Value item = E.get(r, "value");
+            Env *iter = lexical ? E.new_env(env) : env;
+            bool stop = false;
+            Flow f;
+            try {
+                if (target->type == Ast::Var) bind(target->k[0]->k[0].get(), item, iter, target->kind == 0 ? 0 : 1);
+                else bind(target, item, iter, 2);
+                f = exec(n->k[2].get(), iter);
+            } catch (Thrown &) {
+                try {
+                    close();
+                } catch (Thrown &) {
+                }
+                throw;
+            }
+            if (loop_flow(f, my_label, stop)) {
+                close();
+                return f;
+            }
+            if (stop) {
+                close();
+                break;
+            }
+        }
+        return Flow::Normal;
+    }
+
     Value call_closure(Obj *fo, const Value &self, std::vector<Value> &args, const Value &new_target) {
         const Ast *f = fo->fn;
-        static thread_local bool now_async = false;  // the deferred body of an async function: run it here
         if (f->async_fn && !now_async) {
-            // an async function answers a pending promise at once; its body runs right after the current script, where
-            // an await may wait (this interpreter cannot stop a function halfway and come back to it)
+            // on a stack of its own: the body runs now until its first await, and goes on when what it waits for settles
+            Value p;
+            if (!f->generator && async_coroutine(fo, self, args, p)) return p;
+            // too many stopped at once (or a processor without the stack switch): the old way, the body runs right
+            // after the current script, where an await waits until the promise settles
             Value P = E.get(Value(E.global), "Promise");
             auto done = std::make_shared<std::pair<Value, Value>>();
             Obj *exec = E.make_function("", [done](Engine &, Value, std::vector<Value> &x) -> Value {
@@ -382,9 +747,16 @@ public:
             return promise;
         }
         now_async = false;
-        static thread_local bool now_gen = false;
+        if (f->generator && !now_gen && !f->async_fn && coro_supported()) {
+            // a generator that stops at each yield: its body starts at the first next()
+            Obj *g = E.make(Kind::Plain, generator_proto());
+            g->props["__gfn"] = Value(fo);
+            g->props["__gself"] = self;
+            g->props["__gargs"] = Value(E.make_array(args));
+            return Value(g);
+        }
         if (f->generator && !now_gen) {
-            // this interpreter cannot stop a function halfway: the body runs now, and the iterator gives what it yielded
+            // async generators: the body runs now, and the iterator gives what it yielded
             std::vector<Value> got;
             std::vector<Value> *was = gen_out;
             gen_out = &got;
@@ -428,6 +800,10 @@ public:
         env->function_scope = true;
         env->func = fo;
         env->new_target = new_target;
+        if (body_next) {  // the body of the coroutine running now: its yields and awaits stop it
+            body_next = false;
+            if (E.running) E.running->body_env = env;
+        }
         if (!fo->arrow) {
             env->has_this = true;
             env->this_val = self;
@@ -575,7 +951,16 @@ public:
             case Ast::ForIn:
             case Ast::ForOf: {
                 Value src = eval(n->k[1].get(), env);
+                if (n->type == Ast::ForOf && src.obj() && (src.o->props.count("__gfn") || src.o->kind == Kind::Plain || src.o->kind == Kind::Function)) {
+                    // an iterator (a generator, or one written by the page): item by item, so an endless one can stop at
+                    // a break, and return() is called when the loop leaves early
+                    Value it = src, mk = E.get(src, "@@iterator");
+                    if (E.callable(mk)) it = E.call(mk, src, {});
+                    Value next = it.obj() ? E.get(it, "next") : Value();
+                    if (E.callable(next)) return for_of_lazy(n, env, it, next, my_label);
+                }
                 std::vector<Value> items;
+                Pin pin(E, &items);  // the body may await: the items stay alive
                 if (n->type == Ast::ForOf) items = iterate(src);
                 else if (src.obj()) {
                     std::vector<std::string> seen;
@@ -619,6 +1004,12 @@ public:
                 bool has_catch = n->k[2]->type != Ast::Empty;
                 try {
                     f = exec(n->k[0].get(), env);
+                } catch (GenReturn &) {  // gen.return(): the finally block still runs
+                    if (n->k.size() > 3) {
+                        Flow ff = exec(n->k[3].get(), env);
+                        if (ff != Flow::Normal) return ff;
+                    }
+                    throw;
                 } catch (Thrown &t) {
                     if (!has_catch) {
                         if (n->k.size() > 3) {
@@ -826,6 +1217,7 @@ public:
 
     std::vector<Value> args_of(const Ast *call, size_t from, Env *env) {
         std::vector<Value> a;
+        Pin pin(E, &a);  // an argument may await: the ones before it stay alive
         for (size_t i = from; i < call->k.size(); i++) {
             const Ast *x = call->k[i].get();
             if (x->type == Ast::Spread) {
@@ -986,6 +1378,11 @@ public:
             case Ast::Unary: {
                 const std::string &op = n->s;
                 if (op == "yield") {
+                    Coro *c = E.running;
+                    if (c && c->generator && function_env(env) == c->body_env) {
+                        Value v = n->k.empty() ? Value() : eval(n->k[0].get(), env);
+                        return n->kind == 1 ? yield_star(c, v) : yield_stop(c, v);
+                    }
                     if (!gen_out) return Value();
                     Value v = n->k.empty() ? Value() : eval(n->k[0].get(), env);
                     if (n->kind == 1)
@@ -994,8 +1391,11 @@ public:
                     if (gen_out->size() >= MAX_YIELDS) throw GenFull{};
                     return Value();  // what next(x) sends is not known here
                 }
-                if (op == "await") {  // runs what is due until the promise settles (the page waits meanwhile)
+                if (op == "await") {
                     Value v = eval(n->k[0].get(), env);
+                    Coro *c = E.running;
+                    if (c && !c->generator && function_env(env) == c->body_env) return await_stop(c, v);
+                    // elsewhere (the top of a module, the old way): runs what is due until the promise settles
                     if (!v.obj() || !v.o->props.count("__state")) {
                         if (v.obj() && E.callable(E.get(v, "then"))) v = E.resolve_promise(v);  // another thenable: through a promise
                         else return v;
@@ -1214,6 +1614,28 @@ private:
     Engine &E;
 };
 
+thread_local bool Interp::body_next = false;
+
+// on the coroutine's own stack: the body of the generator or async function
+void CoroRun::body(Coro *c) {
+    Engine &E = *c->E;
+    Interp in(E);
+    std::vector<Value> args = c->args;
+    if (c->generator) {
+        now_gen = true;
+        Interp::body_next = true;
+        try {
+            c->ret = in.call_closure(c->fn.o, c->self, args, Value());
+        } catch (GenReturn &g) {
+            c->ret = g.v;
+        }
+    } else {
+        now_async = true;
+        Interp::body_next = true;
+        c->ret = in.call_closure(c->fn.o, c->self, args, Value());  // a promise: rejected if the body threw
+    }
+}
+
 // ================= engine =================
 
 Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
@@ -1225,6 +1647,11 @@ Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
 }
 
 Engine::~Engine() {
+    for (Coro *c : coros) {  // stopped forever: their frames are just dropped
+        for (Env *e : c->envs) delete e;
+        free(c->stack);
+        delete c;
+    }
     for (Obj *o : objs) delete o;
     for (Env *e : envs) delete e;
 }
@@ -1236,7 +1663,7 @@ void Engine::step(long n) {
     if (steps > limits.steps) throw Abort{"steps"};
     static thread_local bool building = false;  // the error itself is made with a little more stack
     char here;
-    if (!building && stack_base && (stack_base - &here > 640 * 1024 || &here - stack_base > 640 * 1024)) {
+    if (!building && stack_base && (stack_base - &here > stack_limit || &here - stack_base > stack_limit)) {
         building = true;
         Value e;
         try {
@@ -1271,7 +1698,7 @@ Obj *Engine::make(Kind k, Obj *proto) {
 Env *Engine::new_env(Env *parent) {
     Env *e = new Env();
     e->parent = parent;
-    envs.push_back(e);
+    env_list->push_back(e);
     account(96);
     return e;
 }
@@ -1777,7 +2204,7 @@ Value Engine::compile_handler(const std::string &code) {
 
 bool Engine::run(const std::string &source, const std::string &name, std::string *error) {
     StackBase sb(*this);
-    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
     std::unique_ptr<Ast> prog;
     try {
@@ -1866,13 +2293,42 @@ void Engine::mark(Env *e) {
 }
 
 void Engine::collect() {
+    if (running) return;  // only between scripts, never from inside a coroutine
     for (Obj *o : objs) o->marked = false;
     for (Env *e : envs) e->marked = false;
+    for (Coro *c : coros)
+        for (Env *e : c->envs) e->marked = false;
     mark(global);
     mark(top);
+    // the coroutines stopped at a yield or an await: what their values, lists and stacks point to
+    if (!coros.empty()) {
+        std::unordered_set<uintptr_t> obj_at, env_at;
+        obj_at.reserve(objs.size());
+        for (Obj *o : objs) obj_at.insert((uintptr_t)o);
+        env_at.reserve(envs.size());
+        for (Env *e : envs) env_at.insert((uintptr_t)e);
+        for (Coro *c : coros) {
+            for (Value *v : {&c->fn, &c->self, &c->ret, &c->out, &c->in, &c->resolve, &c->reject}) mark(*v);
+            for (auto &a : c->args) mark(a);
+            for (auto *vec : c->pins)
+                for (auto &a : *vec) mark(a);
+            for (Env *e : c->envs) mark(e);
+            if (c->state != Coro::Stopped || !c->sp) continue;
+            // word by word, from where it stopped to the top of its stack
+            uintptr_t from = ((uintptr_t)c->sp) & ~(uintptr_t)(sizeof(void *) - 1), to = (uintptr_t)(c->stack + CORO_STACK);
+            for (uintptr_t a = from; a + sizeof(void *) <= to; a += sizeof(void *)) {
+                uintptr_t w = *(const uintptr_t *)a;
+                if (obj_at.count(w)) mark((Obj *)w);
+                else if (env_at.count(w)) mark((Env *)w);
+            }
+        }
+    }
     Obj *protos[] = {object_proto, function_proto, array_proto, string_proto, number_proto, boolean_proto, error_proto, regexp_proto, date_proto, map_proto, set_proto,
-                     node_proto, event_proto, document_proto, style_proto, tokens_proto, dataset_proto, location_proto};
+                     node_proto, event_proto, document_proto, style_proto, tokens_proto, dataset_proto, location_proto,
+                     generator_proto, buffer_proto, dataview_proto};
     for (Obj *p : protos)
+        if (p) mark(p);
+    for (Obj *p : typed_protos)
         if (p) mark(p);
     for (Obj *w : wrappers)
         if (w) mark(w);
@@ -1895,7 +2351,9 @@ void Engine::collect() {
         else delete e;
     }
     envs.resize(kept);
-    memory = objs.size() * 160 + envs.size() * 96;
+    size_t coro_envs = 0;
+    for (Coro *c : coros) coro_envs += c->envs.size();
+    memory = objs.size() * 160 + (envs.size() + coro_envs) * 96 + coros.size() * 4096;
 }
 
 }  // namespace js

@@ -824,7 +824,7 @@ bool propagate(Engine &E, Node *target, const Value &ev, const std::string &type
 
 bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
     StackBase sb(*this);
-    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
     bool ok = true;
     try {
@@ -848,7 +848,7 @@ bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
 
 long Engine::run_timers(long now_ms) {
     StackBase sb(*this);
-    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
     // runs what is due; timers added while running (promises) run in this turn too, up to a limit
     for (int rounds = 0; rounds < 10000; rounds++) {
