@@ -154,6 +154,7 @@ public final class BackupApp extends ShellApp {
         argv[2] = log;
         System.arraycopy(args, 0, argv, 3, args.length);
         Session.Callback started = r -> {
+            if (me == job && missing(r)) return;
             if (!r.ok()) {
                 if (me == job) failed(r.text().isEmpty() ? r.error() : last(r.text())[2]);
                 return;
@@ -192,6 +193,21 @@ public final class BackupApp extends ShellApp {
                 poll(me, log, n, each, done);
             }, "read", log);
         }, seen == 0 ? 150 : 400);
+    }
+
+    /** The command "backup" comes with the kernel package, which applies after a restart: right after an update the
+     * running system may not have it yet. */
+    private boolean missing(Session.Result r) {
+        if (r.status != Session.ENOENT) return false;
+        job++;
+        shell.pin(this, PKG, null, -1);
+        page.onBack = null;
+        page.title(T.t("Shield Backup"), null);
+        page.body(Ui.page(c, Ui.status(c, R.drawable.ic_update, T.t("Reinicie para terminar a atualização"),
+                        T.t("O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.")),
+                Ui.button(c, T.t("Reiniciar agora"), Ui.SUGGESTED, v -> shell.platform.power(2)),
+                Ui.button(c, T.t("Voltar"), Ui.FLAT, v -> home())));
+        return true;
     }
 
     private void failed(String why) {
@@ -434,6 +450,7 @@ public final class BackupApp extends ShellApp {
     private void keyFirst() {
         Session.call(r -> {
             String key = r.text().trim();
+            if (missing(r)) return;
             if (!r.ok() || key.length() != 20) {
                 shell.toast(T.t("Não foi possível criar a chave"));
                 return;
@@ -575,6 +592,7 @@ public final class BackupApp extends ShellApp {
             page.title(T.t("Abrindo o backup…"), null);
             page.body(Ui.status(c, R.drawable.ic_lock, T.t("Conferindo a chave…"), T.t("Isso leva alguns segundos.")));
             Session.call(r -> {
+                if (missing(r)) return;
                 if (r.status == 2 || r.status == 3) {
                     shell.dialog(T.t("Chave incorreta ou arquivo danificado"), T.t("Nada foi alterado. Confira a chave e tente de novo."), null)
                             .button(T.t("Tentar de novo"), Ui.SUGGESTED, () -> askKey(file)).button(T.t("Fechar"), Ui.FLAT, null);
