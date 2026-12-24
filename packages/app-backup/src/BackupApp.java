@@ -251,11 +251,19 @@ public final class BackupApp extends ShellApp {
                 failed(f.length > 2 ? f[2] : T.t("Não foi possível procurar"));
                 return;
             }
+            // what has nothing to copy is left out of the list; the order: Gallery, Files, Véu, the other apps by name, the system
+            found.removeIf(x -> x.files == 0 && !x.id.equals("sistema"));
+            found.sort((a, b) -> rank(a.id) != rank(b.id) ? Integer.compare(rank(a.id), rank(b.id)) : name(a.id).compareToIgnoreCase(name(b.id)));
+            for (Item x : found) if (x.files == 0) off.add(x.id);
             items = found;
             totalFiles = num(f[1]);
             totalBytes = f.length > 2 ? num(f[2]) : 0;
             then.run();
         }, "scan", account);
+    }
+
+    private static int rank(String id) {
+        return id.equals("galeria") ? 0 : id.equals("arquivos") ? 1 : id.equals(BROWSER) ? 2 : id.equals("sistema") ? 4 : 3;
     }
 
     private static long total(List<Item> l) {
