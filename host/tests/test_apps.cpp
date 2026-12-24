@@ -1294,8 +1294,11 @@ int main(int argc, char **argv) {
         check(wait(std::string("action") + '\0' + "-1" + '\0' + "close " + std::to_string(first)), "closing all tabs closes this one too");
     }
     call({"win_close", std::to_string(win)});
-    usleep(300000);
-    call({"ps"});
+    for (int i = 0; i < 50; i++) {  // a busy machine may take a moment to end it
+        usleep(100000);
+        call({"ps"});
+        if (!has("sxweb")) break;
+    }
     check(!has("sxweb"), "closing the Véu window ends the tab's process");
     {
         // an anonymous tab: dark bars, Tor only and no history
