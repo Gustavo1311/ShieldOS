@@ -164,7 +164,13 @@ public final class BackupApp extends ShellApp {
         };
         Session.call(r -> {
             if (admin) shell.admin(why, false, input, started, argv);
-            else Session.call(started, "run", input, argv);
+            else {
+                Object[] call = new Object[argv.length + 2];  // one by one: an array inside the varargs would be one argument
+                call[0] = "run";
+                call[1] = input;
+                System.arraycopy(argv, 0, call, 2, argv.length);
+                Session.call(started, call);
+            }
         }, "run", "", "mkdir", "-p", "--", shell.home() + "/.cache");
     }
 
@@ -205,7 +211,7 @@ public final class BackupApp extends ShellApp {
         page.onBack = null;
         page.title(T.t("Shield Backup"), null);
         page.body(Ui.page(c, Ui.status(c, R.drawable.ic_update, T.t("Reinicie para terminar a atualização"),
-                        T.t("O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.") + "\n\n(" + r.status + ": " + r.text().trim() + ")"),
+                        T.t("O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.")),
                 Ui.button(c, T.t("Reiniciar agora"), Ui.SUGGESTED, v -> shell.platform.power(2)),
                 Ui.button(c, T.t("Voltar"), Ui.FLAT, v -> home())));
         return true;
