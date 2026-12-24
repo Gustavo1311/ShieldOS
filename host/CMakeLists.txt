@@ -64,7 +64,7 @@ target_link_libraries(test_apps shieldos shield_toolcore Threads::Threads)
 
 # the browser engine (userland/web) on its own: HTML, CSS, layout, images, HTTP and JavaScript
 add_executable(test_web tests/test_web.cpp ${WEB_ENGINE})
-target_link_libraries(test_web shieldos Threads::Threads)
+target_link_libraries(test_web shieldos Threads::Threads ${CMAKE_DL_LIBS})
 # what breaks the scripts of a real site (CI, informational): js_report https://www.instagram.com/
 add_executable(js_report tools/js_report.cpp ${WEB_ENGINE})
 target_include_directories(js_report PRIVATE ${SHIELD_CPP}/userland)

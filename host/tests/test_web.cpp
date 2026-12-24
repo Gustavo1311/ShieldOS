@@ -9,6 +9,10 @@
 #include "web/text.h"
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -62,6 +66,45 @@ static void styled(Document &d, float width = 400) {
 }
 
 // ---------------- HTML ----------------
+
+// ---------------- a crash says where it was ----------------
+
+static const char *stage = "start";
+
+// on a crash (also of a stack that ran out): the part of the test, then the calls, with names and lines from the
+// debug information (this is for the CI: a test that only says "SegFault" is hard to fix)
+static void crashed(int sig) {
+    void *pc[64];
+    int n = backtrace(pc, 64);
+    fprintf(stderr, "\n*** test_web: signal %d during %s\n", sig, stage);
+    backtrace_symbols_fd(pc, n, 2);
+    std::string cmd = "addr2line -f -C -i -p -e /proc/" + std::to_string(getpid()) + "/exe";
+    for (int i = 0; i < n; i++) {
+        Dl_info d;
+        char a[32];
+        if (dladdr(pc[i], &d) && d.dli_fbase) {
+            snprintf(a, sizeof a, " 0x%lx", (unsigned long)((char *)pc[i] - (char *)d.dli_fbase) - (i ? 1 : 0));
+            cmd += a;
+        }
+    }
+    cmd += " 1>&2";
+    if (system(cmd.c_str()) != 0) fprintf(stderr, "(addr2line did not run)\n");
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void on_crash() {
+    static char alt[256 * 1024];
+    stack_t st = {};
+    st.ss_sp = alt;
+    st.ss_size = sizeof alt;
+    sigaltstack(&st, nullptr);
+    struct sigaction sa = {};
+    sa.sa_handler = crashed;
+    sa.sa_flags = SA_ONSTACK;
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
+    setvbuf(stdout, nullptr, _IOLBF, 0);  // what was checked before a crash is not lost in a buffer
+}
 
 static void test_html() {
     auto d = parse_html("<title>T&eacute;st</title><p>one<p>two &amp; three<table><tr><td>a<td>b</table><ul><li>x<li>y</ul>"
@@ -751,12 +794,19 @@ static void test_js_binary() {
 }
 
 static void test_js() {
+    stage = "js open";
     test_js_open();
+    stage = "js binary";
     test_js_binary();
+    stage = "js generators";
     test_js_generators();
+    stage = "js coroutines";
     test_js_coroutines();
+    stage = "js restricted";
     test_js_restricted();
+    stage = "js full";
     test_js_full();
+    stage = "js language";
     std::string o = run_js("", R"(
         var log = console.log;
         log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);
@@ -870,12 +920,19 @@ static void test_fuzz() {
 }
 
 int main(int argc, char **argv) {
+    on_crash();
+    stage = "html";
     test_html();
+    stage = "css and layout";
     test_css_layout();
+    stage = "images";
     if (argc > 1) test_images(argv[1]);
+    stage = "urls and cookies";
     test_urls_cookies();
+    stage = "http";
     test_http();
     test_js();
+    stage = "fuzz";
     test_fuzz();
     printf("web: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
