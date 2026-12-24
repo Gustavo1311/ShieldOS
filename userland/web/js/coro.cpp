@@ -133,7 +133,17 @@ namespace web {
 namespace js {
 
 bool coro_supported() {
-#ifdef VEU_CORO
+#if defined(VEU_CORO) && defined(__x86_64__)
+    // A shadow stack (Intel CET, Linux 6.6 and later) keeps its own copy of every return address: the "ret" of
+    // veu_coro_switch into another stack would not match it and the process would be stopped. With one on, the
+    // bodies run the old way. rdsspq leaves 0 when there is none (on older processors it is a no-op).
+    static const bool shadow = [] {
+        unsigned long long ssp = 0;
+        asm volatile(".byte 0xf3, 0x48, 0x0f, 0x1e, 0xc8" : "+a"(ssp));  // rdsspq %rax
+        return ssp != 0;
+    }();
+    return !shadow;
+#elif defined(VEU_CORO)
     return true;
 #else
     return false;
