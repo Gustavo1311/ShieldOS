@@ -15,6 +15,8 @@
 // path, mode, date, size, bytes). The key is not tied to this phone: the backup opens on another one.
 #include "ulib.h"
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -33,6 +35,17 @@ const uint32_t MIN_ITERATIONS = 200000;
 const char *const SYSTEM_FILES[] = {"locale", "privacy.conf"};
 // Véu: lists that are added to what is there when put back (nothing of the phone is lost)
 const char *const MERGED[] = {"favoritos", "historico", "atalhos"};
+
+// a line for the app that reads it (Shield Backup), not for people: never translated
+void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void say(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int len = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (len > 0) u::write_str(1, std::string(buf, std::min<size_t>((size_t)len, sizeof buf - 1)));
+}
 
 void put_le(std::string &s, uint64_t v, int n) {
     for (int i = 0; i < n; i++) s += (char)((v >> (8 * i)) & 0xff);
@@ -278,7 +291,7 @@ void walk(const std::string &root, const std::string &rel, const std::set<std::s
             walk(root, r, skip, out, item, seen, progress);
         } else if (st.type == KT_REG) {
             out.push_back({item, r, full, 'f', st.mode, st.mtime, st.size});
-            if (progress && ++seen % 100 == 0) u::out("procurando\t%ld\n", seen);
+            if (progress && ++seen % 100 == 0) say("procurando\t%ld\n", seen);
         }
     }
 }
@@ -323,7 +336,7 @@ std::vector<FileRef> files_of(const Item &it, long &seen, bool progress) {
 }
 
 int fail(const std::string &code, const std::string &why, int status) {
-    u::out("erro\t%s\t%s\n", code.c_str(), why.c_str());
+    say("erro\t%s\t%s\n", code.c_str(), why.c_str());
     return status;
 }
 
@@ -343,8 +356,14 @@ bool chosen(const std::map<std::string, std::vector<std::string>> &sel, const Fi
     auto it = sel.find(f.item);
     if (it == sel.end()) return false;
     if (it->second.empty()) return true;  // the whole item
-    for (auto &p : it->second)
+    for (auto &p : it->second) {
+        // "bloqueio-*": every file whose path starts so
+        if (!p.empty() && p.back() == '*') {
+            if (u::starts_with(f.rel, p.substr(0, p.size() - 1))) return true;
+            continue;
+        }
         if (f.rel == p || u::starts_with(f.rel, p + "/") || u::starts_with(p, f.rel + "/")) return true;  // inside it, or a folder on the way
+    }
     return false;
 }
 
@@ -357,9 +376,9 @@ int cmd_scan(const std::string &account) {
             if (f.type == 'f') x.files++, x.bytes += f.size;
         total_files += x.files;
         total_bytes += x.bytes;
-        u::out("item\t%s\t%llu\t%llu\t%s\n", x.id.c_str(), (unsigned long long)x.files, (unsigned long long)x.bytes, x.root.c_str());
+        say("item\t%s\t%llu\t%llu\t%s\n", x.id.c_str(), (unsigned long long)x.files, (unsigned long long)x.bytes, x.root.c_str());
     }
-    u::out("total\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_bytes);
+    say("total\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_bytes);
     return 0;
 }
 
@@ -398,8 +417,8 @@ int cmd_create(const std::string &account, const std::string &out) {
     if (!s.open(part, key)) return fail("gravar", u::strerr(s.fd), 1);
     secure_zero(&key[0], key.size());
     // the list of items first
-    std::string man = u::fmt("conta\t%s\ndata\t%lld\n", account.c_str(), (long long)time(nullptr));
-    for (auto &x : items) man += u::fmt("item\t%s\t%llu\t%llu\t%s\n", x.id.c_str(), (unsigned long long)x.files, (unsigned long long)x.bytes, x.root.c_str());
+    std::string man = "conta\t" + account + "\ndata\t" + std::to_string((long long)time(nullptr)) + "\n";
+    for (auto &x : items) man += "item\t" + x.id + "\t" + std::to_string((unsigned long long)x.files) + "\t" + std::to_string((unsigned long long)x.bytes) + "\t" + x.root + "\n";
     s.put("SBKM", 4);
     std::string len;
     put_le(len, man.size(), 4);
@@ -413,7 +432,7 @@ int cmd_create(const std::string &account, const std::string &out) {
             sys_unlink(cancel.c_str());
             s.finish();
             sys_unlink(part.c_str());
-            u::out("cancelado\n");
+            say("cancelado\n");
             return 4;
         }
         std::string e(1, f.type);
@@ -432,7 +451,7 @@ int cmd_create(const std::string &account, const std::string &out) {
         if (fd < 0) {  // gone or not readable since the list was made: written empty, and said so
             put_le(e, 0, 8);
             s.put(e);
-            u::out("aviso\t%s\t%s\n", f.full.c_str(), u::strerr(fd).c_str());
+            say("aviso\t%s\t%s\n", f.full.c_str(), u::strerr(fd).c_str());
             continue;
         }
         put_le(e, f.size, 8);
@@ -458,7 +477,7 @@ int cmd_create(const std::string &account, const std::string &out) {
         long long now = (long long)time(nullptr);
         if (now != last_report || done_files == total_files) {
             last_report = now;
-            u::out("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)done_files, (unsigned long long)total_files, (unsigned long long)done_bytes,
+            say("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)done_files, (unsigned long long)total_files, (unsigned long long)done_bytes,
                    (unsigned long long)total_bytes);
         }
     }
@@ -474,9 +493,9 @@ int cmd_create(const std::string &account, const std::string &out) {
     }
     kstat_t st;
     sys_stat(out.c_str(), &st);
-    u::out("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_files, (unsigned long long)total_bytes,
+    say("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_files, (unsigned long long)total_bytes,
            (unsigned long long)total_bytes);
-    u::out("ok\t%s\t%llu\n", out.c_str(), (unsigned long long)st.size);
+    say("ok\t%s\t%llu\n", out.c_str(), (unsigned long long)st.size);
     return 0;
 }
 
@@ -524,7 +543,7 @@ int cmd_info(const std::string &file) {
     o.close();
     if (r) return r;
     u::write_str(1, man);
-    u::out("ok\n");
+    say("ok\n");
     return 0;
 }
 
@@ -585,7 +604,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
                 }
                 left -= k;
             }
-            if (++n % 200 == 0) u::out("conferindo\t%llu\n", (unsigned long long)n);
+            if (++n % 200 == 0) say("conferindo\t%llu\n", (unsigned long long)n);
         }
         // a last read: the end of the file must be the last block
         while (o.more()) {
@@ -659,7 +678,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
             }
             if (!written || sys_rename(tmp.c_str(), path.c_str()) < 0) {
                 sys_unlink(tmp.c_str());
-                u::out("aviso\t%s\n", path.c_str());
+                say("aviso\t%s\n", path.c_str());
                 continue;
             }
         } else {
@@ -680,7 +699,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
         }
         if (u::write_file(tmp, data, false, e.mode & 0777) < 0 || sys_rename(tmp.c_str(), path.c_str()) < 0) {
             sys_unlink(tmp.c_str());
-            u::out("aviso\t%s\n", path.c_str());
+            say("aviso\t%s\n", path.c_str());
             continue;
         }
         }
@@ -689,12 +708,12 @@ int cmd_restore(const std::string &file, const std::string &account) {
         long long now = (long long)time(nullptr);
         if (now != last_report) {
             last_report = now;
-            u::out("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
+            say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
         }
     }
     o.close();
-    u::out("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
-    u::out("ok\t%llu\n", (unsigned long long)done);
+    say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
+    say("ok\t%llu\n", (unsigned long long)done);
     return 0;
 }
 
@@ -709,6 +728,11 @@ int background(int argc, char **argv) {
     if (sys_pipe(p) < 0) return fail("fundo", "pipe", 1);
     int out = sys_open(log.c_str(), K_O_WRONLY | K_O_CREAT | K_O_TRUNC, 0600);
     if (out < 0) return fail("fundo", u::strerr(out), 1);
+    if (u::is_root()) {  // run with the password of an administrator: the app that asked reads the log
+        std::string dir = log.substr(0, log.rfind('/') == std::string::npos ? 0 : log.rfind('/'));
+        kstat_t st;
+        if (!dir.empty() && sys_stat(dir.c_str(), &st) == 0) sys_chown(log.c_str(), (int)st.uid, (int)st.gid);
+    }
     int pid = u::spawn(args, -1, p[0], out, out, 0);
     sys_close(p[0]);
     sys_close(out);
@@ -719,7 +743,7 @@ int background(int argc, char **argv) {
     write_all(p[1], input.data(), input.size());
     secure_zero(&input[0], input.size());
     sys_close(p[1]);
-    u::out("fundo\t%d\n", pid);
+    say("fundo\t%d\n", pid);
     return 0;
 }
 
@@ -733,7 +757,7 @@ int cmd_backup(int argc, char **argv) {
         u::read_fd_all(0, k);
         k = k.substr(0, k.find('\n'));
         bool ok = key_ok(k);
-        u::out("%s\n", ok ? "ok" : "erro");
+        say(ok ? "ok\n" : "erro\n");
         return ok ? 0 : 1;
     }
     if (op == "key") {

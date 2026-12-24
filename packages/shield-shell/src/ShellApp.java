@@ -35,6 +35,21 @@ public abstract class ShellApp {
 
     public abstract void start();
 
+    /** What an app asks of another when it opens it to choose files (Shield Backup: what goes into a backup): the
+     * full paths chosen before, and where the new choice goes. The app that chooses shows "Usar" with how many were
+     * chosen, and goes back to the one that asked. */
+    public static final class Pick {
+        public final java.util.Set<String> chosen;
+        public final String title;
+        public final java.util.function.Consumer<java.util.List<String>> done;
+
+        public Pick(java.util.Collection<String> chosen, String title, java.util.function.Consumer<java.util.List<String>> done) {
+            this.chosen = new java.util.LinkedHashSet<>(chosen);
+            this.title = title;
+            this.done = done;
+        }
+    }
+
     /** Outside request, for example a file to open. */
     public void open(Object arg) {}
     public void resumed() {}

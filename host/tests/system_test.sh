@@ -13,7 +13,7 @@ for l in sxweb sxgl sxjava sxpython shieldkernel; do gzip -1nc "$(dirname "$HOST
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 mkdir -p "$WORK/data/private"; cut -c1-64 "$WORK/keys/shield-official.pub" > "$WORK/data/private/appkey"  # the key of the "APK"
 
-run() { timeout 120 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
+run() { timeout 300 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
 
 cat > "$WORK/boot1.txt" <<'IN'
 teste

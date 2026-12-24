@@ -3,6 +3,7 @@ package com.shield.app.ui.apps;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -46,8 +47,13 @@ public final class FilesApp extends ShellApp {
 
     // what a program asked when it opened this app: "only:<folder>" shows that folder alone (its files and Nova
     // pasta), "pick:<folder>" lets the person choose a folder, answered in ~/.cache/pasta-escolhida
-    private static final int ONLY = 1, PICK = 2;
+    private static final int ONLY = 1, PICK = 2, CHOOSE = 3;
     private int mode;
+    // CHOOSE: another app asked for files and folders (Shield Backup); the full paths chosen, in any folder
+    private ShellApp.Pick asked;
+    private final Set<String> chosen = new LinkedHashSet<>();
+    // the folders of the home that are not "files" for a backup (the Gallery, the backups, the open Vault)
+    private static final List<String> NOT_FILES = Arrays.asList("Midia", "Backup", "Vault");
 
     public FilesApp(Shell s) { super(s); }
 
@@ -131,6 +137,15 @@ public final class FilesApp extends ShellApp {
 
     @Override
     public void open(Object arg) {
+        if (arg instanceof ShellApp.Pick) {
+            asked = (ShellApp.Pick) arg;
+            chosen.clear();
+            chosen.addAll(asked.chosen);
+            opening = true;
+            mode = CHOOSE;
+            place(shell.home());
+            return;
+        }
         String a = String.valueOf(arg);
         opening = true;
         mode = a.startsWith("only:") ? ONLY : a.startsWith("pick:") ? PICK : 0;
@@ -345,6 +360,7 @@ public final class FilesApp extends ShellApp {
         String n = d.equals("/") ? T.t("Sistema") : d.equals(shell.home()) ? T.t("Pasta pessoal") : name(d);
         for (int i = 0; i < MAIN.length; i++) if (d.equals(shell.home() + "/" + MAIN[i])) n = mainLabel(i);
         if (mode == PICK) list.title(tr("Pasta de download", "Download folder"), d.equals(shell.home()) ? n : d.substring(shell.home().length() + 1));
+        else if (mode == CHOOSE) list.title(asked.title, d.equals(shell.home()) ? n : d.substring(shell.home().length() + 1));
         else list.title(n, d);
         Session.call(r -> {
             if (!d.equals(dir)) return;
@@ -356,6 +372,7 @@ public final class FilesApp extends ShellApp {
             rows.removeIf(x -> x[0].startsWith("."));
             // only folders can be chosen; the Vault keeps nothing while it is closed
             if (mode == PICK) rows.removeIf(x -> !x[1].equals("d") || d.equals(shell.home()) && x[0].equals("Vault"));
+            if (mode == CHOOSE && d.equals(shell.home())) rows.removeIf(x -> NOT_FILES.contains(x[0]));
             rows.sort((a, b) -> a[1].equals("d") != b[1].equals("d") ? (a[1].equals("d") ? -1 : 1) : a[0].compareToIgnoreCase(b[0]));
             fill();
         }, "ls", d);
@@ -375,6 +392,10 @@ public final class FilesApp extends ShellApp {
         } else {
             Ui.Group g = new Ui.Group(c, null, null);
             for (String[] x : rows) {
+                if (mode == CHOOSE) {
+                    g.add(chooseRow(x));
+                    continue;
+                }
                 boolean d = x[1].equals("d"), sel = picked.contains(x[0]);
                 String when = DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(Long.parseLong(x[3]) * 1000));
                 View end = mode == PICK ? null : picked.isEmpty() ? Ui.iconButton(c, R.drawable.ic_more, T.t("Opções de %s", x[0]), Theme.dim(), v -> itemMenu(x))
@@ -398,9 +419,68 @@ public final class FilesApp extends ShellApp {
         }
         col.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         if (mode == PICK) col.addView(chooseBar());
+        else if (mode == CHOOSE) col.addView(chosenBar());
         else if (!picked.isEmpty()) col.addView(selectionBar());
         else if (!clip.isEmpty()) col.addView(pasteBar());
         list.body(col);
+    }
+
+    // ---------- choosing files for another app (CHOOSE) ----------
+
+    /** Chosen itself, or inside a chosen folder. */
+    private boolean isChosen(String path) {
+        for (String p = path; p.length() > shell.home().length(); p = parent(p)) if (chosen.contains(p)) return true;
+        return false;
+    }
+
+    /** A row: a folder opens with a tap and is chosen with the mark at its end (or a long touch); a file is chosen
+     * with a tap. */
+    private View chooseRow(String[] x) {
+        boolean d = x[1].equals("d");
+        String path = child(x[0]);
+        boolean on = isChosen(path);
+        String when = DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(Long.parseLong(x[3]) * 1000));
+        Runnable flip = () -> {
+            if (chosen.remove(path)) {
+                fill();
+                return;
+            }
+            if (isChosen(path)) {  // inside a folder already chosen: it goes with it
+                shell.toast(T.t("Já entra com a pasta escolhida"));
+                return;
+            }
+            chosen.removeIf(p -> p.startsWith(path + "/"));  // a folder takes the place of what was chosen inside it
+            chosen.add(path);
+            fill();
+        };
+        ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
+        mark.setContentDescription(on ? T.t("Tirar do backup: %s", x[0]) : T.t("Pôr no backup: %s", x[0]));
+        mark.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        mark.setOnClickListener(v -> flip.run());
+        View row = Ui.row(c, iconOf(x), x[0], d ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, mark, v -> {
+            if (d) go(path);
+            else flip.run();
+        });
+        row.setOnLongClickListener(v -> {
+            flip.run();
+            return true;
+        });
+        return row;
+    }
+
+    private View chosenBar() {
+        LinearLayout b = bar(chosen.isEmpty() ? T.t("Nada escolhido: entra tudo") : T.t("%s escolhidos", chosen.size()));
+        TextView use = Ui.button(c, T.t("Usar no backup"), Ui.SUGGESTED, v -> {
+            ShellApp.Pick p = asked;
+            List<String> out = new ArrayList<>(chosen);
+            asked = null;
+            mode = 0;
+            dir = base;
+            shell.back();
+            if (p != null) p.done.accept(out);
+        });
+        b.addView(use, new LinearLayout.LayoutParams(-2, -2));
+        return b;
     }
 
     private void toggle(String n) {

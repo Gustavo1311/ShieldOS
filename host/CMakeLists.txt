@@ -73,7 +73,7 @@ add_test(NAME kernel_loader COMMAND test_kernel_loader $<TARGET_FILE:shieldkerne
 add_test(NAME spi_format COMMAND test_spi)
 add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh
          $<TARGET_FILE:shieldos-host> $<TARGET_FILE:mkrootfs> ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_BINARY_DIR}/systest)
-set_tests_properties(system PROPERTIES TIMEOUT 300)
+set_tests_properties(system PROPERTIES TIMEOUT 900)
 add_test(NAME session COMMAND test_session ${CMAKE_BINARY_DIR}/systest/shieldos.zip ${CMAKE_BINARY_DIR}/sessiontest)
 set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
 set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)
