@@ -733,6 +733,14 @@ static void test_js_binary() {
                           "set 0,9,8,0 4 0,1,2,3", "dataview 2.5 64 4", "endian 12 34 4660", "encode 10 195 Uint8Array",
                           "decode héllo € héllo € h\xEF\xBF\xBDi", "fatal TypeError", "random 32 true true", "range RangeError", "json {\"0\":1,\"1\":2}"};
     for (auto w : want) CHECK(has(o, w), (std::string("bytes: ") + w + "\n--- got:\n" + o).c_str());
+    // a / after the } of a block starts a regular expression; after the } of an object it divides; escaped names
+    o = run_js("", R"(
+        function f(n) { try { n = n + ""; } catch (e) {} /\.(css|js)$/.test(n) && console.log("regex after block", n); }
+        f("a.js");
+        var o = {a: 4}, x = {a: 8}.a / 2; console.log("division after object", x);
+        var \u0061bc = 5; console.log("escaped name", abc);
+    )");
+    for (auto w : {"regex after block a.js", "division after object 4", "escaped name 5"}) CHECK(has(o, w), (std::string("lexer: ") + w + "\n--- got:\n" + o).c_str());
     // a big script (about 5 MB, the size of the bundles of big sites) parses and runs
     std::string big = "var total = 0;\n";
     while (big.size() < 5u << 20) big += "total += (function (a, b) { return a + b * 2; })(1, 2);\n";
