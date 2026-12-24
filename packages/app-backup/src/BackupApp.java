@@ -37,6 +37,7 @@ import java.util.Set;
 public final class BackupApp extends ShellApp {
     private static final String PKG = "app-backup";
     private static final String BROWSER = "app:shield-browser";
+    private static final String BIN = "/bin/backup";  // by its full path: nothing depends on the PATH of the session
 
     /** What there is to copy, as "backup scan" says it. */
     private static final class Item {
@@ -149,7 +150,7 @@ public final class BackupApp extends ShellApp {
         int me = ++job;
         String log = shell.home() + "/.cache/backup-" + me + ".log";
         String[] argv = new String[args.length + 3];
-        argv[0] = "backup";
+        argv[0] = BIN;
         argv[1] = "--fundo";
         argv[2] = log;
         System.arraycopy(args, 0, argv, 3, args.length);
@@ -204,7 +205,7 @@ public final class BackupApp extends ShellApp {
         page.onBack = null;
         page.title(T.t("Shield Backup"), null);
         page.body(Ui.page(c, Ui.status(c, R.drawable.ic_update, T.t("Reinicie para terminar a atualização"),
-                        T.t("O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.")),
+                        T.t("O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.") + "\n\n(" + r.status + ": " + r.text().trim() + ")"),
                 Ui.button(c, T.t("Reiniciar agora"), Ui.SUGGESTED, v -> shell.platform.power(2)),
                 Ui.button(c, T.t("Voltar"), Ui.FLAT, v -> home())));
         return true;
@@ -456,7 +457,7 @@ public final class BackupApp extends ShellApp {
                 return;
             }
             showKey(key);
-        }, "run", "", "backup", "key");
+        }, "run", "", BIN, "key");
     }
 
     private void showKey(String key) {
@@ -604,7 +605,7 @@ public final class BackupApp extends ShellApp {
                     return;
                 }
                 contents(file, k, r.text());
-            }, "run", k + "\n", "backup", "info", file);
+            }, "run", k + "\n", BIN, "info", file);
         });
     }
 

@@ -733,7 +733,7 @@ int background(int argc, char **argv) {
         kstat_t st;
         if (!dir.empty() && sys_stat(dir.c_str(), &st) == 0) sys_chown(log.c_str(), (int)st.uid, (int)st.gid);
     }
-    int pid = u::spawn(args, -1, p[0], out, out, 0);
+    int pid = u::spawn(args, -1, p[0], out, out, 0, "/bin/backup");
     sys_close(p[0]);
     sys_close(out);
     if (pid < 0) {
