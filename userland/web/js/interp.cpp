@@ -2296,6 +2296,8 @@ void Engine::mark(Obj *o) {
         if (x->bound_this.obj()) todo.push_back(x->bound_this.o);
         for (auto &v : x->bound_args)
             if (v.obj()) todo.push_back(v.o);
+        for (auto &v : x->keep)
+            if (v.obj()) todo.push_back(v.o);
         if (x->target) todo.push_back(x->target);
         if (x->home) todo.push_back(x->home);
         if (x->getter) todo.push_back(x->getter);

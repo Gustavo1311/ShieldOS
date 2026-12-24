@@ -2015,6 +2015,8 @@ void Engine::setup_builtins() {
                     (*settle)(E2, p, false, arg(a, 0));
                     return Value();
                 });
+                res->keep.push_back(Value(p));
+                rej->keep.push_back(Value(p));
                 try {
                     E.call(then, v, {Value(res), Value(rej)});
                 } catch (Thrown &t) {
@@ -2044,6 +2046,8 @@ void Engine::setup_builtins() {
             (*settle)(E2, p, false, arg(x, 0));
             return Value();
         });
+        res->keep.push_back(Value(p));
+        rej->keep.push_back(Value(p));
         if (a.empty() || !E.callable(a[0])) E.throw_error("TypeError", "Promise resolver is not a function");
         try {
             E.call(a[0], Value(), {Value(res), Value(rej)});
@@ -2070,6 +2074,7 @@ void Engine::setup_builtins() {
             }
             return Value();
         });
+        cb->keep = {Value(child), on_ok, on_err};
         Value cbs = s.o->props["__cbs"];
         if (cbs.obj()) cbs.o->arr.push_back(Value(cb));
         if (E.to_number(s.o->props["__state"]) != 0) (*run_callbacks)(E, s.o);
@@ -2082,6 +2087,7 @@ void Engine::setup_builtins() {
             if (E2.callable(f)) E2.call(f, Value(), {});
             return arg(x, 0);
         });
+        both->keep.push_back(f);
         return E.call(E.get(s, "then"), s, {Value(both), Value(both)});
     });
     fn(PromiseC, "resolve", 1, [new_promise, settle](Engine &E, Value, std::vector<Value> &a) -> Value {

@@ -75,6 +75,9 @@ struct Obj {
     Value bound_this;  // arrow functions keep the "this" of where they were made; bound functions too
     bool has_bound = false;
     std::vector<Value> bound_args;
+    // native functions: the objects their C++ code holds (a promise its resolve settles): the garbage collector
+    // cannot see inside a C++ closure, so they are kept alive through here
+    std::vector<Value> keep;
     Obj *target = nullptr;      // bound functions: the original; classes: the parent class
     Obj *home = nullptr;        // methods: the object they belong to (for super)
     const Ast *fields = nullptr; // classes: the class body (instance fields)

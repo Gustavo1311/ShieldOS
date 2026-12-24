@@ -535,6 +535,7 @@ void setup_binary(Engine &E) {
     // TextEncoder and TextDecoder: UTF-8 (the strings of this engine already are)
     Obj *enc_proto = E.make(Kind::Plain, E.object_proto);
     Obj *EncC = E.make_function("TextEncoder", [enc_proto](Engine &E2, Value, std::vector<Value> &) -> Value { return Value(E2.make(Kind::Plain, enc_proto)); });
+    EncC->keep.push_back(Value(enc_proto));
     E.define(EncC, "prototype", Value(enc_proto));
     E.define(enc_proto, "constructor", Value(EncC));
     E.define(enc_proto, "encoding", Value("utf-8"));
@@ -575,6 +576,7 @@ void setup_binary(Engine &E) {
         E2.define(d, "fatal", Value(arg(a, 1).obj() && E2.truthy(E2.get(arg(a, 1), "fatal"))));
         return Value(d);
     });
+    DecC->keep.push_back(Value(dec_proto));
     E.define(DecC, "prototype", Value(dec_proto));
     E.define(dec_proto, "constructor", Value(DecC));
     E.define(E.global, "TextDecoder", Value(DecC));

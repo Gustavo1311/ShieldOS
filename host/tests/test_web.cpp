@@ -733,14 +733,19 @@ static void test_js_coroutines() {
         var g = keep(); g.next();
         var resolveLater; var p = new Promise(r => resolveLater = r);
         (async () => { const obj = { v: "alive" }; const arr = [obj]; const got = await p; console.log("after gc", arr[0].v, got.w); })();
+        // promises no script holds any more: only the C++ of a resolve and of a then still points at them
+        var later = [];
+        (async () => { const got = await new Promise(r => later.push(r)); return "dropped " + got; })().then(v => console.log("chain", v));
+        new Promise(r => later.push(r)).finally(() => console.log("finally after gc"));
     )", "t.js");
     for (int i = 0; i < 3; i++) {
         e.run("for (let i = 0; i < 2000; i++) ({ junk: [i] });", "junk.js");
         e.collect();
     }
-    e.run("console.log('gen after gc', g.next().value); g.next(); resolveLater({ w: 'sent' });", "t2.js");
+    e.run("console.log('gen after gc', g.next().value); g.next(); resolveLater({ w: 'sent' }); later[0]('ok'); later[1]();", "t2.js");
     e.run_timers(e.now() + 1000);
     CHECK(has(out, "gen after gc kept3") && has(out, "after gc alive sent"), (std::string("values held by stopped bodies survive the collector\n") + out).c_str());
+    CHECK(has(out, "chain dropped ok") && has(out, "finally after gc"), (std::string("promises only a resolve points at survive the collector\n") + out).c_str());
     CHECK(e.coroutines() == 0, "finished bodies free their stacks");
 }
 
