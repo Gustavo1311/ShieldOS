@@ -56,3 +56,23 @@ jobs:
           name: js-report
           path: js-report
           if-no-files-found: ignore
+
+      # informational: a picture of what Véu draws for these sites (layout, pictures, fields) and its report
+      - name: Page pictures (DuckDuckGo, Instagram, Facebook)
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p page-shots
+          for site in https://duckduckgo.com/ https://html.duckduckgo.com/html/ https://www.instagram.com/ https://www.facebook.com/; do
+            name=$(echo "$site" | cut -d/ -f3-4 | tr '/' '-' | sed 's/-$//')
+            timeout 400 build/host/page_shot "$site" "page-shots/$name.png" > "page-shots/$name.txt" 2>&1 || true
+            head -12 "page-shots/$name.txt"
+          done
+
+      - name: Keep the page pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-shots
+          path: page-shots
+          if-no-files-found: ignore

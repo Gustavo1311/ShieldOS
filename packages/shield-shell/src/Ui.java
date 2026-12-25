@@ -20,6 +20,7 @@ import android.view.ViewOutlineProvider;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -50,6 +51,30 @@ public final class Ui {
 
     public static Drawable press(Drawable base, float radiusDp, int on) {
         return new RippleDrawable(ColorStateList.valueOf(Color.argb(50, Color.red(on), Color.green(on), Color.blue(on))), base, round(Color.WHITE, radiusDp));
+    }
+
+    /** A square check box: empty with a gray border, or blue with a white check; "part": light blue, it comes
+     * with something chosen around it. */
+    public static FrameLayout checkBox(Context c, boolean on, boolean part) {
+        FrameLayout f = new FrameLayout(c);
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(5));
+        if (on) g.setColor(Theme.accent);
+        else if (part) g.setColor((Theme.accent & 0xFFFFFF) | 0x66000000);
+        else g.setStroke(dp(2), Theme.dim());
+        f.setBackground(g);
+        if (on || part) f.addView(icon(c, com.shield.app.R.drawable.ic_check, 0xFFFFFFFF, 16), new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        f.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        return f;
+    }
+
+    /** The frame of something chosen: a blue border with round corners (on), or a thin gray one. */
+    public static GradientDrawable chosenFrame(boolean on, float radiusDp, int strokeDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(radiusDp));
+        g.setColor(on ? (Theme.accent & 0xFFFFFF) | 0x14000000 : 0);
+        g.setStroke(dp(on ? strokeDp : 1), on ? Theme.accent : Theme.line());
+        return g;
     }
 
     public static TextView text(Context c, String s, float sp, int color) {

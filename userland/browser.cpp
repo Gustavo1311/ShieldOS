@@ -11,6 +11,7 @@
 #include "web/js/js.h"
 #include "web/layout.h"
 #include "web/net.h"
+#include "web/svg.h"
 #include "web/text.h"
 
 #include <algorithm>
@@ -194,8 +195,25 @@ std::string esc(const std::string &s) {
 
 // ---------------- a page ----------------
 
+// url(...) of the backgrounds of a style sheet, made absolute from where the sheet came
+static void absolutize(Sheet &sh, const Url &base) {
+    for (auto &r : sh.rules)
+        for (auto &d : r.decls) {
+            if (d.prop.compare(0, 10, "background") != 0 || d.value.find("url(") == std::string::npos) continue;
+            size_t a = d.value.find("url(");
+            size_t b = d.value.find(')', a);
+            if (b == std::string::npos) continue;
+            std::string in = trim(d.value.substr(a + 4, b - a - 4));
+            if (in.size() >= 2 && (in[0] == '"' || in[0] == '\'') && in.back() == in[0]) in = in.substr(1, in.size() - 2);
+            if (u::starts_with(lower(in), "data:")) continue;
+            Url abs = parse_url(in, &base);
+            if (abs.valid) d.value = d.value.substr(0, a) + "url(\"" + abs.str() + "\")" + d.value.substr(b + 1);
+        }
+}
+
 struct Picture {
     bool loaded = false, failed = false, sent = false;
+    bool source = false;        // only painted into backgrounds: the window never gets it
     int id = -1, w = 0, h = 0;  // natural size
     Image img;                  // scaled for the screen
 };
@@ -210,6 +228,10 @@ struct Page {
     std::string raw;  // the bytes, for -s
     std::vector<std::string> blocked;  // what was not loaded: trackers, frames, media
     std::map<Node *, std::string> image_src;
+    std::map<Node *, std::string> bg_src;     // background-image of each element, absolute
+    std::map<std::string, Node *> ids;        // id -> element, for <use href="#..."> of inline drawings
+    bool ids_ready = false;
+    size_t bg_bytes = 0;                      // backgrounds painted to the size of their boxes
     std::map<std::string, Picture> pictures;  // by address
     std::unique_ptr<js::Engine> js;
     std::vector<std::string> console;
@@ -231,7 +253,9 @@ public:
     std::unique_ptr<HttpClient> http;
     Blocklist block;
     Metrics metrics;
-    bool direct = false, tor_failed = false, all_js = false, images_all = false;
+    bool direct = false, tor_failed = false, all_js = false, images_all = true;
+    // a computer of development (host/tools/page_shot) brings the pages by another way: nothing else uses it
+    std::function<Response(const Url &, bool top, const std::string &method, const std::string &body, const std::string &ctype)> transport;
     bool js_restricted = false;  // JavaScript com restrição: see start_scripts
     bool https_only = false;     // Modo somente HTTPS: a site without HTTPS does not open, not even after asking
     std::string download_dir;    // Pasta de download (empty: ~/Download)
@@ -360,6 +384,7 @@ public:
 
     // ----- fetching -----
     Response get(const Url &u, bool top, const std::string &method = "GET", const std::string &body = "", const std::string &ctype = "") {
+        if (transport && u.scheme != "data") return transport(u, top, method, body, ctype);
         Response r;
         if (u.scheme == "data") {
             std::string mime;
@@ -512,8 +537,8 @@ public:
             Picture p;
             if (decode_image(r.body, p.img)) {
                 p.loaded = true;
-                p.w = p.img.w;
-                p.h = p.img.h;
+                p.w = (int)std::lround(p.img.w / p.img.density);
+                p.h = (int)std::lround(p.img.h / p.img.density);
                 p.id = next_image++;
                 p.img = downscale(p.img, (int)(width * 2), 4096);
                 next.pictures[next.url] = std::move(p);
@@ -535,6 +560,13 @@ public:
         page = std::move(next);
         start_scripts();
         relayout();
+        if (std::string plain = noscript_fallback(); !plain.empty() && fallbacks < 2) {
+            // the scripts made nothing to see and the page itself points to its version without scripts: that one
+            fallbacks++;
+            bool ok = load(plain, "GET", "", false);
+            fallbacks--;
+            return ok;
+        }
         scroll_to_fragment();
         if (images_all && !page.image_src.empty()) {  // Carregar imagens sempre
             load_all_images();
@@ -542,6 +574,49 @@ public:
         }
         if (on_visit) on_visit(page);
         return true;
+    }
+
+    int fallbacks = 0;
+    // <noscript><meta http-equiv="refresh" content="0; url=..."> of a page whose scripts left it empty: that address
+    std::string noscript_fallback() {
+        if (!page.scripts || !page.doc) return "";
+        std::string target;
+        walk(page.doc->root, [&](Node *n) {
+            if (!target.empty()) return false;
+            if (!n->is("noscript")) return true;
+            std::string inner = n->text_content();  // its content may be kept as text by the parser
+            std::unique_ptr<Document> frag;
+            if (!inner.empty() && inner.find("<meta") != std::string::npos) frag = parse_html(inner);
+            auto look = [&](Node *root) {
+                walk(root, [&](Node *m) {
+                    if (target.empty() && m->is("meta") && lower(m->get("http-equiv")) == "refresh") {
+                        std::string c = m->get("content");
+                        size_t at = lower(c).find("url=");
+                        if (at != std::string::npos) {
+                            std::string u = trim(c.substr(at + 4));
+                            while (!u.empty() && (u[0] == '"' || u[0] == '\'')) u.erase(0, 1);
+                            while (!u.empty() && (u.back() == '"' || u.back() == '\'')) u.pop_back();
+                            target = u;
+                        }
+                    }
+                    return target.empty();
+                });
+            };
+            look(n);
+            if (frag) look(frag->root);
+            return false;
+        });
+        if (target.empty()) return "";
+        Url t = parse_url(target, &page.u);
+        if (!t.valid || !t.http() || t.str() == page.u.str()) return "";
+        // only when the page shows (almost) nothing
+        size_t texts = 0, pictures = 0;
+        for (const Op &o : page.lay.ops) {
+            if (o.kind == Op::Text) texts += o.text.size();
+            if (o.kind == Op::Image || o.kind == Op::Field) pictures++;
+        }
+        if (texts > 40 || pictures > 1) return "";
+        return t.str();
     }
 
     void show_html(Page &next, const std::string &html) {
@@ -552,6 +627,60 @@ public:
         build(next);
         page = std::move(next);
         relayout();
+    }
+
+    // the address of the picture of an <img>: the best of its srcset (and of the <source> of its <picture>) for the
+    // width of the screen in device pixels, then src; data-src and data-srcset of pages that load pictures late
+    std::string image_address(Node *n) const {
+        float want = std::max(320.f, width * 2.5f);  // the phone draws about 2.5 device pixels per CSS pixel
+        auto best = [&](const std::string &set) -> std::string {
+            std::string pick, biggest;
+            float pick_v = 1e9f, big_v = -1;
+            for (auto &part : u::split(set, ',', false)) {
+                std::string t = trim(part);
+                if (t.empty()) continue;
+                size_t sp = t.find_first_of(" \t\n");
+                std::string url = sp == std::string::npos ? t : t.substr(0, sp), d = sp == std::string::npos ? "" : trim(t.substr(sp));
+                float v = 1;
+                if (!d.empty()) {
+                    v = (float)atof(d.c_str());
+                    if (d.back() == 'x') v *= width;  // 2x: twice the width of the page
+                    if (v <= 0) v = width;
+                } else v = width;
+                if (v >= want && v < pick_v) pick = url, pick_v = v;
+                if (v > big_v) biggest = url, big_v = v;
+            }
+            return pick.empty() ? biggest : pick;
+        };
+        auto usable = [](const std::string &type) {
+            std::string t = lower(type);
+            return t.empty() || t == "image/png" || t == "image/jpeg" || t == "image/jpg" || t == "image/gif" || t == "image/webp" || t == "image/svg+xml";
+        };
+        if (n->parent && n->parent->is("picture"))
+            for (Node *c : n->parent->kids) {
+                if (c == n) break;
+                if (!c->is("source") || !usable(c->get("type"))) continue;
+                std::string m = lower(c->get("media"));
+                if (!m.empty()) {
+                    MediaEnv env;
+                    env.width = width;
+                    if (parse_css("@media " + m + "{a{color:red}}", env).rules.empty()) continue;
+                }
+                std::string set = c->has("srcset") ? c->get("srcset") : c->get("data-srcset");
+                std::string got = best(set);
+                if (!got.empty()) return got;
+            }
+        std::string src = n->get("src");
+        bool placeholder = src.empty() || u::starts_with(lower(src), "data:image/gif") || (u::starts_with(lower(src), "data:image/svg") && src.size() < 300);
+        std::string set = n->get("srcset");
+        if (set.empty() && placeholder) set = n->get("data-srcset");
+        std::string got = best(set);
+        if (!got.empty()) return got;
+        if (placeholder) {
+            for (const char *k : {"data-src", "data-lazy-src", "data-original"})
+                if (!n->get(k).empty()) return n->get(k);
+        }
+        return src;
     }
 
     // styles and what the page refers to
@@ -577,10 +706,11 @@ public:
                                          env));
         std::vector<Node *> styles;
         walk(d.root, [&](Node *n) {
+            if (p.scripts && n->is("noscript")) return false;  // with scripts its styles are not for this page (body{display:none}...)
             if (n->is("style") || (n->is("link") && lower(n->get("rel")).find("stylesheet") != std::string::npos && lower(n->get("rel")).find("alternate") == std::string::npos))
                 styles.push_back(n);
             if (n->is("img") || (n->is("input") && lower(n->get("type")) == "image")) {
-                Url iu = parse_url(n->get("src"), &base);
+                Url iu = parse_url(n->is("img") ? image_address(n) : n->get("src"), &base);
                 if (iu.valid) {
                     p.image_src[n] = iu.str();
                     if (!p.u.host.empty() && should_block(iu.host, iu.site(), p)) p.blocked.push_back(u::tr("rastreador: ") + iu.str());
@@ -601,6 +731,7 @@ public:
                 if (!media.empty() && media.find("screen") == std::string::npos && media.find("all") == std::string::npos) continue;
                 std::vector<std::string> imports;
                 p.sheets.push_back(parse_css(n->text_content(), env, &imports));
+                absolutize(p.sheets.back(), base);
                 for (auto &im : imports) fetch_sheet(p, parse_url(im, &base), env, fetched, 1);
                 continue;
             }
@@ -611,6 +742,23 @@ public:
         std::vector<const Sheet *> sp;
         for (auto &s : p.sheets) sp.push_back(&s);
         apply_styles(d, sp, env);
+        collect_backgrounds(p);
+    }
+
+    // the elements with a picture in the background (and that are shown), with its address
+    void collect_backgrounds(Page &p) {
+        p.bg_src.clear();
+        if (!p.doc) return;
+        walk(p.doc->root, [&](Node *n) {
+            if (n->type != NodeType::Element || !n->style) return true;
+            if (n->style->display == Display::None) return false;
+            if (n->style->bg_image.empty() || p.bg_src.size() >= 400) return true;
+            Url iu = parse_url(n->style->bg_image, &p.u);
+            if (!iu.valid || !(iu.http() || iu.scheme == "data" || iu.scheme == "file")) return true;
+            if (iu.http() && !p.u.host.empty() && should_block(iu.host, iu.site(), p)) return true;
+            p.bg_src[n] = iu.str();
+            return true;
+        });
     }
 
     void fetch_sheet(Page &p, const Url &u, const MediaEnv &env, int &fetched, int depth) {
@@ -625,12 +773,14 @@ public:
         if (!r.error.empty() || r.status != 200 || r.body.size() > MAX_SHEET) return;
         std::vector<std::string> imports;
         p.sheets.push_back(parse_css(to_utf8(r.body, "utf-8"), env, &imports));
+        absolutize(p.sheets.back(), u);
         for (auto &im : imports) fetch_sheet(p, parse_url(im, &u), env, fetched, depth + 1);
     }
 
     // ----- images -----
     ImageInfo info(Node *n) {
         ImageInfo i;
+        if (n->is("svg")) return inline_svg(n);
         auto s = page.image_src.find(n);
         if (s == page.image_src.end()) return i;
         auto p = page.pictures.find(s->second);
@@ -642,12 +792,73 @@ public:
         return i;
     }
 
+    // an <svg> written in the page: drawn at the size CSS gives it (or its own), sharper than that
+    ImageInfo inline_svg(Node *n) {
+        ImageInfo none;
+        if (!n->style || page.bg_bytes > (64u << 20)) return none;
+        const ComputedStyle &st = *n->style;
+        float w, h;
+        svg_size(n, w, h);
+        float cw = !st.width.autom && st.width.pct == 0 ? st.width.px : -1, ch = !st.height.autom && st.height.pct == 0 ? st.height.px : -1;
+        if (w <= 0 || h <= 0) {  // no size of its own: the viewBox gives the proportion, 24px the size of an icon
+            float vw, vh;
+            Node tmp;
+            tmp.set("viewbox", n->get("viewbox"));
+            svg_size(&tmp, vw, vh);
+            w = vw > 0 ? vw : 24, h = vh > 0 ? vh : 24;
+        }
+        if (cw > 0 && ch > 0) w = cw, h = ch;
+        else if (cw > 0) h = h * cw / w, w = cw;
+        else if (ch > 0) w = w * ch / h, h = ch;
+        if (w < 1 || h < 1 || w > 4096 || h > 4096) return none;
+        float scale = std::min(2.5f, 1024 / std::max(w, h));
+        int W = std::max(1, (int)std::lround(w * scale)), H = std::max(1, (int)std::lround(h * scale));
+        char key[96];
+        snprintf(key, sizeof key, "svg\x1f%p %d %d %08x", (void *)n, W, H, (unsigned)st.color);
+        auto have = page.pictures.find(key);
+        if (have == page.pictures.end()) {
+            if (!page.ids_ready) {
+                page.ids.clear();
+                walk(page.doc->root, [&](Node *k) {
+                    if (k->type == NodeType::Element && k->has("id")) page.ids.emplace(k->get("id"), k);
+                    return true;
+                });
+                page.ids_ready = true;
+            }
+            Picture pic;
+            auto find = [this](const std::string &id) -> const Node * {
+                auto f = page.ids.find(id);
+                return f == page.ids.end() ? nullptr : f->second;
+            };
+            if (render_svg(n, W, H, pic.img, st.color, find)) {
+                bool any = false;
+                for (size_t k = 3; k < pic.img.rgba.size() && !any; k += 4) any = pic.img.rgba[k] != 0;
+                pic.loaded = any;
+                pic.failed = !any;
+                pic.w = (int)std::lround(w), pic.h = (int)std::lround(h);
+                if (any) pic.id = next_image++;
+                page.bg_bytes += pic.img.rgba.size();
+                if (!any) pic.img.rgba.clear();
+            } else pic.failed = true;
+            have = page.pictures.emplace(key, std::move(pic)).first;
+        }
+        if (!have->second.loaded) return none;
+        none.loaded = true;
+        none.width = have->second.w, none.height = have->second.h;
+        none.id = have->second.id;
+        return none;
+    }
+
     bool load_image(Node *n) {
         auto s = page.image_src.find(n);
         if (s == page.image_src.end()) return false;
-        Picture &pic = page.pictures[s->second];
+        return load_picture(s->second);
+    }
+
+    bool load_picture(const std::string &src) {
+        Picture &pic = page.pictures[src];
         if (pic.loaded || pic.failed) return pic.loaded;
-        Url u = parse_url(s->second);
+        Url u = parse_url(src);
         if (should_block(u.host, u.site(), page)) {
             pic.failed = true;  // a tracker stays blocked even when tapped
             notice = u::tr("Esta imagem vem de um rastreador e continua bloqueada.");
@@ -664,23 +875,104 @@ public:
             return false;
         }
         pic.loaded = true;
-        pic.w = pic.img.w;
-        pic.h = pic.img.h;
+        pic.w = (int)std::lround(pic.img.w / pic.img.density);  // the CSS size (an SVG is drawn sharper)
+        pic.h = (int)std::lround(pic.img.h / pic.img.density);
         pic.id = next_image++;
         pic.img = downscale(pic.img, (int)(width * 2), 4096);
         return true;
     }
 
+    // every picture of the page, in the order of the page (the top first), each address once
     void load_all_images() {
-        std::set<std::string> done;
-        for (auto &kv : page.image_src) {
-            if (done.count(kv.second)) continue;
-            done.insert(kv.second);
+        std::vector<std::string> order;  // <img> and backgrounds, as they come in the page
+        std::set<std::string> seen, of_img;
+        walk(page.doc->root, [&](Node *n) {
+            auto i = page.image_src.find(n);
+            if (i != page.image_src.end()) {
+                of_img.insert(i->second);
+                if (seen.insert(i->second).second) order.push_back(i->second);
+            }
+            auto b = page.bg_src.find(n);
+            if (b != page.bg_src.end() && seen.insert(b->second).second) order.push_back(b->second);
+            return true;
+        });
+        for (size_t k = 0; k < order.size(); k++) {
             if (cancelled && cancelled()) break;
-            load_pct = std::max(load_pct, (int)(75 + 25 * (done.size() - 1) / page.image_src.size()));  // the pictures: 75 to 100%
-            if (progress) progress(u::fmt(u::tr("Carregando imagens... %zu de %zu"), done.size(), page.image_src.size()));
-            load_image(kv.first);
+            load_pct = std::max(load_pct, (int)(75 + 25 * k / order.size()));  // the pictures: 75 to 100%
+            if (progress) progress(u::fmt(u::tr("Carregando imagens... %zu de %zu"), k + 1, order.size()));
+            if (load_picture(order[k]) && !of_img.count(order[k])) page.pictures[order[k]].source = true;
         }
+    }
+
+    // the background of a box, painted to its size (CSS pixels) from its picture: where it goes, its size and repeat
+    ImageInfo background(Node *n, float bw, float bh) {
+        ImageInfo none;
+        auto s = page.bg_src.find(n);
+        if (s == page.bg_src.end() || !n->style) return none;
+        auto it = page.pictures.find(s->second);
+        if (it == page.pictures.end() || !it->second.loaded) return none;
+        const Picture &src = it->second;
+        const ComputedStyle &st = *n->style;
+        float nw = (float)std::max(1, src.w), nh = (float)std::max(1, src.h), tw = nw, th = nh;
+        if (st.bg_size == 1 || st.bg_size == 2) {
+            float k = st.bg_size == 1 ? std::max(bw / nw, bh / nh) : std::min(bw / nw, bh / nh);
+            tw = nw * k, th = nh * k;
+        } else if (st.bg_size == 3) {
+            tw = st.bg_w.autom ? -1 : st.bg_w.of(bw);
+            th = st.bg_h.autom ? -1 : st.bg_h.of(bh);
+            if (tw < 0 && th < 0) tw = nw, th = nh;
+            else if (tw < 0) tw = th * nw / nh;
+            else if (th < 0) th = tw * nh / nw;
+        }
+        if (tw < 0.5f || th < 0.5f || bw < 1 || bh < 1) return none;
+        float px = st.bg_pos[0].px + st.bg_pos[0].pct * (bw - tw) / 100, py = st.bg_pos[1].px + st.bg_pos[1].pct * (bh - th) / 100;
+        float scale = std::min(2.5f, std::sqrt(1.2e6f / (bw * bh)));  // what the window takes in one go
+        int W = std::max(1, (int)std::lround(bw * scale)), H = std::max(1, (int)std::lround(bh * scale));
+        char key[200];
+        snprintf(key, sizeof key, "\x1f%d %d %.2f %.2f %.2f %.2f %d%d", W, H, tw, th, px, py, (int)st.bg_rx, (int)st.bg_ry);
+        std::string k = s->second + key;
+        auto have = page.pictures.find(k);
+        if (have == page.pictures.end()) {
+            if (page.bg_bytes > (64u << 20)) return none;  // enough for one page
+            const Image &im = src.img;
+            if (im.w <= 0 || im.h <= 0) return none;
+            Picture out;
+            out.img.w = W, out.img.h = H;
+            out.img.rgba.assign((size_t)W * H * 4, 0);
+            bool any = false;
+            std::vector<int> col((size_t)W, -1);
+            for (int x = 0; x < W; x++) {
+                float u = (x + 0.5f) / scale - px;
+                if (st.bg_rx) u = std::fmod(u, tw), u = u < 0 ? u + tw : u;
+                else if (u < 0 || u >= tw) continue;
+                col[(size_t)x] = std::min(im.w - 1, (int)(u / tw * im.w));
+            }
+            for (int y = 0; y < H; y++) {
+                float v = (y + 0.5f) / scale - py;
+                if (st.bg_ry) v = std::fmod(v, th), v = v < 0 ? v + th : v;
+                else if (v < 0 || v >= th) continue;
+                int sy = std::min(im.h - 1, (int)(v / th * im.h));
+                const uint8_t *row = &im.rgba[(size_t)sy * im.w * 4];
+                uint8_t *dst = &out.img.rgba[(size_t)y * W * 4];
+                for (int x = 0; x < W; x++)
+                    if (col[(size_t)x] >= 0) {
+                        memcpy(dst + x * 4, row + col[(size_t)x] * 4, 4);
+                        any |= row[col[(size_t)x] * 4 + 3] != 0;
+                    }
+            }
+            out.loaded = any;
+            out.failed = !any;  // nothing of the picture falls in the box
+            out.w = W, out.h = H;
+            if (any) out.id = next_image++;
+            page.bg_bytes += out.img.rgba.size();
+            if (!any) out.img.rgba.clear();
+            have = page.pictures.emplace(k, std::move(out)).first;
+        }
+        if (!have->second.loaded) return none;
+        none.loaded = true;
+        none.width = have->second.w, none.height = have->second.h;
+        none.id = have->second.id;
+        return none;
     }
 
     // ----- scripts -----
@@ -802,8 +1094,10 @@ public:
                 code = to_utf8(r.body, "utf-8");
                 name = su.str();
             } else code = n->text_content();
+            page.js->current_script = module ? nullptr : n;  // document.currentScript (null in modules, like the standard)
             if (module) page.js->run_module(code, name == "inline" ? page.u.str(false) : name, page.js->make());
             else page.js->run(code, name);
+            page.js->current_script = nullptr;
             page.js->collect();
         }
         page.js->dispatch(page.doc->root, "DOMContentLoaded");
@@ -887,12 +1181,16 @@ public:
             if (n->is("style") && n->js_id && extra.size() < 20) extra.push_back(parse_css(n->text_content(), env));
             return true;
         });
-        for (auto &s : extra) sp.push_back(&s);
+        for (auto &s : extra) {
+            absolutize(s, page.u);
+            sp.push_back(&s);
+        }
         apply_styles(*page.doc, sp, env);
+        collect_backgrounds(page);
         // images added by scripts
         walk(page.doc->root, [&](Node *n) {
             if (n->is("img") && !page.image_src.count(n)) {
-                Url iu = parse_url(n->get("src"), &page.u);
+                Url iu = parse_url(image_address(n), &page.u);
                 if (iu.valid) page.image_src[n] = iu.str();
             }
             return true;
@@ -906,7 +1204,9 @@ public:
         LayoutConfig c;
         c.width = width;
         c.metrics = &metrics;
+        page.ids_ready = false;  // scripts may have changed the ids
         c.image = [this](Node *n) { return info(n); };
+        c.background = [this](Node *n, float w, float h) { return background(n, w, h); };
         c.image_label = u::tr("Imagem (toque para carregar)");
         c.frame_label = u::tr("Bloqueado: %s");
         page.lay = layout(*page.doc, c);
@@ -1677,7 +1977,8 @@ struct Window {
     std::vector<std::string> down_files;           // the files of Download on the screen, in order
     std::vector<std::string> down_torrents;        // the torrents of Download on the screen, in order (their ids)
     std::map<std::string, int> torrent_pid;        // torrents running, started by this window
-    bool ask_torrent = false;                      // Ativar torrent: the warning first
+    bool ask_torrent = false;                      // the first torrent: the warning first
+    std::string pending_torrent;                   // what opens after the warning
     std::string magnet_input;                      // Abrir magnet, in Ajustes > Torrent
     int64_t torrent_drawn = 0;
     std::vector<std::string> perm_sites;           // the sites of Permissões de sites on the screen, in order
@@ -2523,7 +2824,7 @@ struct Window {
             }
             card(u::tr("Páginas"));
             el("switch", ID_SET_DESKTOP, u::tr("Abrir páginas no modo desktop"), on(flag("desktop_padrao"), ICON_DESKTOP));
-            el("switch", ID_SET_IMAGES, u::tr("Carregar imagens sempre"), on(b.images_all, ICON_IMAGE));
+            el("switch", ID_SET_IMAGES, u::tr("Carregar imagens"), on(b.images_all, ICON_IMAGE));
             card_end();
             return o;
         }
@@ -2630,18 +2931,14 @@ struct Window {
             el("text", -1, u::fmt(u::tr("Os arquivos vão para %s."), home_path(b.downloads()).c_str()), "");
             return o;
         }
-        if (screen == "set-torrent") {  // always direct, never through Tor: on only after the warning
+        if (screen == "set-torrent") {  // always on and always direct, never through Tor: the first one asks first
             heading(el, u::tr("Torrent"));
             if (ask_torrent) {
-                el("dialog", ID_TORRENT_WARN, u::tr("Os outros participantes do torrent veem o seu IP: ele é sempre direto, sem o Tor. Ativar?"),
-                   std::string(u::tr("Ativar")) + "\t" + u::tr("Cancelar"));
+                el("dialog", ID_TORRENT_WARN, u::tr("Os outros participantes do torrent veem o seu IP: ele é sempre direto, sem o Tor. Continuar?"),
+                   std::string(u::tr("Continuar")) + "\t" + u::tr("Cancelar"));
                 ask_torrent = false;
             }
-            card(u::tr("Torrent"));
-            el("switch", ID_SET_TORRENT, u::tr("Ativar torrent"), on(flag("torrent"), ICON_BRIDGE));
-            card_end();
             el("text", -1, u::tr("O torrent é sempre direto, sem o Tor: os outros participantes veem o seu IP."), "");
-            if (!flag("torrent")) return o;
             std::string down = speed_limit(setting("torrent_down", "0")), up = speed_limit(setting("torrent_up", "0")), most = setting("torrent_conexoes", "30");
             card(u::tr("Velocidade"));
             el("item", ID_TORRENT_DOWN, u::fmt(u::tr("Limite de download: %s"), down.c_str()), icon(ICON_DOWNLOAD));
@@ -2896,7 +3193,7 @@ struct Window {
         size_t budget = 6u << 20;
         for (auto &kv : b.page.pictures) {
             Picture &p = kv.second;
-            if (!p.loaded || acked.count(p.id) || budget < p.img.rgba.size()) continue;
+            if (!p.loaded || p.source || acked.count(p.id) || budget < p.img.rgba.size()) continue;
             budget -= p.img.rgba.size();
             std::string raw(p.img.rgba.begin(), p.img.rgba.end());
             el("pageimg", p.id, std::to_string(p.img.w) + "x" + std::to_string(p.img.h), base64_encode(raw));
@@ -3069,7 +3366,7 @@ struct Window {
         b.save_direct = flag("salvar_direto");
         b.block_tabs = flag("bloquear_abas", true);
         b.show_defaults = flag("atalhos_padrao", true);
-        b.images_all = flag("imagens");
+        b.images_all = flag("imagens", true);  // on unless turned off: the pictures come by themselves
         std::string js = js_mode();
         b.all_js = !js.empty();
         b.js_restricted = js == "restrito";
@@ -3395,13 +3692,6 @@ struct Window {
                 return true;
             }
             case ID_SET_CLEAR_EXIT: set_setting("apagar_ao_sair", one); return true;
-            case ID_SET_TORRENT:
-                if (v) ask_torrent = true;  // on only after the warning
-                else {
-                    set_setting("torrent", "0");
-                    for (auto it = torrent_pid.begin(); it != torrent_pid.end();) stop_torrent((it++)->first);
-                }
-                return true;
             case ID_SET_TORRENT_SHARE: set_setting("torrent_enviar", one); return true;
             case ID_SET_TORRENT_DHT: set_setting("torrent_dht", one); return true;
             case ID_SET_BLOCK:
@@ -3599,17 +3889,21 @@ struct Window {
         if (pid < 0) b.notice = u::fmt(u::tr("Não foi possível iniciar o torrent: %s"), u::strerr(pid).c_str());
         else torrent_pid[id] = pid;
     }
+    // the warning about the IP was seen (or the torrent was turned on before it was always on)
+    bool torrent_warned() const { return flag("torrent_avisado") || flag("torrent"); }
     // a magnet link or a .torrent: downloaded to the Pasta de download, shown in Download
     void start_torrent(const std::string &source) {
         if (b.anon) {
             b.notice = u::tr("O torrent não abre no modo anônimo: ele é sempre direto, sem o Tor.");
             return;
         }
-        if (!flag("torrent")) {
-            b.notice = u::tr("Ative o torrent em Ajustes > Torrent.");
+        if (!torrent_warned()) {  // the first torrent: the warning about the IP, once
+            pending_torrent = source;
+            ask_torrent = true;
             open_screen("set-torrent");
             return;
         }
+        if (source.empty()) return;
         auto rows = store.read("torrents");
         for (auto &r : rows)
             if (r.size() >= 3 && r[1] == source) {
@@ -3638,10 +3932,9 @@ struct Window {
             if (i >= down_torrents.size()) return true;
             std::string tid = down_torrents[i];
             if (torrent_running(tid)) stop_torrent(tid);
-            else if (!flag("torrent")) start_torrent("");
             else
                 for (auto &r : store.read("torrents"))
-                    if (r.size() >= 2 && r[0] == tid) run_torrent(tid, r[1]);
+                    if (r.size() >= 2 && r[0] == tid) start_torrent(r[1]);  // the warning first, the first time
             return true;
         }
         if (id >= ID_DOWN_FILE && id < ID_DOWN_FILE + 300) {  // a .torrent downloaded: a tap opens it
@@ -3948,7 +4241,12 @@ struct Window {
                 continue;
             }
             if (kind == "dialog" && id == ID_TORRENT_WARN) {
-                if (val == "0") set_setting("torrent", "1");
+                std::string src = pending_torrent;
+                pending_torrent.clear();
+                if (val == "0") {
+                    set_setting("torrent_avisado", "1");
+                    if (!src.empty()) start_torrent(src);
+                }
                 post();
                 continue;
             }

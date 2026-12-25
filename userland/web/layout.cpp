@@ -85,9 +85,30 @@ bool Metrics::load(const std::string &text) {
 
 // ---------------- helpers ----------------
 
+// the checkbox (or radio) of the <label> around n, when it is checked and not shown itself
+static bool hidden_check_on(const Node *n) {
+    const Node *label = n->parent;
+    for (int k = 0; label && k < 3 && !label->is("label"); k++) label = label->parent;
+    if (!label || !label->is("label")) return false;
+    const Node *box = nullptr;
+    std::function<void(const Node *)> find = [&](const Node *x) {
+        for (const Node *c : x->kids) {
+            if (box) return;
+            if (c->is("input")) {
+                std::string t;
+                for (char ch : c->get("type")) t += (char)tolower((unsigned char)ch);
+                if (t == "checkbox" || t == "radio") box = c;
+            } else find(c);
+        }
+    };
+    find(label);
+    if (!box || !box->checked) return false;
+    return !box->style || box->style->display == Display::None || box->style->hidden;
+}
+
 bool is_atomic(const Node *n) {
     if (n->type != NodeType::Element) return false;
-    static const char *tags[] = {"img", "input", "select", "textarea", "button", "iframe", "video", "audio", "embed", "object", "canvas", "meter", "progress", "frame"};
+    static const char *tags[] = {"img", "svg", "input", "select", "textarea", "button", "iframe", "video", "audio", "embed", "object", "canvas", "meter", "progress", "frame"};
     for (auto t : tags)
         if (n->tag == t) return true;
     return n->style && n->style->display == Display::InlineBlock;
@@ -280,6 +301,26 @@ private:
                 continue;
             }
             flush();
+            if (is_atomic(k) && k->tag != "button" && k->style->display != Display::Table) {
+                // a field, picture or drawing made a block: itself, alone on its line (centered by auto margins)
+                float ox = 0, w2 = cw;
+                if (k->style->margin[3].autom && k->style->margin[1].autom) {
+                    Piece p;
+                    measuring++;
+                    atomic(k, cw, p);
+                    measuring--;
+                    if (p.aw > 0 && p.aw < cw) ox = (cw - p.aw) / 2, w2 = p.aw;
+                }
+                run.push_back(k);
+                float h = inline_run(run, n, cx + ox, cursor + prev_mb, w2);
+                run.clear();
+                if (h > 0) {
+                    cursor += prev_mb + h;
+                    prev_mb = 0;
+                    first = false;
+                }
+                continue;
+            }
             const ComputedStyle &s = *k->style;
             float mt = s.margin[0].of(cw), mb = s.margin[2].of(cw);
             float gap = first ? mt : (mt >= 0 && prev_mb >= 0 ? std::max(mt, prev_mb) : mt + prev_mb);
@@ -345,6 +386,13 @@ private:
             r.bg = (int)out->size();
             rect(bx, y, w, 0, s.background);
         }
+        int bgimg = -1;  // the picture of the background, over its color, once the height is known
+        if (!s.hidden && !s.bg_image.empty() && cfg.background && !measuring) {
+            bgimg = (int)out->size();
+            Op o;
+            o.kind = Op::Image;
+            out->push_back(o);
+        }
         float cx = bx + bl + pl, cw = std::max(0.f, w - bl - br - pl - pr), cy = y + bt + pt;
         float content;
         if (s.display == Display::TableRow || s.display == Display::TableGroup) content = flow(n, cx, cy, cw);
@@ -355,6 +403,13 @@ private:
         if (!s.min_height.autom && s.min_height.pct == 0) h = std::max(h, s.min_height.px);
         if (n->tag == "hr" && h < 1 && bt == 0) h = 0;
         r.h = h;
+        if (bgimg >= 0) {
+            float iw = std::max(0.f, w - bl - br), ih = std::max(0.f, h - bt - bb);
+            ImageInfo ii = iw >= 1 && ih >= 1 ? cfg.background(n, iw, ih) : ImageInfo();
+            Op &o = (*out)[(size_t)bgimg];
+            o.x = bx + bl, o.y = y + bt, o.w = iw, o.h = ih;
+            o.id = ii.loaded ? ii.id : -1;
+        }
         if (r.bg >= 0) {
             Op &bg = (*out)[(size_t)r.bg];
             bg.h = h;
@@ -728,8 +783,12 @@ private:
         float avail = std::max(1.f, cw - p.ml - p.mr);
         const std::string &t = n->tag;
         float fs = s.font_size;
-        if (t == "img") {
+        if (t == "img" || t == "svg") {
             ImageInfo info = cfg.image ? cfg.image(n) : ImageInfo();
+            if (t == "svg" && !info.loaded) {  // a drawing that drew nothing takes no room
+                p.aw = p.ah = 0;
+                return;
+            }
             float w = -1, h = -1;
             if (!s.width.autom) w = s.width.of(cw);
             if (!s.height.autom && s.height.pct == 0) h = s.height.px;
@@ -753,6 +812,21 @@ private:
                 o.w = w, o.h = h;
                 o.id = info.id;
                 if (!s.hidden) p.ops.push_back(o);
+                // a picture that is the face of a hidden checkbox (<label><input type=checkbox hidden><img>, like the
+                // challenges of "choose the squares"): when it is checked, a blue frame and a blue check say so
+                if (!s.hidden && hidden_check_on(n)) {
+                    const uint32_t blue = 0xFF1A73E8;
+                    Op f;
+                    f.kind = Op::Rect, f.color = blue;
+                    float b = std::max(3.f, std::min(w, h) * 0.04f);
+                    f.x = 0, f.y = 0, f.w = w, f.h = b, p.ops.push_back(f);
+                    f.y = h - b, p.ops.push_back(f);
+                    f.y = 0, f.w = b, f.h = h, p.ops.push_back(f);
+                    f.x = w - b, p.ops.push_back(f);
+                    float q = std::max(18.f, std::min(w, h) * 0.22f);
+                    f.x = w - q - b - 2, f.y = b + 2, f.w = q, f.h = q, f.radius = 3, p.ops.push_back(f);
+                    text_op(p.ops, f.x + q * 0.18f, f.y + q * 0.8f, "\xE2\x9C\x93", s, q * 0.8f, 0xFFFFFFFF);
+                }
             } else {
                 if ((w >= 0 && w <= 2) || (h >= 0 && h <= 2)) {
                     p.aw = p.ah = 0;
@@ -806,8 +880,19 @@ private:
                 if (!s.width.autom) w = std::min(avail, s.width.of(cw));
                 p.aw = w, p.ah = h;
                 if (s.hidden) return;
+                bool icon = trim(label).empty() && !s.bg_image.empty();  // a button that is only its picture (a magnifier...)
                 uint32_t bg = (s.background >> 24) ? s.background : 0xFFE8EAED;
-                framed(p.ops, w, h, bg, 0xFF8A8F98);
+                if (!icon) framed(p.ops, w, h, bg, 0xFF8A8F98);
+                else if (s.background >> 24) framed(p.ops, w, h, s.background, s.background);
+                if (!s.bg_image.empty() && cfg.background && !measuring) {
+                    ImageInfo bi = cfg.background(n, w, h);
+                    if (bi.loaded) {
+                        Op o;
+                        o.kind = Op::Image;
+                        o.w = w, o.h = h, o.id = bi.id;
+                        p.ops.push_back(o);
+                    }
+                }
                 text_op(p.ops, std::max(4.f, (w - m.width(fit(label, s, fs, w - 8), s.family, s.bold, fs)) / 2), h / 2 + fs * 0.35f, fit(label, s, fs, w - 8), s, fs, s.color);
                 p.hits.push_back(Hit{0, 0, w, h, n});
                 return;

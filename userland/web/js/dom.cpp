@@ -434,6 +434,7 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
         else if (key == "location") out = E.get(Value(E.global), "location");
         else if (key == "defaultView") out = Value(E.global);
         else if (key == "readyState") out = Value("complete");
+        else if (key == "currentScript") out = E.current_script ? E.wrap(E.current_script) : Value::null();
         else if (key == "cookie") out = Value(E.page.cookie_get ? E.page.cookie_get() : "");  // none with JavaScript com restrição
         else if (key == "referrer") out = Value("");
         else if (key == "domain") out = Value(parse_url(E.page.url).host);

@@ -1647,6 +1647,69 @@ Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
     top->function_scope = true;
     setup_builtins();
     setup_dom();
+    // URLSearchParams, written in JavaScript itself (small and rarely hot), and URL.searchParams
+    static const char *extra = R"JS(
+(function (g) {
+  function dec(s) { try { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } catch (e) { return String(s); } }
+  function enc(s) { return encodeURIComponent(String(s)).replace(/%20/g, '+'); }
+  function P(init) {
+    this._l = [];
+    if (init == null) return;
+    if (typeof init === 'object') {
+      if (init instanceof P) { for (var i = 0; i < init._l.length; i++) this._l.push([init._l[i][0], init._l[i][1]]); return; }
+      if (Array.isArray(init)) { for (var j = 0; j < init.length; j++) this._l.push([String(init[j][0]), String(init[j][1])]); return; }
+      for (var k in init) if (Object.prototype.hasOwnProperty.call(init, k)) this._l.push([k, String(init[k])]);
+      return;
+    }
+    var s = String(init);
+    if (s.charAt(0) === '?') s = s.slice(1);
+    var parts = s.split('&');
+    for (var n = 0; n < parts.length; n++) {
+      if (!parts[n]) continue;
+      var eq = parts[n].indexOf('=');
+      this._l.push(eq < 0 ? [dec(parts[n]), ''] : [dec(parts[n].slice(0, eq)), dec(parts[n].slice(eq + 1))]);
+    }
+  }
+  P.prototype.append = function (k, v) { this._l.push([String(k), String(v)]); };
+  P.prototype['delete'] = function (k) { k = String(k); this._l = this._l.filter(function (e) { return e[0] !== k; }); };
+  P.prototype.get = function (k) { k = String(k); for (var i = 0; i < this._l.length; i++) if (this._l[i][0] === k) return this._l[i][1]; return null; };
+  P.prototype.getAll = function (k) { k = String(k); return this._l.filter(function (e) { return e[0] === k; }).map(function (e) { return e[1]; }); };
+  P.prototype.has = function (k) { return this.get(k) !== null; };
+  P.prototype.set = function (k, v) {
+    k = String(k); v = String(v);
+    var done = false, out = [];
+    for (var i = 0; i < this._l.length; i++) {
+      if (this._l[i][0] !== k) out.push(this._l[i]);
+      else if (!done) { out.push([k, v]); done = true; }
+    }
+    if (!done) out.push([k, v]);
+    this._l = out;
+  };
+  P.prototype.sort = function () { this._l.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }); };
+  P.prototype.forEach = function (f, t) { for (var i = 0; i < this._l.length; i++) f.call(t, this._l[i][1], this._l[i][0], this); };
+  P.prototype.toString = function () { return this._l.map(function (e) { return enc(e[0]) + '=' + enc(e[1]); }).join('&'); };
+  function it(list, pick) {
+    var i = 0, o = { next: function () { return i < list.length ? { value: pick(list[i++]), done: false } : { value: undefined, done: true }; } };
+    if (typeof Symbol !== 'undefined' && Symbol.iterator) o[Symbol.iterator] = function () { return this; };
+    return o;
+  }
+  P.prototype.entries = function () { return it(this._l, function (e) { return [e[0], e[1]]; }); };
+  P.prototype.keys = function () { return it(this._l, function (e) { return e[0]; }); };
+  P.prototype.values = function () { return it(this._l, function (e) { return e[1]; }); };
+  if (typeof Symbol !== 'undefined' && Symbol.iterator) P.prototype[Symbol.iterator] = P.prototype.entries;
+  g.URLSearchParams = P;
+  var N = g.URL;
+  if (typeof N === 'function') {
+    var U = function URL(u, b) { var o = b === undefined ? N(u) : N(u, b); o.searchParams = new P(o.search); return o; };
+    for (var k in N) if (Object.prototype.hasOwnProperty.call(N, k)) U[k] = N[k];
+    g.URL = U;
+  }
+})(this);
+)JS";
+    try {
+        run(extra, "veu:urlsearchparams");
+    } catch (...) {
+    }
 }
 
 Engine::~Engine() {

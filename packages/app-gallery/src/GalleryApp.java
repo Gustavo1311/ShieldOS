@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
 import android.system.OsConstants;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -197,16 +198,18 @@ public final class GalleryApp extends ShellApp {
 
     private View albumList() {
         Ui.Group g = new Ui.Group(c, null, null);
+        LinearLayout framed = Ui.column(c);  // choosing: each album in its frame, blue when chosen
         for (Map.Entry<String, List<Item>> e : albums.entrySet()) {
             if (asked != null && !e.getKey().startsWith(base())) continue;  // choosing for a backup: only what is in Mídia
             View end = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
-            if (asked != null) {  // the mark chooses the whole album
-                boolean on = picked.contains(e.getKey());
-                ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
-                mark.setPadding(Theme.dp(10), Theme.dp(10), Theme.dp(10), Theme.dp(10));
-                mark.setContentDescription(on ? T.t("Tirar do backup: %s", label(e.getKey())) : T.t("Pôr no backup: %s", label(e.getKey())));
-                mark.setOnClickListener(v -> toggle(e.getKey()));
-                end = mark;
+            boolean on = asked != null && picked.contains(e.getKey());
+            if (asked != null) {  // the box chooses the whole album
+                FrameLayout hit = new FrameLayout(c);
+                hit.addView(Ui.checkBox(c, on, false), new FrameLayout.LayoutParams(Theme.dp(22), Theme.dp(22), Gravity.CENTER));
+                hit.setContentDescription(on ? T.t("Tirar do backup: %s", label(e.getKey())) : T.t("Pôr no backup: %s", label(e.getKey())));
+                hit.setOnClickListener(v -> toggle(e.getKey()));
+                hit.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(48), Theme.dp(48)));
+                end = hit;
             }
             LinearLayout r = Ui.row(c, 0, label(e.getKey()), count(e.getValue().size()), end, v -> openAlbum(e.getKey()));
             ImageView i = new ImageView(c);
@@ -220,10 +223,15 @@ public final class GalleryApp extends ShellApp {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Theme.dp(64), Theme.dp(64));
             p.setMarginEnd(Theme.dp(14));
             r.addView(i, 0, p);
-            g.add(r);
+            if (asked != null) {
+                r.setBackground(Ui.press(Ui.chosenFrame(on, 12, 2), 12, Theme.fg()));
+                LinearLayout.LayoutParams fp = Ui.wide(0);
+                fp.bottomMargin = Theme.dp(6);
+                framed.addView(r, fp);
+            } else g.add(r);
         }
         if (albums.isEmpty()) return Ui.status(c, R.drawable.ic_folder, T.t("Nenhum álbum"), T.t("Crie um álbum com o botão acima."));
-        return Ui.page(c, g);
+        return Ui.page(c, asked != null ? framed : g);
     }
 
     private void openAlbum(String dir) {
@@ -641,6 +649,7 @@ public final class GalleryApp extends ShellApp {
 
     private final class Cell extends FrameLayout {
         private final ImageView img = new ImageView(GalleryApp.this.c), badge, check;
+        private final View ring = new View(GalleryApp.this.c);  // the blue frame of a photo chosen
 
         Cell() {
             super(GalleryApp.this.c);
@@ -655,8 +664,13 @@ public final class GalleryApp extends ShellApp {
             LayoutParams b = new LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.BOTTOM | Gravity.START);
             b.setMargins(Theme.dp(6), 0, 0, Theme.dp(6));
             addView(badge, b);
+            GradientDrawable frame = new GradientDrawable();
+            frame.setStroke(Theme.dp(3), Theme.accent);
+            frame.setCornerRadius(Theme.dp(4));
+            ring.setBackground(frame);
+            addView(ring, new LayoutParams(-1, -1));
             check = Ui.icon(c, R.drawable.ic_check, Color.WHITE, 26);
-            check.setBackground(Ui.round(Theme.accent, 14));
+            check.setBackground(Ui.round(Theme.accent, 5));
             check.setPadding(Theme.dp(5), Theme.dp(5), Theme.dp(5), Theme.dp(5));
             LayoutParams k = new LayoutParams(Theme.dp(28), Theme.dp(28), Gravity.TOP | Gravity.END);
             k.setMargins(0, Theme.dp(6), Theme.dp(6), 0);
@@ -670,12 +684,16 @@ public final class GalleryApp extends ShellApp {
             setVisibility(i < 0 ? INVISIBLE : VISIBLE);
             if (i < 0) return;
             Item x = items.get(i);
-            boolean on = picked.contains(x.path) || asked != null && picked.contains(x.path.substring(0, Math.max(0, x.path.lastIndexOf('/'))));
+            boolean mine = picked.contains(x.path);
+            boolean on = mine || asked != null && picked.contains(x.path.substring(0, Math.max(0, x.path.lastIndexOf('/'))));
             setContentDescription(x.name);
             Media.thumb(img, x.path, x.size + "." + x.date, Theme.dp(130));
             badge.setVisibility(x.kind == Media.VIDEO ? VISIBLE : GONE);
             check.setVisibility(on ? VISIBLE : GONE);
-            img.setAlpha(on ? 0.6f : 1);
+            // chosen itself: blue frame and box; with its album: a light blue box (it goes with the album)
+            check.setBackground(Ui.round(mine || asked == null ? Theme.accent : (Theme.accent & 0xFFFFFF) | 0x99000000, 5));
+            ring.setVisibility(mine ? VISIBLE : GONE);
+            img.setAlpha(asked == null && on ? 0.6f : 1);
             setOnClickListener(v -> {
                 if (asked == null && picked.isEmpty()) view(items, i);
                 else toggle(x.path);
@@ -709,6 +727,25 @@ public final class GalleryApp extends ShellApp {
         TextView t = Ui.text(c, picked.isEmpty() ? T.t("Nada escolhido: entra tudo") : T.t("%s escolhidos", picked.size()), 14, Theme.fg());
         t.setSingleLine(true);
         b.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        // Selecionar tudo: every album of Mídia (in the list), or the whole album open
+        List<String> here = new ArrayList<>();
+        if (album != null && top() == albumPage) here.add(album);
+        else for (String k : albums.keySet()) if (k.startsWith(base())) here.add(k);
+        if (!here.isEmpty()) {
+            boolean every = picked.containsAll(here);
+            TextView all = Ui.bold(Ui.text(c, every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
+            all.setPadding(Theme.dp(10), Theme.dp(12), Theme.dp(12), Theme.dp(12));
+            all.setBackground(Ui.press(null, 10, Theme.accentText()));
+            all.setOnClickListener(v -> {
+                if (every) picked.removeAll(here);
+                else for (String k : here) {
+                    picked.removeIf(p -> p.startsWith(k + "/"));  // an album takes the place of its photos
+                    picked.add(k);
+                }
+                show();
+            });
+            b.addView(all, new LinearLayout.LayoutParams(-2, -2));
+        }
         b.addView(Ui.button(c, T.t("Usar no backup"), Ui.SUGGESTED, v -> {
             ShellApp.Pick p = asked;
             List<String> out = new ArrayList<>(picked);

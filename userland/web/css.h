@@ -61,6 +61,12 @@ struct ComputedStyle {
     bool positioned_away = false;
     bool floated = false;
     Length radius;  // border-radius: one value for every corner
+    // background-image: the address as written (the browser resolves it), where it goes, its size and repeat
+    std::string bg_image;
+    Length bg_pos[2];                                // x, y: px + % of (box - picture)
+    uint8_t bg_size = 0;                             // 0 auto, 1 cover, 2 contain, 3 the lengths below
+    Length bg_w = Length::Auto(), bg_h = Length::Auto();
+    bool bg_rx = true, bg_ry = true;                 // repeat across, down
 
     float line() const;  // line height in px
 };

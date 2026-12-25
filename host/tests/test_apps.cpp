@@ -637,21 +637,15 @@ int main(int argc, char **argv) {
                       frame.find("filme.mkv\t2 B") == std::string::npos,
                   "Download: a torrent stopped, with how much it has; its file only once it is done");
             event("tap", 9400, "");
-            check(wait("Ative o torrent em Ajustes > Torrent.") && frame.find(std::string("switch") + '\0' + "8522" + '\0' + "Ativar torrent" + '\0' + " ") != std::string::npos &&
-                      frame.find("veem o seu IP") != std::string::npos && frame.find(std::string("item") + '\0' + "8524") == std::string::npos,
-                  "with torrent off, a tap goes to Ajustes > Torrent, which warns that the others see the IP");
-            event("value", 8522, "1");
-            check(wait(std::string("dialog") + '\0' + "8523" + '\0' + "Os outros participantes do torrent veem o seu IP"), "turning it on asks first, with the warning");
+            check(wait(std::string("dialog") + '\0' + "8523" + '\0' + "Os outros participantes do torrent veem o seu IP") &&
+                      frame.find(std::string("switch") + '\0' + "8522") == std::string::npos && frame.find(std::string("item") + '\0' + "8524") != std::string::npos,
+                  "the first torrent: Ajustes > Torrent with the warning about the IP, and no switch (always on)");
             event("dialog", 8523, "1");
             usleep(300000);
-            check(!saved("torrent\t1") && wait(std::string("switch") + '\0' + "8522" + '\0' + "Ativar torrent" + '\0' + " "), "Cancelar: it stays off");
-            event("value", 8522, "1");
-            wait(std::string("dialog") + '\0' + "8523");
-            event("dialog", 8523, "0");
-            check(wait(std::string("item") + '\0' + "8524" + '\0' + "Limite de download: Sem limite") && saved("torrent\t1") &&
+            check(!saved("torrent_avisado\t1") && wait(std::string("item") + '\0' + "8524" + '\0' + "Limite de download: Sem limite") &&
                       frame.find("Enviar enquanto baixa") != std::string::npos && frame.find("Achar participantes sem rastreador (DHT)") != std::string::npos &&
                       frame.find("Máximo de conexões: 30") != std::string::npos,
-                  "Ativar: on, with the limits, the connections, sharing and the DHT");
+                  "Cancelar: nothing starts; the screen has the limits, the connections, sharing and the DHT");
             event("tap", 8524, "");
             check(wait("Limite de download: 256 KB/s") && saved("torrent_down\t256"), "a tap on a limit goes to the next choice");
             event("value", 8528, "0");
@@ -661,7 +655,10 @@ int main(int argc, char **argv) {
             event("back", -1, "");
             check(wait(std::string("entry") + '\0' + "9400"), "back to Download");
             event("tap", 9400, "");
-            check(wait("filme.mkv\tProcurando participantes"), "a tap goes on: the command torrent runs, and Download follows it");
+            check(wait(std::string("dialog") + '\0' + "8523"), "it asks again, while the warning was not accepted");
+            event("dialog", 8523, "0");
+            check(wait("filme.mkv\tProcurando participantes") && saved("torrent_avisado\t1"),
+                  "Continuar: the warning is kept and the torrent goes on (the command torrent runs, and Download follows it)");
             call({"read", "/data/user/ana/shield-browser/torrent-t1"});
             check(out.find("state=metadados") != std::string::npos && out.find("pid=1\n") == std::string::npos, "its state comes from the command");
             event("remove", 9400, "");
@@ -701,7 +698,7 @@ int main(int argc, char **argv) {
             event("tap", 87, "");
             wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
             event("tap", 88, "");
-            check(wait(std::string("switch") + '\0' + "64" + '\0' + "Abrir páginas no modo desktop") && in("switch", "65", "Carregar imagens sempre"), "Geral: desktop and images");
+            check(wait(std::string("switch") + '\0' + "64" + '\0' + "Abrir páginas no modo desktop") && in("switch", "65", "Carregar imagens"), "Geral: desktop and images");
             event("back", -1, "");
             wait(std::string("item") + '\0' + "88" + '\0' + "Geral");
             event("tap", 95, "");

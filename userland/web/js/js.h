@@ -182,6 +182,7 @@ class Engine {
 public:
     explicit Engine(const Page &page, const Limits &limits = Limits());
     ~Engine();
+    Node *current_script = nullptr;  // the <script> running now: document.currentScript
 
     // runs a script; false and the error when it failed (the page goes on either way)
     bool run(const std::string &source, const std::string &name, std::string *error = nullptr);

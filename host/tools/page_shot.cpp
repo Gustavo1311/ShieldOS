@@ -1,0 +1,259 @@
+// page_shot: opens a web page with Véu's own code (browser.cpp: HTML, CSS, JavaScript, images, layout) on a Linux
+// computer and saves a PNG of what Véu would draw, with a report: the size of the page, its text, the pictures that
+// failed and what the scripts broke. Only for the CI (informational), to see sites like DuckDuckGo, Instagram and
+// Facebook as Véu sees them. Everything comes by curl (the host version of Shield OS has no TLS); text is drawn as
+// bars of its color, as wide as it measures.
+//   page_shot https://duckduckgo.com/ out.png [width]
+#include "../../userland/browser.cpp"
+
+#include <zlib.h>
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+
+char g_host_data_dir[4096];  // the host side of Shield OS asks for these (nothing here boots the system)
+int g_host_raw_tty = 0;
+
+namespace {
+
+const char *SHOT_UA = "Mozilla/5.0 (Windows NT 10.0; rv:140.0) Gecko/20100101 Firefox/140.0";  // Véu's
+int shot_requests = 0;
+std::map<std::string, std::string> shot_cookies;  // host -> "a=b; c=d" (enough for a first visit)
+
+std::string shell_quote(const std::string &s) {
+    std::string o = "'";
+    for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    return o + "'";
+}
+
+// one request by curl, redirects followed by curl; the headers of the last answer
+Response by_curl(const Url &u, bool top, const std::string &method, const std::string &body, const std::string &ctype) {
+    Response r;
+    r.url = u;
+    if (u.scheme == "file") {  // a page of this computer, for trying things out
+        std::ifstream f(url_decode(u.path, false), std::ios::binary);
+        if (!f) {
+            r.error = "file";
+            return r;
+        }
+        std::stringstream ss;
+        ss << f.rdbuf();
+        r.body = ss.str();
+        r.status = 200;
+        std::string p = lower(u.path);
+        r.headers.emplace("content-type", u::ends_with(p, ".html") || u::ends_with(p, ".htm") ? "text/html" : u::ends_with(p, ".css") ? "text/css" : "application/octet-stream");
+        return r;
+    }
+    if (++shot_requests > 500 || !u.http()) {
+        r.error = "net";
+        return r;
+    }
+    char hdr[] = "/tmp/page_shot_hXXXXXX", out[] = "/tmp/page_shot_bXXXXXX", jar[] = "/tmp/page_shot_cXXXXXX";
+    int a = mkstemp(hdr), b = mkstemp(out);
+    static std::string jar_path;
+    if (jar_path.empty()) {
+        int c = mkstemp(jar);
+        if (c >= 0) close(c), jar_path = jar;
+    }
+    if (a < 0 || b < 0) {
+        r.error = "net";
+        return r;
+    }
+    close(a), close(b);
+    std::string cmd = "curl -s -L --compressed --max-time 25 --max-filesize 8000000 -A " + shell_quote(SHOT_UA) + " -X " + shell_quote(method) +
+                      " -b " + shell_quote(jar_path) + " -c " + shell_quote(jar_path) + " -D " + shell_quote(hdr) + " -o " + shell_quote(out) +
+                      " -H 'Accept-Language: en-US,en;q=0.5'";
+    if (top)
+        cmd += " -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' -H 'Upgrade-Insecure-Requests: 1' -H 'Sec-Fetch-Dest: document' "
+               "-H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none'";
+    else cmd += " -H 'Accept: */*'";
+    if (!body.empty() || method == "POST") cmd += " --data-binary " + shell_quote(body);
+    if (!ctype.empty()) cmd += " -H " + shell_quote("Content-Type: " + ctype);
+    cmd += " -w '%{http_code} %{url_effective}' " + shell_quote(u.str(false)) + " 2>/dev/null";
+    FILE *p = popen(cmd.c_str(), "r");
+    std::string status;
+    if (p) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, p)) > 0) status.append(buf, n);
+        pclose(p);
+    }
+    auto slurp = [](const char *path) {
+        std::ifstream f(path, std::ios::binary);
+        std::stringstream ss;
+        ss << f.rdbuf();
+        return ss.str();
+    };
+    r.body = slurp(out);
+    std::string headers = slurp(hdr);
+    unlink(hdr), unlink(out);
+    r.status = atoi(status.c_str());
+    size_t sp = status.find(' ');
+    if (sp != std::string::npos) {
+        Url eff = parse_url(status.substr(sp + 1));
+        if (eff.valid) r.url = eff;
+    }
+    if (r.status == 0) {
+        r.error = "net";
+        return r;
+    }
+    // the headers of the last answer (after the redirects)
+    size_t last = headers.rfind("\r\n\r\nHTTP/");
+    if (last != std::string::npos) headers = headers.substr(last + 4);
+    std::istringstream hs(headers);
+    std::string line;
+    while (std::getline(hs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t c = line.find(':');
+        if (c == std::string::npos || line.compare(0, 5, "HTTP/") == 0) continue;
+        r.headers.emplace(lower(trim(line.substr(0, c))), trim(line.substr(c + 1)));
+    }
+    return r;
+}
+
+// ---------- a PNG of the drawing ----------
+
+struct Shot {
+    int w, h;
+    std::vector<uint8_t> px;  // RGB
+    Shot(int ww, int hh) : w(ww), h(hh), px((size_t)ww * hh * 3, 255) {}
+    void blend(int x, int y, uint32_t argb) {
+        if (x < 0 || y < 0 || x >= w || y >= h) return;
+        unsigned a = argb >> 24;
+        if (!a) return;
+        uint8_t *p = &px[((size_t)y * w + x) * 3];
+        uint8_t c[3] = {(uint8_t)(argb >> 16), (uint8_t)(argb >> 8), (uint8_t)argb};
+        for (int k = 0; k < 3; k++) p[k] = (uint8_t)((c[k] * a + p[k] * (255 - a)) / 255);
+    }
+    void rect(float fx, float fy, float fw, float fh, uint32_t argb) {
+        int x0 = std::max(0, (int)std::lround(fx)), y0 = std::max(0, (int)std::lround(fy));
+        int x1 = std::min(w, (int)std::lround(fx + fw)), y1 = std::min(h, (int)std::lround(fy + fh));
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) blend(x, y, argb);
+    }
+    void frame(float x, float y, float fw, float fh, uint32_t argb) {
+        rect(x, y, fw, 1, argb), rect(x, y + fh - 1, fw, 1, argb), rect(x, y, 1, fh, argb), rect(x + fw - 1, y, 1, fh, argb);
+    }
+    void image(float fx, float fy, float fw, float fh, const Image &im) {
+        if (im.w <= 0 || im.h <= 0 || fw < 1 || fh < 1) return;
+        int x0 = std::max(0, (int)std::lround(fx)), y0 = std::max(0, (int)std::lround(fy));
+        int x1 = std::min(w, (int)std::lround(fx + fw)), y1 = std::min(h, (int)std::lround(fy + fh));
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) {
+                int sx = std::min(im.w - 1, (int)((x - fx) / fw * im.w)), sy = std::min(im.h - 1, (int)((y - fy) / fh * im.h));
+                const uint8_t *s = &im.rgba[((size_t)sy * im.w + sx) * 4];
+                blend(x, y, (uint32_t)s[3] << 24 | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2]);
+            }
+    }
+    bool save(const std::string &path) const {
+        auto put32 = [](std::string &s, uint32_t v) {
+            for (int i = 3; i >= 0; i--) s += (char)(v >> (8 * i));
+        };
+        auto chunk = [&](std::string &o, const char *t, const std::string &d) {
+            put32(o, (uint32_t)d.size());
+            std::string c = std::string(t) + d;
+            o += c;
+            put32(o, (uint32_t)crc32(0, (const Bytef *)c.data(), (uInt)c.size()));
+        };
+        std::string raw;
+        for (int y = 0; y < h; y++) {
+            raw += '\0';
+            raw.append((const char *)&px[(size_t)y * w * 3], (size_t)w * 3);
+        }
+        uLongf n = compressBound(raw.size());
+        std::string z(n, '\0');
+        compress2((Bytef *)&z[0], &n, (const Bytef *)raw.data(), raw.size(), 6);
+        z.resize(n);
+        std::string o = "\x89PNG\r\n\x1a\n", ih;
+        put32(ih, (uint32_t)w), put32(ih, (uint32_t)h);
+        ih += std::string("\x08\x02\x00\x00\x00", 5);
+        chunk(o, "IHDR", ih), chunk(o, "IDAT", z), chunk(o, "IEND", "");
+        std::ofstream f(path, std::ios::binary);
+        f << o;
+        return (bool)f;
+    }
+};
+
+int shot(const std::string &address, const std::string &png, int width) {
+    Browser b;
+    b.transport = by_curl;
+    b.direct = true;
+    b.all_js = true;
+    b.images_all = true;
+    b.width = (float)width;
+    bool ok = b.load(address);
+    if (b.page.js) {
+        for (int i = 0; i < 5; i++) b.page.js->run_timers(b.page.js->now() + 1000 * (i + 1));  // a few seconds of timers and answers
+        b.restyle();
+    }
+    printf("Página: %s\n", b.page.url.c_str());
+    if (!ok || !b.page.doc) {
+        printf("não abriu: %s\n%s\n", b.error_title.c_str(), b.error_text.c_str());
+        return 1;
+    }
+    b.load_all_images();
+    b.relayout();
+    const LayoutResult &lay = b.page.lay;
+    int H = std::max(1, std::min(12000, (int)std::ceil(lay.height)));
+    printf("tamanho: %d x %.0f, %zu coisas desenhadas, %zu áreas de toque%s\n", width, lay.height, lay.ops.size(), lay.hits.size(),
+           lay.truncated ? " (cortado)" : "");
+    std::map<int, const Picture *> by_id;
+    int loaded = 0, failed = 0;
+    std::vector<std::string> failures;
+    for (auto &kv : b.page.pictures) {
+        if (kv.second.loaded && kv.second.id >= 0) by_id[kv.second.id] = &kv.second;
+        if (kv.first.find('\x1f') != std::string::npos) continue;  // painted backgrounds and drawings
+        if (kv.second.loaded) loaded++;
+        else if (kv.second.failed) failed++, failures.push_back(kv.first);
+    }
+    printf("imagens: %d carregadas, %d falharam\n", loaded, failed);
+    for (size_t i = 0; i < failures.size() && i < 20; i++) printf("  falhou: %s\n", failures[i].substr(0, 160).c_str());
+    Shot s(width, H);
+    int texts = 0, images = 0, fields = 0, missing = 0;
+    for (const Op &o : lay.ops) {
+        switch (o.kind) {
+            case Op::Rect: s.rect(o.x, o.y, o.w, o.h, o.color); break;
+            case Op::Text: {
+                float hgt = o.size * 0.62f;  // the body of the letters, over the baseline
+                s.rect(o.x, o.y - hgt, std::max(1.f, o.w), hgt, (o.color & 0xFFFFFF) | 0xB0000000);
+                texts++;
+                break;
+            }
+            case Op::Image: {
+                auto it = by_id.find(o.id);
+                if (it != by_id.end()) s.image(o.x, o.y, o.w, o.h, it->second->img), images++;
+                else s.frame(o.x, o.y, o.w, o.h, 0xFFFF00FF), missing++;
+                break;
+            }
+            case Op::Field:
+                s.rect(o.x, o.y, o.w, o.h, 0xFFFFFFFF);
+                s.frame(o.x, o.y, o.w, o.h, 0xFF4A90E2);
+                fields++;
+                break;
+        }
+    }
+    printf("desenho: %d textos, %d imagens (%d sem a imagem), %d campos\n", texts, images, missing, fields);
+    size_t errors = 0;
+    for (auto &line : b.page.console)
+        if (line.find("Error") != std::string::npos || line.find("stopped (") != std::string::npos) errors++;
+    printf("scripts: %zu linhas no console, %zu erros\n", b.page.console.size(), errors);
+    std::string text = trim(dump_text(*b.page.doc, 78).text);
+    printf("texto: %zu caracteres\n%s\n", text.size(), text.substr(0, 800).c_str());
+    if (!s.save(png)) {
+        printf("não gravou %s\n", png.c_str());
+        return 1;
+    }
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 3) {
+        fprintf(stderr, "uso: page_shot endereço saída.png [largura]\n");
+        return 2;
+    }
+    return shot(argv[1], argv[2], argc > 3 ? atoi(argv[3]) : 412);
+}

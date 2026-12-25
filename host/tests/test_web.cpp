@@ -6,6 +6,7 @@
 #include "web/js/js.h"
 #include "web/layout.h"
 #include "web/net.h"
+#include "web/svg.h"
 #include "web/text.h"
 
 #include <arpa/inet.h>
@@ -267,6 +268,167 @@ static void test_images(const std::string &dir) {
     big.rgba.assign(100 * 50 * 4, 200);
     Image small = downscale(big, 40, 40);
     CHECK(small.w == 40 && small.h == 20, "downscale keeps the proportion");
+}
+
+// WebP: files made by cwebp/img2webp, against what dwebp (the reference decoder) writes; lossless must be the same
+// pixels, lossy differs at most by 1 (the rounding of YUV to RGB)
+static void test_webp(const std::string &dir) {
+    const char *files[] = {"lossless.webp", "lossless-alpha.webp", "lossy.webp", "lossy-segments.webp", "lossy-nofilter.webp", "alpha.webp", "animated.webp", "blue.webp"};
+    for (auto f : files) {
+        std::string data = read_file(dir + "/" + f), ref = read_file(dir + "/" + f + ".png");
+        Image im, want;
+        std::string err;
+        bool ok = !data.empty() && decode_image(data, im, &err);
+        CHECK(ok, (std::string("decodes ") + f + " " + err).c_str());
+        CHECK(decode_png(ref, want), (std::string("reference of ") + f).c_str());
+        if (!ok || im.w != want.w || im.h != want.h) {
+            CHECK(false, (std::string("size of ") + f).c_str());
+            continue;
+        }
+        int worst = 0;
+        for (size_t k = 0; k < im.rgba.size(); k++) {
+            if (im.rgba[k | 3] == 0 && want.rgba[k | 3] == 0) continue;  // the color of what cannot be seen
+            worst = std::max(worst, std::abs((int)im.rgba[k] - (int)want.rgba[k]));
+        }
+        CHECK(worst <= (has(f, "lossless") || has(f, "animated") ? 0 : 1), (std::string("pixels of ") + f + " differ by " + std::to_string(worst)).c_str());
+        // cut or damaged copies never crash
+        for (size_t cut : {data.size() / 2, data.size() / 3, data.size() - 1, (size_t)30}) {
+            Image b;
+            decode_image(data.substr(0, std::min(cut, data.size())), b);
+        }
+        uint32_t seed = 7;
+        for (int t = 0; t < 40; t++) {
+            std::string bad = data;
+            for (int k = 0; k < 6; k++) {
+                seed = seed * 1103515245u + 12345u;
+                size_t at = 20 + (seed >> 8) % (bad.size() - 20);
+                bad[at] = (char)(seed >> 3);
+            }
+            Image b;
+            decode_image(bad, b);
+        }
+    }
+}
+
+// SVG drawings, pictures in the background (sprites), fields made blocks and hidden checkboxes of pictures
+static void test_svg_and_backgrounds() {
+    auto px = [](const Image &im, int x, int y) {
+        const uint8_t *p = &im.rgba[((size_t)y * im.w + x) * 4];
+        return (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    };
+    std::string file = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 40 20\" width=\"40\" height=\"20\">"
+                       "<style>.r{fill:#ff0000}</style><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#00f\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient>"
+                       "<path id=\"sq\" d=\"M0 0h4v4H0z\"/></defs>"
+                       "<rect class=\"r\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
+                       "<circle cx=\"25\" cy=\"5\" r=\"4\" fill=\"url(#g)\"/>"
+                       "<path d=\"M30 10 a5 5 0 1 0 10 0 a5 5 0 1 0 -10 0zM33 10a2 2 0 1 0 4 0a2 2 0 1 0-4 0z\" fill-rule=\"evenodd\" fill=\"#0f0\"/>"
+                       "<g transform=\"translate(12 12) scale(2)\"><use xlink:href=\"#sq\" fill=\"#000\"/></g>"
+                       "<line x1=\"0\" y1=\"18\" x2=\"10\" y2=\"18\" stroke=\"#f0f\" stroke-width=\"2\"/></svg>";
+    Image im;
+    std::string err;
+    CHECK(image_format(file) == "svg" && decode_image(file, im, &err), ("decodes an SVG file " + err).c_str());
+    if (im.w > 0) {
+        CHECK(im.w == 100 && im.h == 50 && std::fabs(im.density - 2.5f) < 0.01f, "an SVG is drawn 2.5x sharper than its size");
+        float k = im.density;
+        auto at = [&](float x, float y) { return px(im, (int)(x * k), (int)(y * k)); };
+        CHECK(at(5, 5) == 0xFFFF0000, "rect painted by the class of <style>");
+        CHECK(at(25, 5) == 0xFF0000FF, "circle painted by its gradient");
+        CHECK(at(31, 10) == 0xFF00FF00 && (at(35, 10) >> 24) == 0, "evenodd leaves the hole of the ring");
+        CHECK(at(15, 15) == 0xFF000000 && (at(21, 15) >> 24) == 0, "use + translate + scale");
+        CHECK(at(5, 18) == 0xFFFF00FF && (at(5, 16) >> 24) == 0, "stroke as wide as stroke-width");
+        CHECK((at(15, 5) >> 24) == 0, "nothing drawn stays transparent");
+    }
+    for (const char *bad : {"<svg viewBox=\"0 0 0 0\"><path d=\"M\"/></svg>", "<svg><path d=\"M1 1 L 2\"/><circle r=\"-3\"/><use href=\"#x\"/></svg>",
+                            "<svg width=\"100000\" height=\"5\"><rect width=\"5\" height=\"5\"/></svg>", "<svg><path d=\"M0 0 A 1e300 1e300 0 1 1 5 5\"/></svg>"}) {
+        Image b;
+        decode_image(bad, b);  // never crashes
+    }
+
+    // an inline drawing: laid out at its size, the browser draws it (here: a stand-in that answers its size)
+    auto d = parse_html("<p>a<svg width=\"24\" height=\"12\" viewBox=\"0 0 2 1\"><rect width=\"2\" height=\"1\"/></svg>b</p>"
+                        "<svg viewBox=\"0 0 10 5\" style=\"width:100px\"><circle cx=\"5\" cy=\"2\" r=\"2\"/></svg>"
+                        "<svg width=\"30\" height=\"30\"></svg>");
+    styled(*d);
+    LayoutConfig c;
+    c.width = 400;
+    Metrics m;
+    c.metrics = &m;
+    std::vector<Node *> svgs;
+    c.image = [&](Node *n) {
+        ImageInfo i;
+        if (!n->is("svg")) return i;
+        svgs.push_back(n);
+        float w, h;
+        svg_size(n, w, h);
+        Image out;
+        if (n->kids.empty() || !render_svg(n, 20, 10, out)) return i;
+        i.loaded = true, i.width = (int)w, i.height = (int)h, i.id = 7;
+        if (w <= 0) i.width = 10, i.height = 5;
+        return i;
+    };
+    LayoutResult r = layout(*d, c);
+    std::vector<const Op *> imgs;
+    for (auto &op : r.ops)
+        if (op.kind == Op::Image) imgs.push_back(&op);
+    CHECK(imgs.size() == 2, "two inline drawings drawn, the empty one takes no room");
+    if (imgs.size() == 2) {
+        CHECK(std::fabs(imgs[0]->w - 24) < 0.5f && std::fabs(imgs[0]->h - 12) < 0.5f, "inline svg at its width/height");
+        CHECK(std::fabs(imgs[1]->w - 100) < 0.5f && std::fabs(imgs[1]->h - 50) < 0.5f, "inline svg: CSS width, height from the viewBox");
+    }
+
+    // a sprite: the picture in the background of a box, where background-position puts it
+    auto sp = parse_html("<style>.i{display:inline-block;width:16px;height:16px;background:url(s.png) no-repeat -16px 0}"
+                         ".c{background-image:url('c.png');background-size:cover;height:40px}</style><span class=i></span><div class=c>x</div>");
+    styled(*sp);
+    Node *icon = nullptr, *cov = nullptr;
+    walk(sp->root, [&](Node *n) {
+        if (n->has_class("i")) icon = n;
+        if (n->has_class("c")) cov = n;
+        return true;
+    });
+    CHECK(icon && icon->style->bg_image == "s.png" && !icon->style->bg_rx && icon->style->bg_pos[0].px == -16, "background shorthand: url, no-repeat, position");
+    CHECK(cov && cov->style->bg_image == "c.png" && cov->style->bg_size == 1, "background-image and background-size: cover");
+    int asked = 0;
+    float bw = 0, bh = 0;
+    c.background = [&](Node *n, float w, float h) {
+        ImageInfo i;
+        asked++;
+        if (n == icon) bw = w, bh = h;
+        i.loaded = true, i.width = (int)w, i.height = (int)h, i.id = 9;
+        return i;
+    };
+    LayoutResult rs = layout(*sp, c);
+    int bg_ops = 0;
+    for (auto &op : rs.ops)
+        if (op.kind == Op::Image && op.id == 9) bg_ops++;
+    CHECK(asked == 2 && bg_ops == 2 && bw == 16 && bh == 16, "each background drawn over its box");
+
+    // a field made a block still is a field; the picture of a checked hidden checkbox gets a blue frame
+    auto f = parse_html("<style>input.q{display:block;width:100%} .h{display:none}</style><form><input class=q name=q></form>"
+                        "<label><input type=checkbox class=h id=k><img src=a.jpg></label>");
+    styled(*f);
+    Node *box = nullptr;
+    walk(f->root, [&](Node *n) {
+        if (n->is("input") && n->get("type") == "checkbox") box = n;
+        return true;
+    });
+    LayoutConfig fc = c;
+    fc.image = [](Node *n) {
+        ImageInfo i;
+        if (n->is("img")) i.loaded = true, i.width = 100, i.height = 100, i.id = 3;
+        return i;
+    };
+    auto count = [&](uint32_t color, Op::Kind kind) {
+        LayoutResult lr = layout(*f, fc);
+        int k = 0;
+        for (auto &op : lr.ops)
+            if (op.kind == kind && (kind != Op::Rect || op.color == color)) k++;
+        return k;
+    };
+    CHECK(count(0, Op::Field) == 1, "an input with display:block is drawn as a field");
+    CHECK(count(0xFF1A73E8, Op::Rect) == 0, "unchecked: no frame");
+    if (box) box->checked = true;
+    CHECK(count(0xFF1A73E8, Op::Rect) == 5, "checked: blue frame and blue square");
 }
 
 // ---------------- URLs and cookies ----------------
@@ -854,6 +1016,17 @@ static void test_js() {
     CHECK(has(o, "example.com true Win32 1000"), "location and the Tor Browser fingerprint");
 
     // nothing that sends or stores
+    o = run_js("", R"(
+        const q = new URLSearchParams("?a=1&b=dois+tres&a=4&c=%C3%A7");
+        console.log("usp", q.get("a"), q.getAll("a").join("|"), q.get("b"), q.get("c"), q.has("z"), q.get("z"));
+        q.set("a", "x"); q.append("d", "e f"); q.delete("b");
+        console.log("str", q.toString(), [...q.keys()].join(","));
+        const u = new URL("https://ex.org/p?k=v&n=2");
+        console.log("url", u.searchParams.get("k"), u.searchParams.get("n"), u.hostname, String(new URLSearchParams({x: 1, y: "z"})));
+        console.log("cs", document.currentScript === null);
+    )");
+    for (auto w : {"usp 1 1|4 dois tres ç false null", "str a=x&c=%C3%A7&d=e+f a,c,d", "url v 2 ex.org x=1&y=z", "cs true"})
+        CHECK(has(o, w), (std::string("URLSearchParams: ") + w + "\n--- got:\n" + o).c_str());
     o = run_js("", "console.log(typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof localStorage, typeof indexedDB, navigator.sendBeacon('x'))");
     CHECK(has(o, "undefined undefined undefined undefined undefined false"), "no network or storage for scripts");
     std::string err;
@@ -932,6 +1105,9 @@ int main(int argc, char **argv) {
     test_css_layout();
     stage = "images";
     if (argc > 1) test_images(argv[1]);
+    if (argc > 2) test_webp(argv[2]);
+    stage = "svg and backgrounds";
+    test_svg_and_backgrounds();
     stage = "urls and cookies";
     test_urls_cookies();
     stage = "http";
