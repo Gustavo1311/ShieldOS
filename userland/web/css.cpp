@@ -837,7 +837,7 @@ html, address, blockquote, body, dd, div, dl, dt, fieldset, form, frame, framese
 menu, pre, article, aside, footer, header, hgroup, main, nav, section, figure, figcaption, details, summary, legend, dialog, search, address, listing,
 xmp, plaintext, optgroup { display: block }
 li { display: list-item }
-head, script, style, link, meta, title, template, base, area, datalist, param, source, track, noembed, noframes, rp, svg, math, map, [hidden],
+head, script, style, link, meta, title, template, base, area, datalist, param, source, track, noembed, noframes, rp, math, map, [hidden],
 input[type=hidden], dialog:not([open]), slot { display: none }
 table { display: table; border-collapse: separate }
 tr { display: table-row }
@@ -1045,6 +1045,76 @@ struct Applier {
         }
     }
 
+    static void reset_bg(ComputedStyle &s) {
+        s.bg_image.clear();
+        s.bg_pos[0] = s.bg_pos[1] = Length();
+        s.bg_size = 0;
+        s.bg_w = s.bg_h = Length::Auto();
+        s.bg_rx = s.bg_ry = true;
+    }
+
+    // the address inside url(...) (quotes off); "" for none, gradients and the rest
+    static std::string css_url(const std::string &v) {
+        size_t a = lower(v).find("url(");
+        if (a == std::string::npos) return "";
+        size_t b = match_close(v, a + 3);
+        if (b == std::string::npos || b <= a + 4) return "";
+        std::string u = trim(v.substr(a + 4, b - a - 4));
+        if (u.size() >= 2 && (u[0] == '"' || u[0] == '\'') && u.back() == u[0]) u = u.substr(1, u.size() - 2);
+        return trim(u);
+    }
+
+    // "right 10px top", "center", "50% 0", "-20px -40px"
+    void bg_position(ComputedStyle &s, const std::vector<std::string> &w) {
+        Length out[2];
+        out[0].pct = out[1].pct = 0;
+        int axis_next = 0;
+        bool set[2] = {false, false};
+        for (size_t i = 0; i < w.size() && i < 4; i++) {
+            const std::string &x = w[i];
+            int axis;
+            Length l;
+            if (x == "left" || x == "right") axis = 0, l.pct = x == "left" ? 0 : 100;
+            else if (x == "top" || x == "bottom") axis = 1, l.pct = x == "top" ? 0 : 100;
+            else if (x == "center") axis = set[0] ? 1 : axis_next, l.pct = 50;
+            else if (length(x, ctx(s), l)) {
+                // an offset after a keyword: "right 10px" is 10px from the right
+                if (i > 0 && (w[i - 1] == "right" || w[i - 1] == "bottom")) {
+                    int a = w[i - 1] == "right" ? 0 : 1;
+                    out[a].pct = 100;
+                    out[a].px = -l.px;
+                    continue;
+                }
+                if (i > 0 && (w[i - 1] == "left" || w[i - 1] == "top")) {
+                    out[w[i - 1] == "left" ? 0 : 1].px = l.px;
+                    continue;
+                }
+                axis = set[0] ? 1 : 0;
+            } else continue;
+            out[axis] = l;
+            set[axis] = true;
+            axis_next = axis == 0 ? 1 : 0;
+        }
+        if (set[0] && !set[1] && w.size() == 1) out[1].pct = 50;  // "left": centered down
+        if (set[1] && !set[0] && w.size() == 1) out[0].pct = 50;
+        s.bg_pos[0] = out[0];
+        s.bg_pos[1] = out[1];
+    }
+
+    void bg_sizes(ComputedStyle &s, const std::vector<std::string> &w) {
+        if (w.empty()) return;
+        if (w[0] == "cover") s.bg_size = 1;
+        else if (w[0] == "contain") s.bg_size = 2;
+        else {
+            Length a = Length::Auto(), b = Length::Auto();
+            if (!length(w[0], ctx(s), a)) return;
+            if (w.size() > 1 && !length(w[1], ctx(s), b)) b = Length::Auto();
+            s.bg_size = a.autom && b.autom ? 0 : 3;
+            s.bg_w = a;
+            s.bg_h = b;
+        }
+    }
+
     void apply(ComputedStyle &s, const ComputedStyle &parent, const std::string &prop, const std::string &value0) {
         std::string value = value0.find("var(") != std::string::npos ? trim(subst(value0, s)) : value0;
         value = light_dark(value);
@@ -1086,8 +1156,63 @@ struct Applier {
             else if (parse_color(value, c, s.color)) s.background = c;
         } else if (prop == "background") {
             s.background = 0;
-            for (auto &x : words(value))
+            reset_bg(s);
+            if (init || inherit) return;
+            auto layers = split_top(value, ',');  // several layers: the last one has the color, the first is on top
+            for (auto &x : words(layers.back()))
                 if (parse_color(x, c, s.color)) s.background = c;
+            for (auto &layer : layers) {
+                std::string u = css_url(layer);
+                if (u.empty()) continue;
+                s.bg_image = u;
+                std::vector<std::string> pos, size;
+                bool after_slash = false;
+                for (auto &x0 : words(layer)) {
+                    std::string x = lower(x0);
+                    size_t sl = x.find('/');
+                    if (x.compare(0, 4, "url(") != 0 && sl != std::string::npos) {  // "center/cover", "0 0/20px"
+                        if (sl > 0) pos.push_back(x.substr(0, sl));
+                        after_slash = true;
+                        if (sl + 1 < x.size()) size.push_back(x.substr(sl + 1));
+                        continue;
+                    }
+                    if (x.compare(0, 4, "url(") == 0 || parse_color(x, c, s.color)) continue;
+                    if (x == "no-repeat") s.bg_rx = s.bg_ry = false;
+                    else if (x == "repeat-x") s.bg_ry = false;
+                    else if (x == "repeat-y") s.bg_rx = false;
+                    else if (x == "repeat" || x == "space" || x == "round") s.bg_rx = s.bg_ry = true;
+                    else if (after_slash) size.push_back(x);
+                    else if (x == "left" || x == "right" || x == "top" || x == "bottom" || x == "center" || length(x, ctx(s), len)) pos.push_back(x);
+                }
+                bg_position(s, pos);
+                bg_sizes(s, size);
+                break;  // the top layer only
+            }
+        } else if (prop == "background-image") {
+            s.bg_image = init ? "" : css_url(split_top(value, ',')[0]);
+        } else if (prop == "background-position") {
+            if (init) s.bg_pos[0] = s.bg_pos[1] = Length();
+            else bg_position(s, words(lower(split_top(value, ',')[0])));
+        } else if (prop == "background-position-x" || prop == "background-position-y") {
+            std::vector<std::string> w = words(lower(value));
+            if (!w.empty()) {
+                Length l;
+                std::string x = w[0];
+                if (x == "left" || x == "top") l.pct = 0;
+                else if (x == "center") l.pct = 50;
+                else if (x == "right" || x == "bottom") l.pct = 100;
+                else if (!length(x, ctx(s), l)) return;
+                s.bg_pos[prop == "background-position-x" ? 0 : 1] = l;
+            }
+        } else if (prop == "background-size") {
+            if (init) s.bg_size = 0, s.bg_w = s.bg_h = Length::Auto();
+            else bg_sizes(s, words(lower(split_top(value, ',')[0])));
+        } else if (prop == "background-repeat") {
+            std::string x = lower(trim(split_top(value, ',')[0]));
+            s.bg_rx = s.bg_ry = true;
+            if (x == "no-repeat" || x == "no-repeat no-repeat") s.bg_rx = s.bg_ry = false;
+            else if (x == "repeat-x" || x == "repeat no-repeat") s.bg_ry = false;
+            else if (x == "repeat-y" || x == "no-repeat repeat") s.bg_rx = false;
         } else if (prop == "font-size") {
             if (inherit || init) s.font_size = inherit ? parent.font_size : 16;
             else font_size(value, s, parent);
@@ -1302,6 +1427,12 @@ std::vector<Decl> hints(const Node *n) {
         }
     }
     if (t == "body" && n->has("text")) add("color", n->get("text"));
+    if (t == "svg") {  // the size of an inline drawing, unless it is a percentage
+        for (const char *k : {"width", "height"}) {
+            std::string v = n->get(k);
+            if (!v.empty() && v.find('%') == std::string::npos) add(k, px(v));
+        }
+    }
     if ((t == "td" || t == "th" || t == "table" || t == "img" || t == "col" || t == "hr" || t == "iframe" || t == "video" || t == "canvas" || t == "embed" ||
          t == "object" || t == "input") &&
         n->has("width"))

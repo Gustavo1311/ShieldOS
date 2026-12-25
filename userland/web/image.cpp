@@ -1,5 +1,6 @@
 // Véu: PNG, JPEG and GIF decoders. Every read is bounds-checked: these files come from strangers.
 #include "image.h"
+#include "svg.h"
 
 #include <zlib.h>
 
@@ -770,6 +771,8 @@ bool decode_image(const std::string &s, Image &out, std::string *err) {
     if (f == "png") return decode_png(s, out, err);
     if (f == "jpeg") return decode_jpeg(s, out, err);
     if (f == "gif") return decode_gif(s, out, err);
+    if (f == "webp") return decode_webp(s, out, err);
+    if (f == "svg") return decode_svg(s, out, err);
     return fail(err, f.empty() ? "unknown format" : "unsupported format");
 }
 

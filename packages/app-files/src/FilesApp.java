@@ -291,6 +291,12 @@ public final class FilesApp extends ShellApp {
         list.action(R.drawable.ic_folder_new, T.t("Nova pasta"), v -> newFolder());
         if (mode == 0) list.action(R.drawable.ic_plus, T.t("Adicionar"), v -> addMenu());
         list.onBack = () -> {
+            if (mode == CHOOSE) {  // folder by folder up to the start of the choice, then back to who asked
+                if (dir == null) return false;
+                if (dir.equals(shell.home()) || parent(dir).equals(shell.home())) chooseHome();
+                else go(parent(dir));
+                return true;
+            }
             if (!picked.isEmpty()) {
                 picked.clear();
                 fill();
@@ -307,7 +313,8 @@ public final class FilesApp extends ShellApp {
         };
         detail(list);
         if (mode == ONLY) hideBack(list);
-        go(at);
+        if (mode == CHOOSE) chooseHome();
+        else go(at);
     }
 
     /** Without the back button in the bar: the Back of the phone still works. */
@@ -384,16 +391,18 @@ public final class FilesApp extends ShellApp {
     }
 
     private void fill() {
+        shown.clear();
         LinearLayout col = Ui.column(c);
         View content;
         if (rows.isEmpty()) {
             content = Ui.status(c, R.drawable.ic_folder, mode == PICK ? tr("Nenhuma pasta aqui", "No folders here") : T.t("Pasta vazia"),
                     mode == 0 ? T.t("Use os botões acima para criar pastas ou importar arquivos.") : null);
         } else {
+            LinearLayout chooseCol = Ui.column(c);
             Ui.Group g = new Ui.Group(c, null, null);
             for (String[] x : rows) {
                 if (mode == CHOOSE) {
-                    g.add(chooseRow(x));
+                    chooseCol.addView(chooseRow(x, child(x[0])), framed());
                     continue;
                 }
                 boolean d = x[1].equals("d"), sel = picked.contains(x[0]);
@@ -412,7 +421,7 @@ public final class FilesApp extends ShellApp {
             }
             ScrollView old = list.body.findViewWithTag("files");
             int at = old == null ? 0 : old.getScrollY();
-            ScrollView sc = Ui.page(c, g);
+            ScrollView sc = Ui.page(c, mode == CHOOSE ? chooseCol : g);
             sc.setTag("files");
             sc.post(() -> sc.scrollTo(0, at));
             content = sc;
@@ -433,34 +442,34 @@ public final class FilesApp extends ShellApp {
         return false;
     }
 
-    /** A row: a folder opens with a tap and is chosen with the mark at its end (or a long touch); a file is chosen
-     * with a tap. */
-    private View chooseRow(String[] x) {
+    private LinearLayout.LayoutParams framed() {
+        LinearLayout.LayoutParams lp = Ui.wide(0);
+        lp.bottomMargin = Theme.dp(6);
+        return lp;
+    }
+
+    /** What is on the screen while choosing (the start or a folder), for Selecionar tudo. */
+    private final List<String> shown = new ArrayList<>();
+
+    /** A row: a folder opens with a tap and is chosen with the box at its end (or a long touch); a file is chosen
+     * with a tap. Chosen: a blue frame and a blue box; inside a chosen folder: a light blue box (it goes with it). */
+    private View chooseRow(String[] x, String path) {
         boolean d = x[1].equals("d");
-        String path = child(x[0]);
-        boolean on = isChosen(path);
+        boolean on = chosen.contains(path), part = !on && isChosen(path);
+        shown.add(path);
         String when = DateFormat.getDateInstance(DateFormat.MEDIUM, T.locale()).format(new Date(Long.parseLong(x[3]) * 1000));
-        Runnable flip = () -> {
-            if (chosen.remove(path)) {
-                fill();
-                return;
-            }
-            if (isChosen(path)) {  // inside a folder already chosen: it goes with it
-                shell.toast(T.t("Já entra com a pasta escolhida"));
-                return;
-            }
-            chosen.removeIf(p -> p.startsWith(path + "/"));  // a folder takes the place of what was chosen inside it
-            chosen.add(path);
-            fill();
-        };
-        ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
-        mark.setContentDescription(on ? T.t("Tirar do backup: %s", x[0]) : T.t("Pôr no backup: %s", x[0]));
-        mark.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
-        mark.setOnClickListener(v -> flip.run());
-        View row = Ui.row(c, iconOf(x), x[0], d ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, mark, v -> {
+        Runnable flip = () -> flip(path);
+        FrameLayout mark = Ui.checkBox(c, on, part);
+        FrameLayout hit = new FrameLayout(c);  // 48 dp to touch, the box in the middle
+        hit.addView(mark, new FrameLayout.LayoutParams(Theme.dp(22), Theme.dp(22), Gravity.CENTER));
+        hit.setContentDescription(on || part ? T.t("Tirar do backup: %s", x[0]) : T.t("Pôr no backup: %s", x[0]));
+        hit.setOnClickListener(v -> flip.run());
+        hit.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(48), Theme.dp(48)));
+        View row = Ui.row(c, iconOf(x), x[0], d ? when : Ui.size(Long.parseLong(x[2])) + "  ·  " + when, hit, v -> {
             if (d) go(path);
             else flip.run();
         });
+        row.setBackground(Ui.press(Ui.chosenFrame(on, 12, 2), 12, Theme.fg()));
         row.setOnLongClickListener(v -> {
             flip.run();
             return true;
@@ -468,8 +477,113 @@ public final class FilesApp extends ShellApp {
         return row;
     }
 
+    private void flip(String path) {
+        if (!chosen.remove(path)) {
+            if (isChosen(path)) {  // inside a folder already chosen: it goes with it
+                shell.toast(T.t("Já entra com a pasta escolhida"));
+                return;
+            }
+            chosen.removeIf(p -> p.startsWith(path + "/"));  // a folder takes the place of what was chosen inside it
+            chosen.add(path);
+        }
+        refresh();
+    }
+
+    private void refresh() {
+        if (dir == null) chooseHome();
+        else fill();
+    }
+
+    /** The start of the choice, like the first page of the app: Download and Documentos at the top, then the other
+     * folders and files of the home. Mídia goes in the backup with the Gallery; the Vault, the Trash, the system and
+     * pen drives stay out. */
+    private void chooseHome() {
+        dir = null;
+        String h = shell.home();
+        list.title(asked.title, T.t("Arquivos"));
+        Session.call(r -> {
+            if (dir != null || mode != CHOOSE) return;
+            shown.clear();
+            LinearLayout tiles = new LinearLayout(c);
+            int[] icons = {R.drawable.ic_download, R.drawable.ic_media, R.drawable.ic_text};
+            int[] colors = {0xFF3584E4, 0xFF9141AC, 0xFFC88800};
+            int n = 0;
+            for (int i = 0; i < MAIN.length; i++) {
+                if (NOT_FILES.contains(MAIN[i])) continue;
+                String path = h + "/" + MAIN[i];
+                boolean on = chosen.contains(path);
+                shown.add(path);
+                FrameLayout t = new FrameLayout(c);
+                t.setBackground(Ui.press(on ? Ui.chosenFrame(true, 14, 2) : Ui.round(Theme.card(), 14), 14, Theme.fg()));
+                LinearLayout inner = Ui.column(c);
+                inner.setGravity(Gravity.CENTER);
+                inner.setPadding(0, Theme.dp(16), 0, Theme.dp(14));
+                FrameLayout disc = new FrameLayout(c);
+                disc.setBackground(Ui.round(colors[i], 26));
+                disc.addView(Ui.icon(c, icons[i], 0xFFFFFFFF, 24), new FrameLayout.LayoutParams(Theme.dp(24), Theme.dp(24), Gravity.CENTER));
+                inner.addView(disc, new LinearLayout.LayoutParams(Theme.dp(52), Theme.dp(52)));
+                TextView name = Ui.text(c, mainLabel(i), 14, Theme.fg());
+                name.setGravity(Gravity.CENTER);
+                name.setSingleLine(true);
+                inner.addView(name, Ui.wide(8));
+                t.addView(inner, new FrameLayout.LayoutParams(-1, -2));
+                FrameLayout box = Ui.checkBox(c, on, false);
+                FrameLayout hit = new FrameLayout(c);
+                hit.addView(box, new FrameLayout.LayoutParams(Theme.dp(22), Theme.dp(22), Gravity.CENTER));
+                hit.setContentDescription(on ? T.t("Tirar do backup: %s", mainLabel(i)) : T.t("Pôr no backup: %s", mainLabel(i)));
+                hit.setOnClickListener(v -> flip(path));
+                t.addView(hit, new FrameLayout.LayoutParams(Theme.dp(44), Theme.dp(44), Gravity.TOP | Gravity.END));
+                t.setContentDescription(mainLabel(i));
+                t.setOnClickListener(v -> go(path));
+                t.setOnLongClickListener(v -> {
+                    flip(path);
+                    return true;
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(n == 0 ? 0 : Theme.dp(5), 0, Theme.dp(5), 0);
+                tiles.addView(t, lp);
+                n++;
+            }
+            LinearLayout others = Ui.column(c);
+            List<String[]> all = r.ok() ? r.rows(5) : new ArrayList<>();
+            all.removeIf(x -> x[0].startsWith(".") || NOT_FILES.contains(x[0]) || Arrays.asList(MAIN).contains(x[0]));
+            all.sort((a, b) -> a[1].equals("d") != b[1].equals("d") ? (a[1].equals("d") ? -1 : 1) : a[0].compareToIgnoreCase(b[0]));
+            for (String[] x : all) others.addView(chooseRow(x, h + "/" + x[0]), framed());
+            TextView title = Ui.bold(Ui.text(c, T.t("Suas pastas"), 15, Theme.fg()));
+            title.setPadding(Theme.dp(4), Theme.dp(18), Theme.dp(4), Theme.dp(8));
+            LinearLayout col = Ui.column(c);
+            col.addView(tiles, Ui.wide(0));
+            if (!all.isEmpty()) {
+                col.addView(title);
+                col.addView(others, Ui.wide(0));
+            }
+            LinearLayout screen = Ui.column(c);
+            screen.addView(Ui.page(c, col), new LinearLayout.LayoutParams(-1, 0, 1));
+            screen.addView(chosenBar());
+            list.body(screen);
+        }, "ls", h);
+    }
+
     private View chosenBar() {
         LinearLayout b = bar(chosen.isEmpty() ? T.t("Nada escolhido: entra tudo") : T.t("%s escolhidos", chosen.size()));
+        // Selecionar tudo: what is on the screen (not inside a folder chosen already, where everything goes)
+        List<String> here = new ArrayList<>(shown);
+        boolean inside = dir != null && isChosen(dir);
+        if (!here.isEmpty() && !inside) {
+            boolean every = chosen.containsAll(here);
+            TextView all = Ui.bold(Ui.text(c, every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
+            all.setPadding(Theme.dp(10), Theme.dp(12), Theme.dp(12), Theme.dp(12));
+            all.setBackground(Ui.press(null, 10, Theme.accentText()));
+            all.setOnClickListener(v -> {
+                if (every) chosen.removeAll(here);
+                else for (String p : here) {
+                    chosen.removeIf(q -> q.startsWith(p + "/"));
+                    chosen.add(p);
+                }
+                refresh();
+            });
+            b.addView(all, new LinearLayout.LayoutParams(-2, -2));
+        }
         TextView use = Ui.button(c, T.t("Usar no backup"), Ui.SUGGESTED, v -> {
             ShellApp.Pick p = asked;
             List<String> out = new ArrayList<>(chosen);

@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PixelCopy;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -1578,6 +1579,110 @@ public final class Shell extends FrameLayout implements Desk {
         LayoutParams p = new LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         p.setMargins(Ui.dp(10), Ui.dp(40), Ui.dp(10), Ui.dp(10));
         layer.addView(sc, p);
+    }
+
+    /** A list fixed to the bottom edge, the width of the screen: square check boxes with the name beside them (and
+     * a detail under it), "Selecionar tudo"/"Tirar tudo" at the top and Pronto at the end. A tap anywhere on a row
+     * flips it; Pronto, a tap outside or Back close it, and "on" says what stayed marked when done runs. */
+    public void bottomList(String title, String[] labels, String[] details, boolean[] on, Runnable done) {
+        Context c = getContext();
+        FrameLayout layer = overlay(0x80000000);
+        LinearLayout panel = Ui.column(c);
+        GradientDrawable bg = new GradientDrawable();
+        float r = Ui.dp(20);
+        bg.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
+        bg.setColor(Theme.popover());
+        panel.setBackground(bg);
+        panel.setClickable(true);
+        panel.setPadding(0, Ui.dp(8), 0, Ui.dp(12));
+        View handle = new View(c);
+        handle.setBackground(Ui.round(Theme.line(), 3));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(Ui.dp(36), Ui.dp(5));
+        hp.gravity = Gravity.CENTER_HORIZONTAL;
+        hp.bottomMargin = Ui.dp(6);
+        panel.addView(handle, hp);
+        LinearLayout top = new LinearLayout(c);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(Ui.dp(20), 0, Ui.dp(8), Ui.dp(4));
+        TextView t = Ui.bold(Ui.text(c, title, 17, Theme.fg()));
+        t.setSingleLine(true);
+        top.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView all = Ui.bold(Ui.text(c, "", 15, Theme.accentText()));
+        all.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        all.setBackground(Ui.press(null, 10, Theme.accentText()));
+        top.addView(all);
+        panel.addView(top, Ui.wide(0));
+        LinearLayout list = Ui.column(c);
+        View[] rows = new View[labels.length];
+        Runnable[] paint = new Runnable[1];
+        for (int i = 0; i < labels.length; i++) {
+            int k = i;
+            LinearLayout row = new LinearLayout(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(52));
+            row.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(6));
+            row.setBackground(Ui.press(null, 0, Theme.fg()));
+            row.setOnClickListener(v -> {
+                on[k] = !on[k];
+                paint[0].run();
+            });
+            rows[i] = row;
+            list.addView(row, Ui.wide(0));
+        }
+        paint[0] = () -> {
+            boolean every = true;
+            for (int i = 0; i < labels.length; i++) {
+                every &= on[i];
+                LinearLayout row = (LinearLayout) rows[i];
+                row.removeAllViews();
+                row.addView(Ui.checkBox(c, on[i], false));
+                LinearLayout col = Ui.column(c);
+                col.setPadding(Ui.dp(16), 0, 0, 0);
+                col.addView(Ui.text(c, labels[i], 16, Theme.fg()));
+                if (details != null && details[i] != null && !details[i].isEmpty()) col.addView(Ui.text(c, details[i], 13, Theme.dim()));
+                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+                row.setContentDescription((on[i] ? T.t("Marcado: %s", labels[i]) : T.t("Desmarcado: %s", labels[i])));
+            }
+            boolean full = every && labels.length > 0;
+            all.setText(full ? T.t("Tirar tudo") : T.t("Selecionar tudo"));
+            all.setVisibility(labels.length > 1 ? VISIBLE : GONE);
+            all.setOnClickListener(v -> {
+                java.util.Arrays.fill(on, !full);
+                paint[0].run();
+            });
+        };
+        paint[0].run();
+        ScrollView sc = new ScrollView(c);
+        sc.addView(list);
+        panel.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView ok = Ui.button(c, T.t("Pronto"), Ui.SUGGESTED, v -> dismiss(layer));
+        LinearLayout.LayoutParams bp = Ui.wide(12);
+        bp.setMargins(Ui.dp(16), Ui.dp(10), Ui.dp(16), 0);
+        panel.addView(ok, bp);
+        // dragged down by the top (handle and title): it follows the finger and closes past a third of its height
+        float[] from = {0};
+        View.OnTouchListener drag = (v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN: from[0] = e.getRawY(); return true;
+                case android.view.MotionEvent.ACTION_MOVE: panel.setTranslationY(Math.max(0, e.getRawY() - from[0])); return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (panel.getTranslationY() > panel.getHeight() / 3f) dismiss(layer);
+                    else panel.animate().translationY(0).setDuration(150).start();
+                    return true;
+            }
+            return false;
+        };
+        handle.setOnTouchListener(drag);
+        t.setOnTouchListener(drag);
+        layer.setTag(done);
+        // at most most of the screen: the list scrolls inside it
+        int most = (int) (getHeight() * 0.8f);
+        LayoutParams p = new LayoutParams(-1, labels.length > 6 && most > 0 ? most : -2, Gravity.BOTTOM);
+        if (labels.length <= 6) panel.getChildAt(2).setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        layer.addView(panel, p);
+        panel.setTranslationY(Ui.dp(300));
+        panel.animate().translationY(0).setDuration(180).start();
     }
 
     /** Small menu that opens right below the button that called it (the ⋮ of a bar); a tap outside closes it. */

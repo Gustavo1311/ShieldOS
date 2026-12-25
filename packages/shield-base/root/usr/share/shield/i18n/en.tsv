@@ -1344,3 +1344,6 @@ Solte para recarregar	Release to reload
 Reinicie para terminar a atualização	Restart to finish the update
 O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.	Shield Backup uses a new part of the system, which takes effect after restarting Shield OS.
 Reiniciar agora	Restart now
+Tirar tudo	Clear all
+Marcado: %s	Checked: %s
+Desmarcado: %s	Unchecked: %s

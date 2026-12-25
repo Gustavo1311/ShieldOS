@@ -412,36 +412,44 @@ public final class BackupApp extends ShellApp {
         else if (x.id.equals("sistema")) checklist(x, SYSTEM, now);
         else Session.call(r -> {  // the files the app keeps, by name
             List<String[]> l = new ArrayList<>();
-            for (String[] y : r.rows(5)) if (!y[0].startsWith(".")) l.add(new String[] {y[0], y[0]});
-            checklist(x, l.toArray(new String[0][]), now);
+            List<String> d = new ArrayList<>();
+            for (String[] y : r.rows(5))
+                if (!y[0].startsWith(".")) {
+                    l.add(new String[] {y[0], y[0]});
+                    d.add(y[1].equals("d") ? T.t("Pasta") : Ui.size(num(y[2])));
+                }
+            checklist(x, l.toArray(new String[0][]), now, d.toArray(new String[0]));
         }, "ls", x.root);
     }
 
-    private void checklist(Item x, String[][] what, List<String> now) {
-        Set<String> on = new LinkedHashSet<>();
-        for (String[] w : what) {
+    private void checklist(Item x, String[][] what, List<String> now) { checklist(x, what, now, null); }
+
+    /** The parts of an item, in the list that opens at the bottom: square boxes with the names beside them. */
+    private void checklist(Item x, String[][] what, List<String> now, String[] details) {
+        if (what.length == 0) {
+            shell.toast(T.t("Este aplicativo não guardou nada ainda."));
+            return;
+        }
+        String[] labels = new String[what.length];
+        boolean[] on = new boolean[what.length];
+        for (int k = 0; k < what.length; k++) {
+            String[] w = what[k];
             boolean in = now.isEmpty();
             for (int i = 1; i < w.length; i++) in |= now.contains(w[i]);
-            if (in && !off.contains(x.id)) on.add(w[0]);
+            on[k] = in && !off.contains(x.id);
+            labels[k] = what == VEU || what == SYSTEM ? T.t(w[0]) : w[0];
         }
-        LinearLayout col = Ui.column(c);
-        if (what.length == 0) col.addView(Ui.text(c, T.t("Este aplicativo não guardou nada ainda."), 15, Theme.dim()), Ui.wide(0));
-        for (String[] w : what) {
-            String label = what == VEU || what == SYSTEM ? T.t(w[0]) : w[0];
-            col.addView(Ui.switchRow(c, 0, label, null, on.contains(w[0]), b -> {
-                if (b) on.add(w[0]);
-                else on.remove(w[0]);
-            }), Ui.wide(0));
-        }
-        shell.sheet(name(x.id), col, T.t("Pronto"), () -> {
-            if (on.isEmpty()) {
+        shell.bottomList(name(x.id), labels, details, on, () -> {
+            int count = 0;
+            for (boolean b : on) if (b) count++;
+            if (count == 0) {
                 off.add(x.id);
                 parts.remove(x.id);
             } else {
                 off.remove(x.id);
                 List<String> p = new ArrayList<>();
-                if (on.size() < what.length)
-                    for (String[] w : what) if (on.contains(w[0])) for (int i = 1; i < w.length; i++) p.add(w[i]);
+                if (count < what.length)
+                    for (int k = 0; k < what.length; k++) if (on[k]) for (int i = 1; i < what[k].length; i++) p.add(what[k][i]);
                 parts.put(x.id, p);
             }
             list();

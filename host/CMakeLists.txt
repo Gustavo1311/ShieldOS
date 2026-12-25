@@ -69,6 +69,10 @@ target_link_libraries(test_web shieldos Threads::Threads ${CMAKE_DL_LIBS})
 add_executable(js_report tools/js_report.cpp ${WEB_ENGINE})
 target_include_directories(js_report PRIVATE ${SHIELD_CPP}/userland)
 target_link_libraries(js_report shieldos Threads::Threads)
+# what Véu draws for a real site (CI, informational): page_shot https://duckduckgo.com/ ddg.png
+add_executable(page_shot tools/page_shot.cpp ${WEB_ENGINE} ${SHIELD_CPP}/hal/hal_host.c)
+target_include_directories(page_shot PRIVATE ${SHIELD_CPP}/userland ${CMAKE_CURRENT_LIST_DIR}/../tools)
+target_link_libraries(page_shot shieldos shield_toolcore Threads::Threads z)
 
 # the Python interpreter (userland/python) on its own, compared with CPython by tests/python_test.py
 file(GLOB PYTHON_SRC ${SHIELD_CPP}/userland/python/*.cpp)
@@ -76,7 +80,7 @@ add_executable(test_python tests/test_python.cpp ${PYTHON_SRC})
 target_link_libraries(test_python Threads::Threads)
 
 enable_testing()
-add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/WebImages.java' && java -cp '${CMAKE_BINARY_DIR}/webimg' WebImages '${CMAKE_BINARY_DIR}/webimg' && $<TARGET_FILE:test_web> '${CMAKE_BINARY_DIR}/webimg'")
+add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/WebImages.java' && java -cp '${CMAKE_BINARY_DIR}/webimg' WebImages '${CMAKE_BINARY_DIR}/webimg' && $<TARGET_FILE:test_web> '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/webp'")
 set_tests_properties(web PROPERTIES TIMEOUT 300)
 add_test(NAME abi COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/gen_abi.py --check)
 add_test(NAME crypto COMMAND test_crypto)
