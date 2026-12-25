@@ -55,7 +55,10 @@ public final class BackupApp extends ShellApp {
     // the parts of the Véu: name in the checklist, and the files of its folder that make it
     private static final String[][] VEU = {{"Favoritos", "favoritos"}, {"Histórico", "historico"}, {"Atalhos da página inicial", "atalhos"},
             {"Ajustes", "ajustes"}, {"Bloqueador (sites e estatísticas)", "bloqueio-*"}, {"Torrents", "torrents", "torrent-*"}};
-    private static final String[][] SYSTEM = {{"Idioma", "locale"}, {"Privacidade", "privacy.conf"}};
+    // the parts of the system settings: Conta and Contas come from the account files (an administrator reads them)
+    private static final String[][] SYSTEM = {{"Aparência", "aparencia.conf"}, {"Conta", "conta"}, {"Contas", "contas"},
+            {"Idioma e região", "locale", "regiao.conf"}, {"Privacidade", "privacy.conf"}};
+    private static final List<String> SYSTEM_DEFAULT = java.util.Arrays.asList("aparencia.conf", "locale", "regiao.conf", "privacy.conf");
 
     private Page page;
     private String account;                 // the account whose data this is
@@ -63,6 +66,9 @@ public final class BackupApp extends ShellApp {
     private long totalFiles, totalBytes;
     private final Set<String> off = new LinkedHashSet<>();                    // items left out
     private final Map<String, List<String>> parts = new LinkedHashMap<>();   // item: the paths chosen (none: all of it)
+    private final Set<String> expanded = new LinkedHashSet<>();              // items whose parts show below them
+    private final Map<String, String[][]> found = new LinkedHashMap<>();     // the files an app keeps, read once
+    private final Map<String, String[]> foundDetails = new LinkedHashMap<>();
     private int job;                        // the background work now: a newer one makes the older stop reading
     private String cancelFile;
 
@@ -255,6 +261,7 @@ public final class BackupApp extends ShellApp {
             found.removeIf(x -> x.files == 0 && !x.id.equals("sistema"));
             found.sort((a, b) -> rank(a.id) != rank(b.id) ? Integer.compare(rank(a.id), rank(b.id)) : name(a.id).compareToIgnoreCase(name(b.id)));
             for (Item x : found) if (x.files == 0) off.add(x.id);
+            if (!parts.containsKey("sistema")) parts.put("sistema", new ArrayList<>(SYSTEM_DEFAULT));  // Conta and Contas when chosen
             items = found;
             totalFiles = num(f[1]);
             totalBytes = f.length > 2 ? num(f[2]) : 0;
@@ -286,14 +293,227 @@ public final class BackupApp extends ShellApp {
 
     private void home() {
         page.title(T.t("Shield Backup"), T.t("Conta: %s", account));
-        String found = items == null ? T.t("Seus arquivos, aplicativos e ajustes") : T.t("%s arquivos  ·  %s", grouped(String.valueOf(totalFiles)), Ui.size(totalBytes));
-        page.body(Ui.page(c, card(R.drawable.ic_upload, 0xFF1C71D8, T.t("Fazer backup"), found, v -> {
-            if (items == null) scan(this::list);
-            else list();
-        }), card(R.drawable.ic_download, 0xFF26A269, T.t("Restaurar dados"), T.t("Pôr de volta o que está num backup"), v -> backups())));
+        if (mine()) keepSettings();
+        Session.call(r -> {
+            auto = r.ok() ? conf(r.text()) : new LinkedHashMap<>();
+            if (auto.containsKey("frequencia")) freq = (int) Math.max(1, Math.min(365, num(auto.get("frequencia"))));
+            drawHome();
+        }, "read", dir() + "/auto.conf");
     }
 
-    private View card(int icon, int color, String title, String sub, View.OnClickListener l) {
+    private void drawHome() {
+        String found = items == null ? T.t("Seus arquivos, aplicativos e ajustes") : T.t("%s arquivos  ·  %s", grouped(String.valueOf(totalFiles)), Ui.size(totalBytes));
+        LinearLayout sync = card(R.drawable.ic_restart, 0xFF9141AC, T.t("Sincronização automática"), autoSummary(), v -> {
+            if (!mine()) {
+                shell.toast(T.t("A sincronização automática é só da sua conta."));
+                return;
+            }
+            syncOpen = !syncOpen;
+            drawHome();
+        });
+        View arrow = sync.getChildAt(sync.getChildCount() - 1);
+        arrow.setRotation(syncOpen ? 90 : 0);
+        LinearLayout col = Ui.column(c);
+        col.addView(card(R.drawable.ic_upload, 0xFF1C71D8, T.t("Fazer backup"), found, v -> {
+            if (items == null) scan(this::list);
+            else list();
+        }), Ui.wide(0));
+        col.addView(card(R.drawable.ic_download, 0xFF26A269, T.t("Restaurar dados"), T.t("Pôr de volta o que está num backup"), v -> backups()), Ui.wide(12));
+        col.addView(sync, Ui.wide(12));
+        if (syncOpen && mine()) col.addView(syncBelow(), Ui.wide(8));
+        android.widget.ScrollView old = page.body.findViewWithTag("inicio");
+        int at = old == null ? 0 : old.getScrollY();
+        android.widget.ScrollView sc = Ui.page(c, col);
+        sc.setTag("inicio");
+        sc.post(() -> sc.scrollTo(0, at));
+        page.body(sc);
+    }
+
+    // ---------------- automatic backups ----------------
+
+    private static final int[] FREQS = {1, 7, 30};
+    private static final String[] FREQ_NAMES = {"24 horas", "1 Semana", "1 Mês"};
+    private Map<String, String> auto = new LinkedHashMap<>();  // auto.conf: empty while off
+    private int freq = 1;                                      // in days
+    private boolean syncOpen;
+
+    private boolean autoOn() { return !auto.isEmpty(); }
+
+    private static Map<String, String> conf(String text) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (String l : text.split("\n")) {
+            int eq = l.indexOf('=');
+            if (eq > 0) m.put(l.substring(0, eq).trim(), l.substring(eq + 1).trim());
+        }
+        return m;
+    }
+
+    private static String freqName(int days) {
+        for (int i = 0; i < FREQS.length; i++) if (FREQS[i] == days) return T.t(FREQ_NAMES[i]);
+        return T.t("A cada %s dias", days);
+    }
+
+    private String autoSummary() {
+        if (!autoOn()) return T.t("Desligada");
+        long last = num(auto.get("ultimo"));
+        String when = last <= 0 ? T.t("ainda não feito")
+                : T.t("último: %s", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, T.locale()).format(new Date(last * 1000)));
+        return (freq == 1 ? T.t("A cada 24 horas") : freqName(freq)) + "  ·  " + when;
+    }
+
+    /** Right below the card: the switch, Frequência de sincronização with its square boxes, and what to do now. */
+    private View syncBelow() {
+        Ui.Group g = new Ui.Group(c, null, T.t("O backup automático usa uma chave guardada nesta conta e substitui o anterior (Backup/automatico.sbk)."));
+        g.add(Ui.switchRow(c, R.drawable.ic_restart, T.t("Sincronização automática"), null, autoOn(), on -> {
+            if (on) turnOn();
+            else turnOff();
+        }));
+        LinearLayout box = Ui.column(c);
+        box.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(8), Ui.dp(8));
+        TextView title = Ui.bold(Ui.text(c, T.t("Frequência de sincronização"), 15, Theme.fg()));
+        title.setPadding(Ui.dp(10), 0, 0, Ui.dp(4));
+        box.addView(title);
+        boolean custom = true;
+        for (int f : FREQS) custom &= f != freq;
+        for (int i = 0; i <= FREQS.length; i++) {
+            boolean mine = i < FREQS.length ? FREQS[i] == freq : custom;
+            String label = i < FREQS.length ? T.t(FREQ_NAMES[i]) : custom ? T.t("Personalizado: a cada %s dias", freq) : T.t("Personalizado");
+            int n = i;
+            LinearLayout row = new LinearLayout(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(48));
+            row.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+            row.setBackground(Ui.press(null, 10, Theme.fg()));
+            row.addView(Ui.checkBox(c, mine, false));
+            TextView t = Ui.text(c, label, 15, Theme.fg());
+            t.setPadding(Ui.dp(16), 0, 0, 0);
+            row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setContentDescription(mine ? T.t("Marcado: %s", label) : T.t("Desmarcado: %s", label));
+            row.setOnClickListener(v -> {
+                if (n < FREQS.length) setFreq(FREQS[n]);
+                else shell.ask(T.t("Personalizado"), T.t("A cada quantos dias? De 1 a 365."), T.t("Dias"), "", false, T.t("Salvar"), typed -> {
+                    long d = num(typed);
+                    if (d < 1 || d > 365) shell.toast(T.t("Digite um número de 1 a 365"));
+                    else setFreq((int) d);
+                });
+            });
+            box.addView(row, Ui.wide(0));
+        }
+        g.add(box);
+        if (autoOn()) {
+            g.add(Ui.nextRow(c, R.drawable.ic_upload, T.t("Fazer agora"), null, v -> autoNow()));
+            g.add(Ui.nextRow(c, R.drawable.ic_check, T.t("Escolher o que vai"), null, v -> {
+                if (items == null) scan(this::list);
+                else list();
+            }));
+        }
+        return g;
+    }
+
+    private void setFreq(int days) {
+        freq = days;
+        if (autoOn()) writeAuto(num(auto.get("ultimo")));
+        drawHome();
+    }
+
+    private void writeAuto(long last) {
+        auto.put("frequencia", String.valueOf(freq));
+        auto.put("ultimo", String.valueOf(last));
+        Session.call(null, "write", dir() + "/auto.conf", "frequencia=" + freq + "\nultimo=" + last + "\n");
+    }
+
+    private void saveAutoSelection() {
+        if (items != null) Session.call(null, "write", dir() + "/auto.selecao", selection());
+    }
+
+    /** First a key to write down (the one every automatic backup uses), then the files that make it on. */
+    private void turnOn() {
+        if (items == null) {
+            scan(() -> {
+                syncOpen = true;
+                drawHome();
+                turnOn();
+            });
+            return;
+        }
+        Session.call(r -> {
+            String key = r.text().trim();
+            if (missing(r)) return;
+            if (!r.ok() || key.length() != 20) {
+                shell.toast(T.t("Não foi possível criar a chave"));
+                drawHome();
+                return;
+            }
+            showKey(key, k -> {
+                String d = dir();
+                Session.call(w -> Session.call(m -> {
+                    saveAutoSelection();
+                    writeAuto(0);  // the first one right away: the system runs it within a minute
+                    shell.toast(T.t("Sincronização automática ligada"));
+                    drawHome();
+                }, "run", "", "chmod", "600", d + "/auto.chave"), "write", d + "/auto.chave", k + "\n");
+            }, this::drawHome);
+        }, "run", "", BIN, "key");
+    }
+
+    private void turnOff() {
+        String d = dir();
+        auto.clear();
+        Session.call(r -> drawHome(), "run", "", "rm", "-f", "--", d + "/auto.conf", d + "/auto.chave", d + "/auto.selecao");
+    }
+
+    private void autoNow() {
+        cancelFile = null;
+        Progress p = new Progress(T.t("Backup automático"), T.t("Copiando…"));
+        background(false, T.t("Fazer backup da conta %s", account), "", f -> {
+            if (f[0].equals("progresso") && f.length > 4) {
+                long done = num(f[1]), all = num(f[2]);
+                p.set(T.t("Copiando… %s de %s", grouped(f[1]), grouped(f[2])), all == 0 ? 0 : (int) (num(f[3]) * 100 / Math.max(1, num(f[4]))), done);
+            }
+        }, f -> {
+            shell.pin(this, PKG, null, -1);
+            page.onBack = null;
+            if (f[0].equals("ok")) shell.toast(T.t("Backup automático feito"));
+            else shell.toast(f.length > 2 ? f[2] : T.t("O backup automático não deu certo"));
+            home();
+        }, "auto", account);
+    }
+
+    /** Appearance and region (kept in Android) into the files that go in the backup, as the shell also does. */
+    private void keepSettings() {
+        int a = 0;
+        for (int i = 0; i < Theme.ACCENTS.length; i++) if (Theme.ACCENTS[i] == Theme.accent) a = i;
+        Session.call(null, "write", dir() + "/aparencia.conf", "tema=" + (Theme.dark ? "escuro" : "claro") + "\ncor=" + a + "\npapel=" + Theme.wallpaper
+                + "\ntexto=" + Theme.textScale + "\n");
+        Session.call(null, "write", dir() + "/regiao.conf", "fuso=" + T.zone() + "\nhoras=" + T.hours() + "\nsemana=" + T.firstDay() + "\n");
+    }
+
+    /** After a restore with them: the appearance and region of the backup in use. */
+    private void applySettings(Runnable then) {
+        Session.call(a -> Session.call(r -> {
+            if (a.ok()) {
+                Map<String, String> m = conf(a.text());
+                if (m.containsKey("tema")) Theme.dark = !"claro".equals(m.get("tema"));
+                if (m.containsKey("cor")) Theme.accent = Theme.ACCENTS[(int) Math.floorMod(num(m.get("cor")), (long) Theme.ACCENTS.length)];
+                if (m.containsKey("papel")) Theme.wallpaper = (int) Math.max(0, Math.min(Theme.WALLPAPER_NAMES.length - 1, num(m.get("papel"))));
+                try {
+                    if (m.containsKey("texto")) Theme.textScale = Math.max(0.85f, Math.min(1.5f, Float.parseFloat(m.get("texto"))));
+                } catch (NumberFormatException ignored) {
+                    // the size of now stays
+                }
+            }
+            if (r.ok()) {
+                Map<String, String> m = conf(r.text());
+                if (m.containsKey("fuso")) T.zone(m.get("fuso"));
+                if (m.containsKey("horas")) T.hours(m.get("horas"));
+                if (m.containsKey("semana")) T.firstDay((int) num(m.get("semana")));
+            }
+            if (a.ok()) shell.restyle();
+            then.run();
+        }, "read", dir() + "/regiao.conf"), "read", dir() + "/aparencia.conf");
+    }
+
+    private LinearLayout card(int icon, int color, String title, String sub, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(Ui.dp(20), Ui.dp(24), Ui.dp(20), Ui.dp(24));
@@ -348,6 +568,7 @@ public final class BackupApp extends ShellApp {
         page.title(T.t("Fazer backup"), T.t("Conta: %s", account));
         page.onBack = () -> {
             page.onBack = null;
+            if (autoOn()) saveAutoSelection();
             home();
             return true;
         };
@@ -360,8 +581,10 @@ public final class BackupApp extends ShellApp {
                 files += x.files;
                 bytes += x.bytes;
             }
+            boolean picks = x.id.equals("galeria") || x.id.equals("arquivos");
             String sub = x.files == 0 && !x.id.equals("sistema") ? T.t("Vazio") : T.t("%s arquivos  ·  %s", grouped(String.valueOf(x.files)), Ui.size(x.bytes));
             if (on && p != null && !p.isEmpty()) sub = T.t("%s escolhidos", p.size()) + "  ·  " + sub;
+            else if (on && picks) sub = T.t("Tudo") + "  ·  " + sub;
             if (!on) sub = T.t("Fora do backup");
             android.widget.ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
             mark.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
@@ -370,7 +593,18 @@ public final class BackupApp extends ShellApp {
                 if (!off.remove(x.id)) off.add(x.id);
                 list();
             });
-            g.add(Ui.row(c, iconOf(x.id), name(x.id), sub, mark, v -> open(x)));
+            LinearLayout row = Ui.row(c, iconOf(x.id), name(x.id), sub, mark, v -> open(x));
+            if (!picks) {  // the arrow: down while its parts show below
+                android.widget.ImageView arrow = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
+                arrow.setRotation(expanded.contains(x.id) ? 90 : 0);
+                row.addView(arrow, 2);
+            }
+            g.add(row);
+            if (picks && on && p != null && !p.isEmpty()) g.add(chosenList(x, p));
+            if (!picks && expanded.contains(x.id)) {
+                View parts = partsBelow(x);
+                if (parts != null) g.add(parts);
+            }
         }
         long f = files, b = bytes;
         TextView go = Ui.button(c, T.t("Fazer backup"), Ui.SUGGESTED, v -> {
@@ -379,7 +613,12 @@ public final class BackupApp extends ShellApp {
         });
         TextView sum = Ui.text(c, T.t("Cerca de %s arquivos  ·  %s", grouped(String.valueOf(f)), Ui.size(b)), 14, Theme.dim());
         sum.setGravity(Gravity.CENTER);
-        page.body(Ui.page(c, g, sum, go));
+        android.widget.ScrollView old = page.body.findViewWithTag("lista");
+        int at = old == null ? 0 : old.getScrollY();
+        android.widget.ScrollView sc = Ui.page(c, g, sum, go);
+        sc.setTag("lista");
+        sc.post(() -> sc.scrollTo(0, at));
+        page.body(sc);
     }
 
     private List<String> ids() {
@@ -388,7 +627,7 @@ public final class BackupApp extends ShellApp {
         return l;
     }
 
-    /** A tap on an item: the Gallery and Files open to choose, the others show their parts below. */
+    /** A tap on an item: the Gallery and Files open to choose; the others show their parts right below. */
     private void open(Item x) {
         List<String> now = parts.containsKey(x.id) ? parts.get(x.id) : new ArrayList<>();
         if ((x.id.equals("galeria") || x.id.equals("arquivos")) && mine()) {
@@ -408,9 +647,16 @@ public final class BackupApp extends ShellApp {
             shell.toast(T.t("Para escolher arquivos de outra conta, entre nela. Por ora vai tudo."));
             return;
         }
-        if (x.id.equals(BROWSER)) checklist(x, VEU, now);
-        else if (x.id.equals("sistema")) checklist(x, SYSTEM, now);
-        else Session.call(r -> {  // the files the app keeps, by name
+        if (expanded.remove(x.id)) {
+            list();
+            return;
+        }
+        if (x.id.equals(BROWSER) || x.id.equals("sistema") || found.containsKey(x.id)) {
+            expanded.add(x.id);
+            list();
+            return;
+        }
+        Session.call(r -> {  // the files the app keeps, by name
             List<String[]> l = new ArrayList<>();
             List<String> d = new ArrayList<>();
             for (String[] y : r.rows(5))
@@ -418,42 +664,130 @@ public final class BackupApp extends ShellApp {
                     l.add(new String[] {y[0], y[0]});
                     d.add(y[1].equals("d") ? T.t("Pasta") : Ui.size(num(y[2])));
                 }
-            checklist(x, l.toArray(new String[0][]), now, d.toArray(new String[0]));
+            if (l.isEmpty()) {
+                shell.toast(T.t("Este aplicativo não guardou nada ainda."));
+                return;
+            }
+            found.put(x.id, l.toArray(new String[0][]));
+            foundDetails.put(x.id, d.toArray(new String[0]));
+            expanded.add(x.id);
+            list();
         }, "ls", x.root);
     }
 
-    private void checklist(Item x, String[][] what, List<String> now) { checklist(x, what, now, null); }
+    private String[][] whatOf(Item x) { return x.id.equals(BROWSER) ? VEU : x.id.equals("sistema") ? SYSTEM : found.get(x.id); }
 
-    /** The parts of an item, in the list that opens at the bottom: square boxes with the names beside them. */
-    private void checklist(Item x, String[][] what, List<String> now, String[] details) {
-        if (what.length == 0) {
-            shell.toast(T.t("Este aplicativo não guardou nada ainda."));
-            return;
-        }
-        String[] labels = new String[what.length];
+    /** Below an item that is open: its parts, a square box and the name beside it; a tap anywhere on the row. */
+    private View partsBelow(Item x) {
+        String[][] what = whatOf(x);
+        if (what == null || what.length == 0) return null;
+        String[] details = foundDetails.get(x.id);
+        List<String> now = parts.containsKey(x.id) ? parts.get(x.id) : new ArrayList<>();
         boolean[] on = new boolean[what.length];
+        boolean every = true;
         for (int k = 0; k < what.length; k++) {
-            String[] w = what[k];
             boolean in = now.isEmpty();
-            for (int i = 1; i < w.length; i++) in |= now.contains(w[i]);
+            for (int i = 1; i < what[k].length; i++) in |= now.contains(what[k][i]);
             on[k] = in && !off.contains(x.id);
-            labels[k] = what == VEU || what == SYSTEM ? T.t(w[0]) : w[0];
+            every &= on[k];
         }
-        shell.bottomList(name(x.id), labels, details, on, () -> {
-            int count = 0;
-            for (boolean b : on) if (b) count++;
-            if (count == 0) {
-                off.add(x.id);
-                parts.remove(x.id);
-            } else {
-                off.remove(x.id);
-                List<String> p = new ArrayList<>();
-                if (count < what.length)
-                    for (int k = 0; k < what.length; k++) if (on[k]) for (int i = 1; i < what[k].length; i++) p.add(what[k][i]);
-                parts.put(x.id, p);
+        LinearLayout box = Ui.column(c);
+        box.setPadding(Ui.dp(14), Ui.dp(2), Ui.dp(8), Ui.dp(8));
+        box.setBackgroundColor((Theme.accent & 0xFFFFFF) | 0x0D000000);
+        if (what.length > 1) {
+            boolean full = every;
+            TextView all = Ui.bold(Ui.text(c, full ? T.t("Tirar tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
+            all.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(6));
+            all.setBackground(Ui.press(null, 10, Theme.accentText()));
+            all.setOnClickListener(v -> {
+                java.util.Arrays.fill(on, !full);
+                setParts(x, what, on);
+            });
+            LinearLayout top = new LinearLayout(c);
+            top.setGravity(Gravity.END);
+            top.addView(all);
+            box.addView(top, Ui.wide(0));
+        }
+        for (int k = 0; k < what.length; k++) {
+            int n = k;
+            String label = what == VEU || what == SYSTEM ? T.t(what[k][0]) : what[k][0];
+            LinearLayout row = new LinearLayout(c);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(48));
+            row.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+            row.setBackground(Ui.press(null, 10, Theme.fg()));
+            row.addView(Ui.checkBox(c, on[k], false));
+            LinearLayout col = Ui.column(c);
+            col.setPadding(Ui.dp(16), 0, 0, 0);
+            col.addView(Ui.text(c, label, 15, Theme.fg()));
+            String d = details != null && k < details.length ? details[k] : what == SYSTEM ? systemHint(what[k][1]) : null;
+            if (d != null && !d.isEmpty()) col.addView(Ui.text(c, d, 13, Theme.dim()));
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setContentDescription(on[k] ? T.t("Marcado: %s", label) : T.t("Desmarcado: %s", label));
+            row.setOnClickListener(v -> {
+                on[n] = !on[n];
+                setParts(x, what, on);
+            });
+            box.addView(row, Ui.wide(0));
+        }
+        return box;
+    }
+
+    private static String systemHint(String part) {
+        if (part.equals("conta") || part.equals("contas")) return T.t("Pede a senha de um administrador");
+        return null;
+    }
+
+    /** The boxes into parts and off: nothing marked leaves the item out, everything marked takes it whole. */
+    private void setParts(Item x, String[][] what, boolean[] on) {
+        int count = 0;
+        for (boolean b : on) if (b) count++;
+        if (count == 0) {
+            off.add(x.id);
+            parts.remove(x.id);
+        } else {
+            off.remove(x.id);
+            List<String> p = new ArrayList<>();
+            if (count < what.length)
+                for (int k = 0; k < what.length; k++) if (on[k]) for (int i = 1; i < what[k].length; i++) p.add(what[k][i]);
+            parts.put(x.id, p);
+        }
+        list();
+    }
+
+    /** Under Gallery and Files: what was chosen, each with an X that takes it off the list. */
+    private View chosenList(Item x, List<String> chosen) {
+        LinearLayout box = Ui.column(c);
+        box.setPadding(Ui.dp(14), Ui.dp(2), Ui.dp(4), Ui.dp(6));
+        box.setBackgroundColor((Theme.accent & 0xFFFFFF) | 0x0D000000);
+        for (String rel : new ArrayList<>(chosen)) {
+            int slash = rel.lastIndexOf('/');
+            String name = rel.substring(slash + 1), from = slash < 0 ? null : rel.substring(0, slash);
+            for (int i = 0; from != null && i < 3; i++) {
+                String[] disk = {"Download", "Midia", "Documentos"}, shown = {T.t("Download"), T.t("Mídia"), T.t("Documentos")};
+                if (from.equals(disk[i]) || from.startsWith(disk[i] + "/")) from = shown[i] + from.substring(disk[i].length());
             }
-            list();
-        });
+            boolean folder = !name.contains(".");
+            android.widget.ImageView remove = Ui.iconButton(c, R.drawable.ic_close, T.t("Tirar da lista: %s", name), Theme.dim(), v -> {
+                List<String> p = parts.get(x.id);
+                if (p != null) p.remove(rel);
+                list();
+            });
+            LinearLayout row = Ui.row(c, folder ? R.drawable.ic_folder : R.drawable.ic_file, name, from, remove, null);
+            row.setMinimumHeight(Ui.dp(48));
+            box.addView(row, Ui.wide(0));
+        }
+        return box;
+    }
+
+    /** Conta and Contas come from the account files, which only an administrator reads. */
+    private boolean needsAdmin() {
+        if (!mine()) return true;
+        if (off.contains("sistema") || items == null) return false;
+        boolean has = false;
+        for (Item x : items) has |= x.id.equals("sistema");
+        List<String> p = parts.get("sistema");
+        return has && (p == null || p.isEmpty() || p.contains("conta") || p.contains("contas"));
     }
 
     /** What "backup create" reads after the key: an item a line, or "item<TAB>path" for parts of it. */
@@ -478,11 +812,11 @@ public final class BackupApp extends ShellApp {
                 shell.toast(T.t("Não foi possível criar a chave"));
                 return;
             }
-            showKey(key);
+            showKey(key, this::create, null);
         }, "run", "", BIN, "key");
     }
 
-    private void showKey(String key) {
+    private void showKey(String key, java.util.function.Consumer<String> then, Runnable cancelled) {
         LinearLayout box = Ui.column(c);
         TextView k = Ui.bold(Ui.text(c, key.substring(0, 5) + " " + key.substring(5, 10) + "\n" + key.substring(10, 15) + " " + key.substring(15), 24, Theme.fg()));
         k.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -500,15 +834,15 @@ public final class BackupApp extends ShellApp {
         }), Ui.wide(10));
         shell.dialog(T.t("Sua chave de segurança"),
                 T.t("Guarde esta chave. Ela é a única forma de restaurar este backup: sem ela ninguém abre o arquivo, nem o Shield OS."), box)
-                .button(T.t("Anotei a chave"), Ui.SUGGESTED, () -> confirmKey(key))
-                .button(T.t("Cancelar"), Ui.FLAT, null);
+                .button(T.t("Anotei a chave"), Ui.SUGGESTED, () -> confirmKey(key, then, cancelled))
+                .button(T.t("Cancelar"), Ui.FLAT, cancelled);
     }
 
-    private void confirmKey(String key) {
+    private void confirmKey(String key, java.util.function.Consumer<String> then, Runnable cancelled) {
         shell.ask(T.t("Confirme a chave"), T.t("Digite os 4 últimos caracteres da chave."), T.t("4 últimos caracteres"), "", false, T.t("Confirmar"), typed -> {
-            if (typed.trim().equals(key.substring(16))) create(key);
+            if (typed.trim().equals(key.substring(16))) then.accept(key);
             else shell.dialog(T.t("Não confere"), T.t("Os 4 últimos caracteres não são esses. Veja a chave de novo."), null)
-                    .button(T.t("Ver a chave"), Ui.SUGGESTED, () -> showKey(key)).button(T.t("Cancelar"), Ui.FLAT, null);
+                    .button(T.t("Ver a chave"), Ui.SUGGESTED, () -> showKey(key, then, cancelled)).button(T.t("Cancelar"), Ui.FLAT, cancelled);
         });
     }
 
@@ -519,7 +853,7 @@ public final class BackupApp extends ShellApp {
         Progress p = new Progress(T.t("Fazendo backup"), T.t("Copiando…"));
         Session.call(m -> {
             String input = key + "\n" + selection();
-            background(!mine(), T.t("Fazer backup da conta %s", account), input, f -> {
+            background(needsAdmin(), T.t("Fazer backup da conta %s", account), input, f -> {
                 if (f[0].equals("progresso") && f.length > 4) {
                     long done = num(f[1]), all = num(f[2]);
                     p.set(T.t("Copiando… %s de %s", grouped(f[1]), grouped(f[2])), all == 0 ? 0 : (int) (num(f[3]) * 100 / Math.max(1, num(f[4]))), done);
@@ -684,9 +1018,13 @@ public final class BackupApp extends ShellApp {
             page.onBack = null;
             if (f[0].equals("ok")) {
                 items = null;  // what there is changed
-                page.title(T.t("Dados restaurados"), null);
-                page.body(Ui.page(c, Ui.status(c, R.drawable.ic_check, T.t("Dados restaurados"), T.t("%s arquivos voltaram para a conta %s.", grouped(f.length > 1 ? f[1] : "0"), account)),
-                        Ui.button(c, T.t("Concluir"), Ui.SUGGESTED, v -> home())));
+                Runnable shown = () -> {
+                    page.title(T.t("Dados restaurados"), null);
+                    page.body(Ui.page(c, Ui.status(c, R.drawable.ic_check, T.t("Dados restaurados"), T.t("%s arquivos voltaram para a conta %s.", grouped(f.length > 1 ? f[1] : "0"), account)),
+                            Ui.button(c, T.t("Concluir"), Ui.SUGGESTED, v -> home())));
+                };
+                if (want.contains("sistema") && mine()) applySettings(shown);  // appearance and region of the backup
+                else shown.run();
             } else if (f.length > 1 && f[1].equals("chave")) {
                 shell.dialog(T.t("Chave incorreta ou arquivo danificado"), T.t("Nada foi alterado. Confira a chave e tente de novo."), null).button(T.t("Fechar"), Ui.FLAT, null);
                 backups();

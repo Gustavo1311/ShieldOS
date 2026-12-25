@@ -6,6 +6,8 @@
 //   backup create <account> <file>  stdin: the key, then what to copy (one item a line, or "item<TAB>path")
 //   backup info <file>              stdin: the key; prints what the backup holds
 //   backup restore <file> <account> stdin: the key, then the items to put back
+//   backup auto [account]           automatic backups that are due (run by init every minute, as root); with an
+//                                   account, that one now, whatever the time
 //   backup --fundo <log> <command> ...  the same, in the background: what it prints goes to <log>
 //
 // The .sbk file: "SBKP" | version 1 | PBKDF2 iterations (u32) | salt[16] | nonce[12] (all in clear, 37 bytes), then
@@ -33,12 +35,20 @@ const uint32_t MIN_ITERATIONS = 200000;
 // settings of the whole system that belong in a backup (the rest of /etc/shield is about this phone: who logged in
 // last, fingerprints)
 const char *const SYSTEM_FILES[] = {"locale", "privacy.conf"};
+// settings of the person that the shell keeps in Android, written by it into the folder of Shield Backup
+const char *const PERSON_FILES[] = {"aparencia.conf", "regiao.conf"};
+// made from the account files (only root reads /etc/shadow): "conta" is the password of the account, "contas" the
+// other accounts of the phone (name, administrator or not, password)
+const char *const ACCOUNT_PARTS[] = {"conta", "contas"};
 // Véu: lists that are added to what is there when put back (nothing of the phone is lost)
 const char *const MERGED[] = {"favoritos", "historico", "atalhos"};
+
+bool quiet = false;  // "backup auto" from init: nobody reads it
 
 // a line for the app that reads it (Shield Backup), not for people: never translated
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void say(const char *fmt, ...) {
+    if (quiet) return;
     char buf[1024];
     va_list ap;
     va_start(ap, fmt);
@@ -258,6 +268,7 @@ struct Opener {
 struct Item {
     std::string id, root;  // root: the folder it comes from on this phone
     uint64_t files = 0, bytes = 0;
+    std::string account;
 };
 
 struct FileRef {
@@ -266,7 +277,62 @@ struct FileRef {
     uint32_t mode;
     int64_t mtime;
     uint64_t size;
+    bool made = false;  // its bytes are in data, not in a file
+    std::string data;
 };
+
+std::string backup_dir_of(const std::string &account) { return "/data/System/" + account + "/app-backup"; }
+
+bool one_of(const std::string &s, const char *const *list, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (s == list[i]) return true;
+    return false;
+}
+#define ONE_OF(s, list) one_of(s, list, sizeof list / sizeof *list)
+
+// the lines of a file split at ':'
+std::vector<std::vector<std::string>> colon_lines(const std::string &file) {
+    std::vector<std::vector<std::string>> out;
+    std::string data;
+    if (u::read_file(file, data) < 0) return out;
+    for (auto &l : u::split(data, '\n'))
+        if (!l.empty() && l[0] != '#') out.push_back(u::split(l, ':', false));
+    secure_zero(&data[0], data.size());
+    return out;
+}
+
+std::string shadow_hash(const std::string &name) {
+    for (auto &f : colon_lines("/etc/shadow"))
+        if (f.size() >= 2 && f[0] == name) return f[1];
+    return "";
+}
+
+bool in_wheel(const std::string &name) {
+    for (auto &f : colon_lines("/etc/group"))
+        if (f.size() >= 4 && f[0] == "wheel")
+            for (auto &m : u::split(f[3], ',', false))
+                if (m == name) return true;
+    return false;
+}
+
+// "conta": the password of the account; "contas": the other people of the phone. Empty: nothing to say (or no root)
+std::string account_part(const std::string &part, const std::string &account) {
+    if (!u::is_root()) return "";
+    if (part == "conta") {
+        std::string h = shadow_hash(account);
+        return h.empty() ? "" : h + "\n";
+    }
+    std::string out;
+    for (auto &f : colon_lines("/etc/passwd")) {
+        if (f.size() < 7 || f[0] == account) continue;
+        long uid = strtol(f[2].c_str(), nullptr, 10);
+        if (uid < 1000 || uid >= 60000) continue;
+        std::string h = shadow_hash(f[0]);
+        if (h.empty()) continue;
+        out += f[0] + "\t" + (in_wheel(f[0]) ? "1" : "0") + "\t" + h + "\n";
+    }
+    return out;
+}
 
 bool safe_rel(const std::string &rel) {
     if (rel.empty() || rel[0] == '/' || rel.find('\0') != std::string::npos) return false;
@@ -312,6 +378,7 @@ std::vector<Item> items_of(const std::string &account) {
         }
     }
     v.push_back({"sistema", "/etc/shield"});
+    v.back().account = account;
     return v;
 }
 
@@ -328,6 +395,20 @@ std::vector<FileRef> files_of(const Item &it, long &seen, bool progress) {
             kstat_t st;
             std::string full = u::join(it.root, f);
             if (sys_stat(full.c_str(), &st) == 0 && st.type == KT_REG) out.push_back({it.id, f, full, 'f', st.mode, st.mtime, st.size});
+        }
+        if (it.account.empty()) return out;
+        for (const char *f : PERSON_FILES) {
+            kstat_t st;
+            std::string full = u::join(backup_dir_of(it.account), f);
+            if (sys_stat(full.c_str(), &st) == 0 && st.type == KT_REG) out.push_back({it.id, f, full, 'f', st.mode, st.mtime, st.size});
+        }
+        for (const char *p : ACCOUNT_PARTS) {
+            std::string d = account_part(p, it.account);
+            if (d.empty()) continue;
+            FileRef r{it.id, p, "", 'f', 0600, (int64_t)time(nullptr), d.size()};
+            r.made = true;
+            r.data = d;
+            out.push_back(r);
         }
         return out;
     }
@@ -382,10 +463,8 @@ int cmd_scan(const std::string &account) {
     return 0;
 }
 
-int cmd_create(const std::string &account, const std::string &out) {
-    std::string key;
-    std::vector<std::string> lines;
-    read_input(key, lines);
+int create(const std::string &account, const std::string &out, std::string &key, const std::vector<std::string> &lines, uint64_t *files_out = nullptr,
+           uint64_t *bytes_out = nullptr) {
     if (clean_key(key).size() < 8) return fail("chave", u::tr("chave de segurança curta demais"), 2);
     std::map<std::string, std::vector<std::string>> sel;
     for (auto &l : lines) {
@@ -447,6 +526,15 @@ int cmd_create(const std::string &account, const std::string &out) {
             s.put(e);
             continue;
         }
+        if (f.made) {
+            put_le(e, f.data.size(), 8);
+            s.put(e);
+            s.put(f.data);
+            secure_zero(&f.data[0], f.data.size());
+            done_bytes += f.data.size();
+            done_files++;
+            continue;
+        }
         int fd = sys_open(f.full.c_str(), K_O_RDONLY, 0);
         if (fd < 0) {  // gone or not readable since the list was made: written empty, and said so
             put_le(e, 0, 8);
@@ -496,7 +584,16 @@ int cmd_create(const std::string &account, const std::string &out) {
     say("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_files, (unsigned long long)total_bytes,
            (unsigned long long)total_bytes);
     say("ok\t%s\t%llu\n", out.c_str(), (unsigned long long)st.size);
+    if (files_out) *files_out = total_files;
+    if (bytes_out) *bytes_out = (uint64_t)st.size;
     return 0;
+}
+
+int cmd_create(const std::string &account, const std::string &out) {
+    std::string key;
+    std::vector<std::string> lines;
+    read_input(key, lines);
+    return create(account, out, key, lines);
 }
 
 struct Entry {
@@ -562,6 +659,54 @@ std::string target_root(const std::string &id, const std::string &old_root, cons
     return "";
 }
 
+// the password of the account (a line of /etc/shadow) becomes the one of the backup
+bool set_shadow_hash(const std::string &name, const std::string &hash) {
+    if (hash.empty() || hash[0] != '$' || hash.find(':') != std::string::npos || hash.find('\n') != std::string::npos) return false;
+    std::string data, out;
+    u::read_file("/etc/shadow", data);
+    bool done = false;
+    for (auto &l : u::split(data, '\n')) {
+        if (l.empty()) continue;
+        if (!done && u::starts_with(l, name + ":")) {
+            size_t rest = l.find(':', name.size() + 1);
+            out += name + ":" + hash + (rest == std::string::npos ? ":" : l.substr(rest)) + "\n";
+            done = true;
+        } else out += l + "\n";
+    }
+    if (!done) out += name + ":" + hash + ":\n";
+    int r = u::write_file("/etc/shadow", out, false, 0600);
+    secure_zero(&data[0], data.size());
+    secure_zero(&out[0], out.size());
+    return r == 0;
+}
+
+// "conta" and "contas" of a backup, put back (as root): the password of the account, and the accounts that are not
+// on this phone (an account that exists is never changed). Answers how many changed.
+int apply_account_part(const std::string &part, const std::string &data, const std::string &account) {
+    int n = 0;
+    if (part == "conta") {
+        std::string h = u::trim(data.substr(0, data.find('\n')));
+        if (set_shadow_hash(account, h)) n++;
+        return n;
+    }
+    for (auto &l : u::split(data, '\n')) {
+        auto f = u::split(l, '\t', false);
+        if (f.size() < 3 || f[0].empty()) continue;
+        kpasswd_t pw;
+        if (sys_getpwnam(f[0].c_str(), &pw) == 0) continue;  // already here: stays as it is
+        std::string temp = new_key();  // replaced by the password of the backup right after
+        int uid = sys_useradd(f[0].c_str(), temp.c_str(), f[1] == "1");
+        secure_zero(&temp[0], temp.size());
+        if (uid < 0) {
+            say("aviso\tconta %s\t%s\n", f[0].c_str(), u::strerr(uid).c_str());
+            continue;
+        }
+        set_shadow_hash(f[0], f[2]);
+        n++;
+    }
+    return n;
+}
+
 bool merged(const std::string &id, const std::string &rel) {
     if (id != "app:shield-browser") return false;
     for (const char *m : MERGED)
@@ -574,7 +719,12 @@ int cmd_restore(const std::string &file, const std::string &account) {
     std::vector<std::string> lines;
     read_input(key, lines);
     std::set<std::string> want;
-    for (auto &l : lines) want.insert(l.substr(0, l.find('\t')));
+    std::map<std::string, std::set<std::string>> only;  // "item<TAB>part": only those parts of it
+    for (auto &l : lines) {
+        size_t t = l.find('\t');
+        want.insert(l.substr(0, t));
+        if (t != std::string::npos) only[l.substr(0, t)].insert(u::trim(l.substr(t + 1)));
+    }
     if (want.count("sistema") && !u::is_root()) return fail("permissao", u::tr("os ajustes do sistema só voltam com a senha de um administrador"), 13);
     long uid = u::user_uid(account);
     if (uid < 0) return fail("conta", u::tr("conta não encontrada"), 1);
@@ -637,12 +787,29 @@ int cmd_restore(const std::string &file, const std::string &account) {
     while (next_entry(o, e) && e.type != 'E') {
         bool keep = want.count(e.item) && safe_rel(e.rel);
         std::string root = keep ? target_root(e.item, roots[e.item], account) : "";
+        bool person = false, made = false;
         if (e.item == "sistema") {
-            bool allowed = false;
-            for (const char *f : SYSTEM_FILES) allowed = allowed || e.rel == f;
-            keep = keep && allowed;
+            person = ONE_OF(e.rel, PERSON_FILES);
+            made = ONE_OF(e.rel, ACCOUNT_PARTS);
+            keep = keep && (ONE_OF(e.rel, SYSTEM_FILES) || person || made);
         }
+        if (keep && only.count(e.item) && !only[e.item].count(e.rel)) keep = false;
+        if (keep && person) root = backup_dir_of(account);
         std::string path = root.empty() ? "" : u::join(root, e.rel);
+        if (keep && made && e.type == 'f') {  // read whole and put into the account files
+            if (!o.get(data, (size_t)std::min<uint64_t>(e.size, 1u << 20))) break;
+            for (uint64_t left = e.size > (1u << 20) ? e.size - (1u << 20) : 0; left;) {  // never that big: the rest is skipped
+                std::string skip;
+                size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
+                if (!o.get(skip, k)) break;
+                left -= k;
+            }
+            int changed = apply_account_part(e.rel, data, account);
+            secure_zero(&data[0], data.size());
+            say("contas\t%s\t%d\n", e.rel.c_str(), changed);
+            done++;
+            continue;
+        }
         if (e.type == 'd') {
             if (keep && !path.empty()) {
                 u::mkdir_p(path, 0755);
@@ -661,6 +828,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
             continue;
         }
         u::mkdir_p(u::dirname(path), 0755);
+        if (person && u::is_root()) sys_chown(u::dirname(path).c_str(), (int)uid, -1);
         std::string tmp = path + ".restaurando";
         if (!merged(e.item, e.rel)) {  // straight into the file, a piece at a time (videos do not fit in memory)
             int fd = sys_open(tmp.c_str(), K_O_WRONLY | K_O_CREAT | K_O_TRUNC, e.mode & 0777);
@@ -703,7 +871,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
             continue;
         }
         }
-        if (u::is_root() && e.item != "sistema") sys_chown(path.c_str(), (int)uid, -1);
+        if (u::is_root() && (e.item != "sistema" || person)) sys_chown(path.c_str(), (int)uid, -1);
         done++;
         long long now = (long long)time(nullptr);
         if (now != last_report) {
@@ -714,6 +882,94 @@ int cmd_restore(const std::string &file, const std::string &account) {
     o.close();
     say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
     say("ok\t%llu\n", (unsigned long long)done);
+    return 0;
+}
+
+// ---------------- automatic backups ----------------
+// Shield Backup keeps in its folder (out of every backup): auto.conf ("frequencia=<days>", "ultimo=<time>"),
+// auto.chave (the key the person wrote down) and auto.selecao (what goes, as for "create"). The file is always
+// ~/Backup/automatico.sbk: the new one takes the place of the last.
+
+std::map<std::string, std::string> read_conf(const std::string &file) {
+    std::map<std::string, std::string> m;
+    std::string data;
+    if (u::read_file(file, data) < 0) return m;
+    for (auto &l : u::split(data, '\n')) {
+        size_t eq = l.find('=');
+        if (eq != std::string::npos) m[u::trim(l.substr(0, eq))] = u::trim(l.substr(eq + 1));
+    }
+    return m;
+}
+
+// a line for the notifications of the account (shield-notify shows it at its next minute)
+void notice(const std::string &account, long uid, const std::string &title, const std::string &text) {
+    std::string d = "/data/System/" + account + "/shield-notify";
+    u::mkdir_p(d, 0700);
+    std::string f = d + "/avisos.tsv";
+    u::write_file(f, title + "\t" + text + "\tapp-backup\t\n", true, 0600);
+    if (u::is_root() && uid >= 0) {
+        sys_chown(d.c_str(), (int)uid, (int)uid);
+        sys_chown(f.c_str(), (int)uid, (int)uid);
+    }
+}
+
+const long DAY = 86400;
+
+// 0: done or not due; otherwise the status of the backup that failed
+int auto_one(const std::string &account, bool now_anyway) {
+    std::string d = backup_dir_of(account), conf = d + "/auto.conf", lock = d + "/auto.rodando";
+    auto c = read_conf(conf);
+    if (c.empty()) return now_anyway ? fail("desligado", u::tr("a sincronização automática está desligada"), 1) : 0;  // off
+    long days = std::max(1L, std::min(365L, strtol(c["frequencia"].c_str(), nullptr, 10)));
+    long long last = strtoll(c["ultimo"].c_str(), nullptr, 10), now = (long long)time(nullptr);
+    if (!now_anyway && now - last < days * DAY) return 0;
+    kstat_t st;
+    if (sys_stat(lock.c_str(), &st) == 0 && st.mtime > now - 6 * 3600)  // one is running already
+        return now_anyway ? fail("ocupado", u::tr("um backup automático já está sendo feito"), 1) : 0;
+    long uid = u::user_uid(account);
+    u::write_file(lock, std::to_string(now) + "\n", false, 0600);
+    std::string key, sel;
+    u::read_file(d + "/auto.chave", key);
+    u::read_file(d + "/auto.selecao", sel);
+    key = clean_key(key);
+    std::vector<std::string> lines;
+    for (auto &l : u::split(sel, '\n'))
+        if (!u::trim(l).empty()) lines.push_back(l);
+    std::string home = "/home/" + account, dir = home + "/Backup";
+    if (!u::is_dir(dir)) {
+        u::mkdir_p(dir, 0700);
+        if (u::is_root() && uid >= 0) sys_chown(dir.c_str(), (int)uid, (int)uid);
+    }
+    uint64_t files = 0, bytes = 0;
+    int r = key.empty() ? 2 : create(account, dir + "/automatico.sbk", key, lines, &files, &bytes);
+    secure_zero(&key[0], key.size());
+    // a failure tries again in an hour, not every minute
+    long long next_base = r == 0 ? now : now - days * DAY + 3600;
+    u::write_file(conf, "frequencia=" + std::to_string(days) + "\nultimo=" + std::to_string(next_base) + "\n" + (r == 0 ? "" : "erro=1\n"), false, 0600);
+    if (u::is_root() && uid >= 0) sys_chown(conf.c_str(), (int)uid, (int)uid);
+    sys_unlink(lock.c_str());
+    if (r == 0)
+        notice(account, uid, u::tr("Backup automático feito"),
+               u::fmt(u::tr("%llu arquivos  ·  %s"), (unsigned long long)files, u::human_size(bytes).c_str()));
+    else
+        notice(account, uid, u::tr("O backup automático não deu certo"),
+               key.empty() && r == 2 ? u::tr("a chave guardada não foi encontrada") : u::tr("tente de novo no Shield Backup"));
+    return r;
+}
+
+int cmd_auto(int argc, char **argv) {
+    if (argc > 2) {  // "Fazer agora": the person, for their own account (or an administrator)
+        std::string account = argv[2];
+        if (!u::is_root() && u::username(sys_getuid()) != account) return fail("permissao", u::tr("só a própria conta"), 13);
+        return auto_one(account, true);
+    }
+    if (!u::is_root()) return fail("permissao", u::tr("só o sistema roda os backups automáticos"), 13);
+    quiet = true;
+    for (auto &f : colon_lines("/etc/passwd")) {
+        if (f.size() < 7) continue;
+        long uid = strtol(f[2].c_str(), nullptr, 10);
+        if (uid >= 1000 && uid < 60000 && safe_rel(f[0]) && f[0].find('/') == std::string::npos) auto_one(f[0], false);
+    }
     return 0;
 }
 
@@ -768,7 +1024,8 @@ int cmd_backup(int argc, char **argv) {
     if (op == "create" && argc > 3) return cmd_create(argv[2], argv[3]);
     if (op == "info" && argc > 2) return cmd_info(argv[2]);
     if (op == "restore" && argc > 3) return cmd_restore(argv[2], argv[3]);
-    u::err("%s", u::tr("uso: backup key | scan <conta> | create <conta> <arquivo> | info <arquivo> | restore <arquivo> <conta>\n"
+    if (op == "auto") return cmd_auto(argc, argv);
+    u::err("%s", u::tr("uso: backup key | scan <conta> | create <conta> <arquivo> | info <arquivo> | restore <arquivo> <conta> | auto [conta]\n"
                        "  a chave e o que copiar vêm pela entrada (a chave na primeira linha)\n"));
     return 2;
 }

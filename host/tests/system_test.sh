@@ -64,6 +64,25 @@ rm ~/doc.txt ~/Midia/Album/f1.jpg
 cat ~/k.txt ~/sel.txt | backup restore ~/Backup/t.sbk teste | grep -c "^ok"
 echo "R:restored=$(cat ~/doc.txt) $(cat ~/Midia/Album/f1.jpg)"
 echo sistema > ~/sys.txt; cat ~/k.txt ~/sys.txt | backup restore ~/Backup/t.sbk teste; echo "R:sysrestore=$?"
+sudo useradd outra
+outra-senha1
+outra-senha1
+A=/data/System/teste/app-backup; mkdir -p $A; echo -e 'tema=claro\ncor=2' > $A/aparencia.conf
+echo -e 'sistema\tconta\nsistema\tcontas\nsistema\taparencia.conf' > ~/sysp.txt
+sudo sh -c 'cat /home/teste/k.txt /home/teste/sysp.txt | backup create teste /home/teste/Backup/s.sbk' | grep -c "^ok"
+H1=$(sudo grep "^outra:" /etc/shadow); sudo userdel outra > /dev/null; echo escuro > $A/aparencia.conf
+sudo sh -c 'cat /home/teste/k.txt /home/teste/sysp.txt | backup restore /home/teste/Backup/s.sbk teste' | grep -c "^ok"
+H2=$(sudo grep "^outra:" /etc/shadow); echo "R:contas=$(grep -c "^outra:" /etc/passwd) $([ -n "$H1" ] && [ "$H1" = "$H2" ] && echo mesma) $(head -n 1 $A/aparencia.conf)"
+cat ~/k.txt ~/sysp.txt | backup create teste ~/Backup/u.sbk > /dev/null; echo "R:userparts=$(cat ~/k.txt | backup info ~/Backup/u.sbk | grep -c "$(echo -e 'sistema\t1\t')")"
+cp ~/k.txt $A/auto.chave; echo galeria > $A/auto.selecao; echo -e 'frequencia=1\nultimo=0' > $A/auto.conf
+sudo backup auto; echo "R:auto=$(ls ~/Backup | grep -c "^automatico.sbk$") $(grep -c "Backup automático feito" /data/System/teste/shield-notify/avisos.tsv)"
+echo "R:autoinfo=$(cat ~/k.txt | backup info ~/Backup/automatico.sbk | grep -c "$(echo -e '^item\tgaleria')")"
+rm ~/Backup/automatico.sbk; grep ultimo $A/auto.conf > ~/u.txt; echo frequencia=3 > $A/auto.conf; cat ~/u.txt >> $A/auto.conf
+sudo backup auto; echo "R:autonotdue=$(ls ~/Backup | grep -c automatico)"
+echo -e 'frequencia=3\nultimo=0' > $A/auto.conf; echo 1 > $A/auto.rodando; sudo backup auto; echo "R:autolock=$(ls ~/Backup | grep -c automatico)"
+backup auto teste > /dev/null; echo "R:autobusy=$?"
+rm $A/auto.rodando; backup auto teste > /dev/null; echo "R:autonow=$(ls ~/Backup | grep -c "^automatico.sbk$")"
+backup auto outra; echo "R:autoother=$?"
 echo "R:arith=$((6*7))"
 for i in 1 2 3; do echo -n "$i"; done; echo " R:for"
 if [ -d /etc ]; then echo "R:if=ok"; fi
@@ -242,6 +261,15 @@ expect out2.txt "R:wrongkey=2" "a wrong key does not open the backup"
 expect out2.txt "R:cut=[23] mudado" "a cut backup is refused before anything is written"
 expect out2.txt "R:restored=doc-secreto foto-um" "restore puts the files back"
 expect out2.txt "R:sysrestore=13" "system settings only come back with an administrator"
+expect out2.txt "R:contas=1 mesma tema=claro" "an account that is gone comes back with its password, and the appearance of the backup comes back"
+expect out2.txt "R:userparts=1" "without an administrator, Conta and Contas are left out (only the appearance goes)"
+expect out2.txt "R:auto=1 1" "an automatic backup that is due is made, with a notice for the person"
+expect out2.txt "R:autoinfo=1" "the automatic backup opens with the kept key and holds what was chosen"
+expect out2.txt "R:autonotdue=0" "an automatic backup is not made again before its time"
+expect out2.txt "R:autolock=0" "an automatic backup that is running is not started twice"
+expect out2.txt "R:autobusy=1" "Fazer agora while one is running says so (the app does not wait forever)"
+expect out2.txt "R:autonow=1" "Fazer agora makes the automatic backup of the person"
+expect out2.txt "R:autoother=13" "nobody runs the automatic backup of another account"
 expect out2.txt "R:arith=42" "shell arithmetic"
 expect out2.txt "123 R:for" "for loop"
 expect out2.txt "R:if=ok" "if/then/fi"

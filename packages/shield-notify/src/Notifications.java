@@ -210,6 +210,20 @@ public final class Notifications implements Modules.Notify {
         }
         if (changed) saveAlarms();
         for (Alarm m : ring) post(m.app, m.title, m.text, m.arg);
+        notices();
+    }
+
+    /** What programs of the system left for the person (the automatic backup): title, text, app, what it opens. */
+    private void notices() {
+        String f = dir() + "/avisos.tsv";
+        Session.call(r -> {
+            if (!r.ok() || r.text().trim().isEmpty()) return;
+            Session.call(null, "run", "", "rm", "-f", "--", f);
+            for (String ln : r.text().split("\n")) {
+                String[] x = ln.split("\t", -1);
+                if (x.length >= 2 && !x[0].isEmpty()) post(x.length > 2 ? or(x[2]) : null, x[0], x[1], x.length > 3 ? or(x[3]) : null);
+            }
+        }, "read", f);
     }
 
     static long next(long when, String repeat) {
