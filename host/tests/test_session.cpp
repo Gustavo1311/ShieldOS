@@ -114,6 +114,22 @@ int main(int argc, char **argv) {
     check(call({"run", "cofre-123\ncofre-123\n", "vault", "init"}) == 0, "creates a vault");
     check(call({"run", "errada\n", "vault", "unlock"}) != 0, "vault refuses the wrong password");
     check(call({"run", "cofre-123\n", "vault", "unlock"}) == 0, "opens the vault");
+    // Shield Backup: the key, and a search in the background (what the app runs), read from its log
+    {
+        int k = call({"run", "", "backup", "key"});
+        std::string key = out;
+        check(k == 0 && key.size() == 21, ("backup key from the app: status " + std::to_string(k) + " out " + key).c_str());
+        call({"run", "", "mkdir", "-p", "--", "/home/ana/.cache"});
+        int f = call({"run", "", "backup", "--fundo", "/home/ana/.cache/b.log", "scan", "ana"});
+        std::string started = out;
+        std::string log;
+        for (int i = 0; i < 100 && log.find("total\t") == std::string::npos; i++) {
+            usleep(100000);
+            if (call({"read", "/home/ana/.cache/b.log"}) == 0) log = out;
+        }
+        check(f == 0 && log.find("total\t") != std::string::npos,
+              ("backup in the background from the app: status " + std::to_string(f) + " " + started + " log: " + log).c_str());
+    }
     check(call({"write", "/home/ana/Vault/s", "segredo"}) == 0, "writes in the vault");
     {
         // large files: the interface receives a descriptor, with the usual permissions

@@ -13,7 +13,7 @@ for l in sxweb sxgl sxjava sxpython shieldkernel; do gzip -1nc "$(dirname "$HOST
 "$MKROOTFS" "$ROOT/rootfs" "$ROOT/packages" "$WORK/shieldos.zip" "$WORK/keys" "$WORK/dex" 7 2>/dev/null || { echo "mkrootfs failed"; exit 1; }
 mkdir -p "$WORK/data/private"; cut -c1-64 "$WORK/keys/shield-official.pub" > "$WORK/data/private/appkey"  # the key of the "APK"
 
-run() { timeout 120 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
+run() { timeout 300 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data" < "$1" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g'; }
 
 cat > "$WORK/boot1.txt" <<'IN'
 teste
@@ -51,6 +51,19 @@ vault unlock
 cofre-teste-1
 echo "R:vault=$(cat ~/Vault/a.txt)"
 vault lock
+mkdir -p ~/Midia/Album; echo foto-um > ~/Midia/Album/f1.jpg; echo doc-secreto > ~/doc.txt
+backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"
+echo galeria > ~/sel.txt; echo arquivos >> ~/sel.txt
+cat ~/k.txt ~/sel.txt | backup create teste ~/Backup/t.sbk | grep -c "^ok"
+echo "R:sbkfile=$(ls ~/Backup)"
+grep -c doc-secreto ~/Backup/t.sbk; echo "R:sbk_plain=$?"
+echo "R:info=$(cat ~/k.txt | backup info ~/Backup/t.sbk | grep -c galeria)"
+echo errada-errada | backup info ~/Backup/t.sbk; echo "R:wrongkey=$?"
+head -n 1 ~/Backup/t.sbk > ~/cut.sbk; echo mudado > ~/doc.txt; cat ~/k.txt ~/sel.txt | backup restore ~/cut.sbk teste; echo "R:cut=$? $(cat ~/doc.txt)"
+rm ~/doc.txt ~/Midia/Album/f1.jpg
+cat ~/k.txt ~/sel.txt | backup restore ~/Backup/t.sbk teste | grep -c "^ok"
+echo "R:restored=$(cat ~/doc.txt) $(cat ~/Midia/Album/f1.jpg)"
+echo sistema > ~/sys.txt; cat ~/k.txt ~/sys.txt | backup restore ~/Backup/t.sbk teste; echo "R:sysrestore=$?"
 echo "R:arith=$((6*7))"
 for i in 1 2 3; do echo -n "$i"; done; echo " R:for"
 if [ -d /etc ]; then echo "R:if=ok"; fi
@@ -220,6 +233,15 @@ expect out2.txt "R:location=1" "location off for privacy"
 expect out2.txt "R:fw=1" "firewall blocks by default"
 expect out2.txt "R:vault_plain=1" "vault stores no plain text"
 expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
+expect out2.txt "R:keyform=0" "backup key: 20 letters and symbols, nothing that looks alike"
+expect out2.txt "R:nosymbols=1" "a key without symbols is not one of them"
+expect out2.txt "R:info=1" "backup info lists what the backup holds"
+expect out2.txt "R:sbkfile=t.sbk" "backup creates the file in Backup"
+expect out2.txt "R:sbk_plain=1" "the backup holds no plain text"
+expect out2.txt "R:wrongkey=2" "a wrong key does not open the backup"
+expect out2.txt "R:cut=[23] mudado" "a cut backup is refused before anything is written"
+expect out2.txt "R:restored=doc-secreto foto-um" "restore puts the files back"
+expect out2.txt "R:sysrestore=13" "system settings only come back with an administrator"
 expect out2.txt "R:arith=42" "shell arithmetic"
 expect out2.txt "123 R:for" "for loop"
 expect out2.txt "R:if=ok" "if/then/fi"

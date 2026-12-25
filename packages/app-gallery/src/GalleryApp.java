@@ -103,6 +103,13 @@ public final class GalleryApp extends ShellApp {
     }
 
     private boolean unpick() {
+        if (asked != null) {  // Back while choosing for another app: nothing changes there, and it goes back to it
+            asked = null;
+            picked.clear();
+            root.title(T.t("Galeria"), null);
+            show();
+            return false;
+        }
         if (picked.isEmpty()) return false;
         picked.clear();
         show();
@@ -169,6 +176,7 @@ public final class GalleryApp extends ShellApp {
         }
         col.addView(tabs);
         col.addView(albumsTab ? albumList() : content(all), new LinearLayout.LayoutParams(-1, 0, 1));
+        if (asked != null && albumsTab) col.addView(chosenBar());
         root.body(col);
     }
 
@@ -182,14 +190,25 @@ public final class GalleryApp extends ShellApp {
         col.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         Grid g = grid;
         g.post(() -> g.setSelection(first));
-        if (!picked.isEmpty()) col.addView(pickedBar());
+        if (asked != null) col.addView(chosenBar());
+        else if (!picked.isEmpty()) col.addView(pickedBar());
         return col;
     }
 
     private View albumList() {
         Ui.Group g = new Ui.Group(c, null, null);
         for (Map.Entry<String, List<Item>> e : albums.entrySet()) {
-            LinearLayout r = Ui.row(c, 0, label(e.getKey()), count(e.getValue().size()), Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18), v -> openAlbum(e.getKey()));
+            if (asked != null && !e.getKey().startsWith(base())) continue;  // choosing for a backup: only what is in Mídia
+            View end = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
+            if (asked != null) {  // the mark chooses the whole album
+                boolean on = picked.contains(e.getKey());
+                ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
+                mark.setPadding(Theme.dp(10), Theme.dp(10), Theme.dp(10), Theme.dp(10));
+                mark.setContentDescription(on ? T.t("Tirar do backup: %s", label(e.getKey())) : T.t("Pôr no backup: %s", label(e.getKey())));
+                mark.setOnClickListener(v -> toggle(e.getKey()));
+                end = mark;
+            }
+            LinearLayout r = Ui.row(c, 0, label(e.getKey()), count(e.getValue().size()), end, v -> openAlbum(e.getKey()));
             ImageView i = new ImageView(c);
             i.setScaleType(ImageView.ScaleType.CENTER_CROP);
             i.setBackground(Ui.round(Theme.button(), 10));
@@ -421,9 +440,22 @@ public final class GalleryApp extends ShellApp {
     private TextView caption;
     private View play, top, bottom;
     private boolean external;  // opened by another app: Back returns to it
+    // another app asked for photos (Shield Backup): a tap chooses, albums are chosen whole with their mark
+    private ShellApp.Pick asked;
 
     @Override
     public void open(Object arg) {
+        if (arg instanceof ShellApp.Pick) {
+            asked = (ShellApp.Pick) arg;
+            picked.clear();
+            picked.addAll(asked.chosen);
+            albumsTab = true;
+            albumPage = null;
+            album = null;
+            root.title(asked.title, null);
+            show();
+            return;
+        }
         String p = (String) arg;
         Media.async(() -> {
             List<Item> near = new ArrayList<>();
@@ -638,14 +670,14 @@ public final class GalleryApp extends ShellApp {
             setVisibility(i < 0 ? INVISIBLE : VISIBLE);
             if (i < 0) return;
             Item x = items.get(i);
-            boolean on = picked.contains(x.path);
+            boolean on = picked.contains(x.path) || asked != null && picked.contains(x.path.substring(0, Math.max(0, x.path.lastIndexOf('/'))));
             setContentDescription(x.name);
             Media.thumb(img, x.path, x.size + "." + x.date, Theme.dp(130));
             badge.setVisibility(x.kind == Media.VIDEO ? VISIBLE : GONE);
             check.setVisibility(on ? VISIBLE : GONE);
             img.setAlpha(on ? 0.6f : 1);
             setOnClickListener(v -> {
-                if (picked.isEmpty()) view(items, i);
+                if (asked == null && picked.isEmpty()) view(items, i);
                 else toggle(x.path);
             });
             setOnLongClickListener(v -> {
@@ -656,7 +688,38 @@ public final class GalleryApp extends ShellApp {
     }
 
     private void toggle(String path) {
-        if (!picked.remove(path)) picked.add(path);
+        String folder = path.substring(0, Math.max(0, path.lastIndexOf('/')));
+        if (asked != null && picked.contains(folder)) {  // its whole album is chosen already
+            shell.toast(T.t("Já entra com o álbum escolhido"));
+            return;
+        }
+        if (!picked.remove(path)) {
+            if (asked != null) picked.removeIf(p -> p.startsWith(path + "/"));  // an album takes the place of its photos
+            picked.add(path);
+        }
         show();
+    }
+
+    /** Choosing for another app: how many, and Usar, which answers it and goes back to it. */
+    private View chosenBar() {
+        LinearLayout b = new LinearLayout(c);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setBackgroundColor(Theme.sidebar());
+        b.setPadding(Theme.dp(16), Theme.dp(6), Theme.dp(12), Theme.dp(6));
+        TextView t = Ui.text(c, picked.isEmpty() ? T.t("Nada escolhido: entra tudo") : T.t("%s escolhidos", picked.size()), 14, Theme.fg());
+        t.setSingleLine(true);
+        b.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        b.addView(Ui.button(c, T.t("Usar no backup"), Ui.SUGGESTED, v -> {
+            ShellApp.Pick p = asked;
+            List<String> out = new ArrayList<>(picked);
+            asked = null;
+            picked.clear();
+            albumPage = null;
+            album = null;
+            root.title(T.t("Galeria"), null);
+            shell.back();
+            if (p != null) p.done.accept(out);
+        }), new LinearLayout.LayoutParams(-2, -2));
+        return b;
     }
 }

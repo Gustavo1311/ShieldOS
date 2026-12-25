@@ -37,6 +37,17 @@ function(shield_program name)
 endfunction()
 
 file(GLOB WEB_SRC ${U}/web/*.cpp ${U}/web/js/*.cpp)
+# the stack switch of the Véu coroutines cannot run under a shadow stack (Intel CET): without this mark on coro.cpp,
+# the programs are not marked as ready for one, and the system does not turn it on for them
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fcf-protection=none SHIELD_HAS_CF_NONE)
+if(SHIELD_HAS_CF_NONE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+    foreach(f ${WEB_SRC})
+        if(f MATCHES "/js/coro\\.cpp$")
+            set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS -fcf-protection=none)
+        endif()
+    endforeach()
+endif()
 shield_program(sxweb ${CMAKE_CURRENT_LIST_DIR}/sxweb.cpp ${U}/browser.cpp ${WEB_SRC})
 shield_program(sxgl ${CMAKE_CURRENT_LIST_DIR}/sxgl.cpp ${U}/gl_cmds.cpp ${U}/sgl.cpp)
 shield_program(sxjava ${CMAKE_CURRENT_LIST_DIR}/sxjava.cpp)

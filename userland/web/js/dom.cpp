@@ -824,7 +824,7 @@ bool propagate(Engine &E, Node *target, const Value &ev, const std::string &type
 
 bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
     StackBase sb(*this);
-    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
     bool ok = true;
     try {
@@ -848,7 +848,7 @@ bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
 
 long Engine::run_timers(long now_ms) {
     StackBase sb(*this);
-    if (memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
+    if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
     // runs what is due; timers added while running (promises) run in this turn too, up to a limit
     for (int rounds = 0; rounds < 10000; rounds++) {
@@ -1595,10 +1595,12 @@ void Engine::setup_dom() {
         }
         E.define(r, "display", Value(display));
         E.define(r, "visibility", Value(visibility));
-        E.define(r, "getPropertyValue", Value(E.make_function("getPropertyValue", [r](Engine &E2, Value, std::vector<Value> &x) -> Value {
+        Obj *gpv = E.make_function("getPropertyValue", [r](Engine &E2, Value, std::vector<Value> &x) -> Value {
             Value v = E2.get(Value(r), E2.to_string(arg(x, 0)));
             return v.undef() ? Value("") : v;
-        }, 1)));
+        }, 1);
+        gpv->keep.push_back(Value(r));
+        E.define(r, "getPropertyValue", Value(gpv));
         return Value(r);
     });
     fn(global, "matchMedia", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -1996,6 +1998,7 @@ void Engine::setup_dom() {
             E.define(x, "timeout", Value(0));
             return Value(x);
         }, 0);
+        XhrC->keep.push_back(Value(xhr_proto));
         define(XhrC, "prototype", Value(xhr_proto));
         define(xhr_proto, "constructor", Value(XhrC));
         for (auto &kv : std::vector<std::pair<const char *, int>>{{"UNSENT", 0}, {"OPENED", 1}, {"HEADERS_RECEIVED", 2}, {"LOADING", 3}, {"DONE", 4}}) {

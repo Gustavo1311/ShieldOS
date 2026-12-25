@@ -10,15 +10,24 @@ namespace js {
 
 namespace {
 
-struct Tok {
-    enum T : uint8_t { Num, Str, Template, Ident, Punct, Regex, End } t = End;
-    std::string s;      // identifier, punctuator, string value, regex body
-    std::string flags;  // regex flags
-    double n = 0;
-    bool nl = false;  // a line break before it
-    int line = 1;
+// what only templates and regular expressions have: kept apart, so a token stays small (big scripts have millions)
+struct TokExtra {
+    std::string flags;                      // regex flags
     std::vector<std::string> parts, exprs;  // template: cooked strings and expression sources
     std::vector<std::string> raws;
+};
+
+struct Tok {
+    enum T : uint8_t { Num, Str, Template, Ident, Punct, Regex, End } t = End;
+    bool nl = false;  // a line break before it
+    int line = 1;
+    double n = 0;
+    std::string s;  // identifier, punctuator, string value, regex body
+    std::shared_ptr<TokExtra> ex;
+    TokExtra &x() {
+        if (!ex) ex = std::make_shared<TokExtra>();
+        return *ex;
+    }
 };
 
 
@@ -37,9 +46,16 @@ public:
         std::vector<Tok> v;
         for (;;) {
             Tok t = next(v.empty() ? nullptr : &v.back());
+            // what a brace is: a block ("catch (e) {}", "if (x) {}") or an object ("a = {}"); after the } of a block,
+            // a / starts a regular expression ("{} /a/.test(s)"), after the } of an object it divides
+            if (t.t == Tok::Punct && t.s == "{") braces.push_back(opens_block(v.empty() ? nullptr : &v.back()));
+            else if (t.t == Tok::Punct && t.s == "}") {
+                closed_block = braces.empty() || braces.back();
+                if (!braces.empty()) braces.pop_back();
+            }
             v.push_back(t);
             if (t.t == Tok::End) break;
-            if (v.size() > 2000000) error("script too long", line);
+            if (v.size() > 4000000) error("script too long", line);  // about 12 MB of minified code
         }
         return v;
     }
@@ -48,6 +64,20 @@ private:
     const std::string &src;
     size_t i = 0;
     int line = 1;
+    std::vector<bool> braces;   // the braces open now: true for a block
+    bool closed_block = true;   // the last } closed a block
+
+    static bool opens_block(const Tok *prev) {
+        if (!prev) return true;
+        if (prev->t == Tok::Ident) {
+            static const char *expr[] = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "yield", "await"};
+            for (auto w : expr)
+                if (prev->s == w) return false;
+            return true;  // else, try, finally, do, class A {
+        }
+        if (prev->t != Tok::Punct) return false;
+        return prev->s == ")" || prev->s == "=>" || prev->s == ";" || prev->s == "{" || prev->s == "}";
+    }
 
     bool regex_allowed(const Tok *prev) {
         if (!prev) return true;
@@ -58,7 +88,8 @@ private:
                 if (prev->s == w) return true;
             return false;
         }
-        return !(prev->s == ")" || prev->s == "]" || prev->s == "}");
+        if (prev->s == "}") return closed_block;
+        return !(prev->s == ")" || prev->s == "]");
     }
 
     uint32_t escape(std::string &out) {
@@ -157,10 +188,29 @@ private:
         }
         unsigned char c = (unsigned char)src[i];
         if (id_start(c) || c == '\\') {
-            size_t s = i;
-            while (i < src.size() && (id_part((unsigned char)src[i]))) i++;
+            // letters, digits, _ and $, and \uXXXX or \u{...} escapes of them
             t.t = Tok::Ident;
-            t.s = src.substr(s, i - s);
+            while (i < src.size()) {
+                if (src[i] == '\\') {
+                    if (i + 1 >= src.size() || src[i + 1] != 'u') error("unexpected character '\\'", line);
+                    i += 2;
+                    uint32_t cp = 0;
+                    if (i < src.size() && src[i] == '{') {
+                        size_t e = src.find('}', i);
+                        if (e == std::string::npos || e - i > 7) error("bad escape in a name", line);
+                        cp = (uint32_t)strtoul(src.substr(i + 1, e - i - 1).c_str(), nullptr, 16);
+                        i = e + 1;
+                    } else {
+                        if (i + 4 > src.size()) error("bad escape in a name", line);
+                        cp = (uint32_t)strtoul(src.substr(i, 4).c_str(), nullptr, 16);
+                        i += 4;
+                    }
+                    utf8(t.s, cp);
+                } else if (id_part((unsigned char)src[i])) {
+                    t.s += src[i++];
+                } else break;
+            }
+            if (t.s.empty()) error("unexpected character", line);  // never a token that reads nothing
             return t;
         }
         if (isdigit(c) || (c == '.' && i + 1 < src.size() && isdigit((unsigned char)src[i + 1]))) {
@@ -220,8 +270,8 @@ private:
                     escape(cur);
                     raw += src.substr(s, i - s);
                 } else if (src[i] == '$' && i + 1 < src.size() && src[i + 1] == '{') {
-                    t.parts.push_back(cur);
-                    t.raws.push_back(raw);
+                    t.x().parts.push_back(cur);
+                    t.x().raws.push_back(raw);
                     cur.clear();
                     raw.clear();
                     i += 2;
@@ -242,7 +292,7 @@ private:
                         if (depth > 0) i++;
                     }
                     if (i >= src.size()) error("unterminated template", line);
-                    t.exprs.push_back(src.substr(s, i - s));
+                    t.x().exprs.push_back(src.substr(s, i - s));
                     i++;
                 } else {
                     if (src[i] == '\n') line++;
@@ -253,8 +303,8 @@ private:
             }
             if (i >= src.size()) error("unterminated template", line);
             i++;
-            t.parts.push_back(cur);
-            t.raws.push_back(raw);
+            t.x().parts.push_back(cur);
+            t.x().raws.push_back(raw);
             return t;
         }
         if (c == '/' && regex_allowed(prev)) {
@@ -278,7 +328,7 @@ private:
             i++;
             size_t f = i;
             while (i < src.size() && isalpha((unsigned char)src[i])) i++;
-            t.flags = src.substr(f, i - f);
+            t.x().flags = src.substr(f, i - f);
             return t;
         }
         static const char *puncts[] = {">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "?\?=", "=>", "==", "!=", "<=", ">=", "&&",
@@ -1274,11 +1324,13 @@ private:
     Ast *template_literal() {
         const Tok &t = toks[p++];
         Ast *a = node(Ast::Template);
-        for (size_t k = 0; k < t.parts.size(); k++) {
+        static const TokExtra none;
+        const TokExtra &x = t.ex ? *t.ex : none;
+        for (size_t k = 0; k < x.parts.size(); k++) {
             Ast *s = a->add(node(Ast::Str));
-            s->s = t.parts[k];
-            if (k < t.exprs.size()) {
-                Parser sub(t.exprs[k]);
+            s->s = x.parts[k];
+            if (k < x.exprs.size()) {
+                Parser sub(x.exprs[k]);
                 a->add(sub.expression_only());
             }
         }
@@ -1306,7 +1358,7 @@ private:
                 Ast *a = node(Ast::Regex);
                 a->s = t.s;
                 a->k.emplace_back(new Ast(Ast::Str));
-                a->k[0]->s = t.flags;
+                a->k[0]->s = t.ex ? t.ex->flags : std::string();
                 return a;
             }
             case Tok::Ident: {

@@ -1,0 +1,774 @@
+// Shield OS - backup: copies the files and settings of an account into one encrypted file, and puts them back.
+//
+//   backup key                      a new security key: 20 letters and symbols (no digits, nothing that looks alike)
+//   backup conferir                 stdin: a key; says if it has that form
+//   backup scan <account>           what there is to copy, by item (with progress lines while it looks)
+//   backup create <account> <file>  stdin: the key, then what to copy (one item a line, or "item<TAB>path")
+//   backup info <file>              stdin: the key; prints what the backup holds
+//   backup restore <file> <account> stdin: the key, then the items to put back
+//   backup --fundo <log> <command> ...  the same, in the background: what it prints goes to <log>
+//
+// The .sbk file: "SBKP" | version 1 | PBKDF2 iterations (u32) | salt[16] | nonce[12] (all in clear, 37 bytes), then
+// blocks of up to 1 MiB: length (u32) | last (u8) | ChaCha20-Poly1305 of the bytes | tag[16]. The nonce of a block is
+// the one of the header with its number mixed in; the header, the number, the length and "last" are authenticated
+// with it, so a block cut, removed, swapped or added is noticed. Inside: the list of items, then each file (item,
+// path, mode, date, size, bytes). The key is not tied to this phone: the backup opens on another one.
+#include "ulib.h"
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <set>
+
+namespace {
+
+const char KEY_LETTERS[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
+const char KEY_SYMBOLS[] = "!#$%&*+-=?@^_~";
+const size_t KEY_LEN = 20, KEY_MIN_SYMBOLS = 4;
+const size_t BLOCK = 1u << 20;
+const size_t HDR = 37;
+const uint32_t MIN_ITERATIONS = 200000;
+// settings of the whole system that belong in a backup (the rest of /etc/shield is about this phone: who logged in
+// last, fingerprints)
+const char *const SYSTEM_FILES[] = {"locale", "privacy.conf"};
+// Véu: lists that are added to what is there when put back (nothing of the phone is lost)
+const char *const MERGED[] = {"favoritos", "historico", "atalhos"};
+
+// a line for the app that reads it (Shield Backup), not for people: never translated
+void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void say(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int len = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (len > 0) u::write_str(1, std::string(buf, std::min<size_t>((size_t)len, sizeof buf - 1)));
+}
+
+void put_le(std::string &s, uint64_t v, int n) {
+    for (int i = 0; i < n; i++) s += (char)((v >> (8 * i)) & 0xff);
+}
+uint64_t get_le(const uint8_t *p, int n) {
+    uint64_t v = 0;
+    for (int i = 0; i < n; i++) v |= (uint64_t)p[i] << (8 * i);
+    return v;
+}
+
+std::string new_key() {
+    const size_t nl = sizeof KEY_LETTERS - 1, ns = sizeof KEY_SYMBOLS - 1, all = nl + ns;
+    for (;;) {
+        std::string k;
+        size_t symbols = 0;
+        while (k.size() < KEY_LEN) {
+            uint8_t b;
+            sys_getrandom(&b, 1);
+            if (b >= 256 - 256 % all) continue;  // no bias
+            size_t i = b % all;
+            if (i < nl) k += KEY_LETTERS[i];
+            else {
+                k += KEY_SYMBOLS[i - nl];
+                symbols++;
+            }
+        }
+        if (symbols >= KEY_MIN_SYMBOLS) return k;
+    }
+}
+
+// a key made by "backup key": 20 of its letters and symbols, at least 4 symbols
+bool key_ok(const std::string &k) {
+    if (k.size() != KEY_LEN) return false;
+    size_t symbols = 0;
+    for (char c : k) {
+        if (strchr(KEY_SYMBOLS, c) && c) symbols++;
+        else if (!c || !strchr(KEY_LETTERS, c)) return false;
+    }
+    return symbols >= KEY_MIN_SYMBOLS;
+}
+
+std::string clean_key(const std::string &k) {
+    std::string out;
+    for (char c : k)
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') out += c;
+    return out;
+}
+
+void derive(const std::string &key, const uint8_t salt[16], uint32_t iters, uint8_t out[32]) {
+    std::string k = clean_key(key);
+    pbkdf2_sha256((const uint8_t *)k.data(), k.size(), salt, 16, iters, out, 32);
+    secure_zero(&k[0], k.size());
+}
+
+void block_nonce(const uint8_t base[12], uint64_t n, uint8_t out[12]) {
+    memcpy(out, base, 12);
+    for (int i = 0; i < 8; i++) out[4 + i] ^= (uint8_t)(n >> (8 * i));
+}
+
+std::string block_aad(const std::string &hdr, uint64_t n, uint32_t len, bool last) {
+    std::string a = hdr;
+    put_le(a, n, 8);
+    put_le(a, len, 4);
+    a += (char)(last ? 1 : 0);
+    return a;
+}
+
+bool write_all(int fd, const void *p, size_t n) {
+    const char *c = (const char *)p;
+    while (n) {
+        ssize_t w = sys_write(fd, c, n);
+        if (w <= 0) return false;
+        c += w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
+bool read_all(int fd, void *p, size_t n) {
+    char *c = (char *)p;
+    while (n) {
+        ssize_t r = sys_read(fd, c, n);
+        if (r <= 0) return false;
+        c += r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+// writes the plain bytes as encrypted blocks
+struct Sealer {
+    int fd = -1;
+    uint8_t key[32], base[12];
+    std::string hdr, buf;
+    uint64_t n = 0;
+    bool ok = true;
+
+    bool open(const std::string &path, const std::string &pass) {
+        fd = sys_open(path.c_str(), K_O_WRONLY | K_O_CREAT | K_O_TRUNC, 0600);
+        if (fd < 0) return false;
+        uint8_t salt[16];
+        sys_getrandom(salt, 16);
+        sys_getrandom(base, 12);
+        uint32_t iters = std::max<uint32_t>(MIN_ITERATIONS, (uint32_t)atol(u::config_get("/boot/kernel.cfg", "vault_iterations", "200000").c_str()));
+        derive(pass, salt, iters, key);
+        hdr = "SBKP";
+        hdr += (char)1;
+        put_le(hdr, iters, 4);
+        hdr.append((const char *)salt, 16);
+        hdr.append((const char *)base, 12);
+        ok = write_all(fd, hdr.data(), hdr.size());
+        return ok;
+    }
+    void block(bool last) {
+        size_t len = std::min(buf.size(), BLOCK);
+        std::string aad = block_aad(hdr, n, (uint32_t)len, last), out;
+        put_le(out, len, 4);
+        out += (char)(last ? 1 : 0);
+        std::string ct(len, '\0');
+        uint8_t nonce[12], tag[16];
+        block_nonce(base, n, nonce);
+        aead_encrypt(key, nonce, (const uint8_t *)aad.data(), aad.size(), (const uint8_t *)buf.data(), len, (uint8_t *)&ct[0], tag);
+        out += ct;
+        out.append((const char *)tag, 16);
+        ok = ok && write_all(fd, out.data(), out.size());
+        secure_zero(&buf[0], len);
+        buf.erase(0, len);
+        n++;
+    }
+    void put(const void *p, size_t len) {
+        buf.append((const char *)p, len);
+        while (buf.size() >= BLOCK) block(false);
+    }
+    void put(const std::string &s) { put(s.data(), s.size()); }
+    bool finish() {
+        block(true);  // put() keeps less than a block: this is all of it
+        secure_zero(key, 32);
+        if (sys_close(fd) < 0) ok = false;
+        fd = -1;
+        return ok;
+    }
+};
+
+// reads them back: false at the first block that does not open (wrong key, a damaged or changed file)
+struct Opener {
+    int fd = -1;
+    uint8_t key[32], base[12];
+    std::string hdr, buf;
+    size_t pos = 0;
+    uint64_t n = 0;
+    bool last = false, bad = false;
+
+    // 0 ok, -1 not a backup, -2 wrong key or damaged
+    int open(const std::string &path, const std::string &pass) {
+        fd = sys_open(path.c_str(), K_O_RDONLY, 0);
+        if (fd < 0) return -1;
+        uint8_t h[HDR];
+        if (!read_all(fd, h, HDR) || memcmp(h, "SBKP", 4) != 0 || h[4] != 1) return -1;
+        hdr.assign((const char *)h, HDR);
+        uint32_t iters = (uint32_t)get_le(h + 5, 4);
+        if (iters < 1000 || iters > 50000000) return -1;
+        memcpy(base, h + 25, 12);
+        derive(pass, h + 9, iters, key);
+        return more() ? 0 : -2;
+    }
+    bool more() {
+        if (last) return false;
+        uint8_t lh[5];
+        if (!read_all(fd, lh, 5)) return !(bad = true);  // cut before the last block
+        uint32_t len = (uint32_t)get_le(lh, 4);
+        bool is_last = lh[4] == 1;
+        if (len > BLOCK || lh[4] > 1) return !(bad = true);
+        std::string ct(len + 16, '\0');
+        if (!read_all(fd, &ct[0], ct.size())) return !(bad = true);
+        std::string aad = block_aad(hdr, n, len, is_last), pt(len, '\0');
+        uint8_t nonce[12];
+        block_nonce(base, n, nonce);
+        if (aead_decrypt(key, nonce, (const uint8_t *)aad.data(), aad.size(), (const uint8_t *)ct.data(), len, (const uint8_t *)ct.data() + len,
+                         (uint8_t *)&pt[0]) != 0)
+            return !(bad = true);
+        buf.erase(0, pos);
+        pos = 0;
+        buf += pt;
+        n++;
+        last = is_last;
+        if (last) {
+            char extra;
+            if (sys_read(fd, &extra, 1) > 0) return !(bad = true);  // something added after the end
+        }
+        return true;
+    }
+    bool get(void *p, size_t len) {
+        while (buf.size() - pos < len)
+            if (!more()) return false;
+        memcpy(p, buf.data() + pos, len);
+        pos += len;
+        return true;
+    }
+    bool get(std::string &s, size_t len) {
+        s.resize(len);
+        return len == 0 || get(&s[0], len);
+    }
+    void close() {
+        secure_zero(key, 32);
+        if (fd >= 0) sys_close(fd);
+        fd = -1;
+    }
+};
+
+struct Item {
+    std::string id, root;  // root: the folder it comes from on this phone
+    uint64_t files = 0, bytes = 0;
+};
+
+struct FileRef {
+    std::string item, rel, full;
+    char type;
+    uint32_t mode;
+    int64_t mtime;
+    uint64_t size;
+};
+
+bool safe_rel(const std::string &rel) {
+    if (rel.empty() || rel[0] == '/' || rel.find('\0') != std::string::npos) return false;
+    for (auto &part : u::split(rel, '/', false))
+        if (part.empty() || part == "." || part == "..") return false;
+    return true;
+}
+
+// the files under root/rel, folders first
+void walk(const std::string &root, const std::string &rel, const std::set<std::string> &skip, std::vector<FileRef> &out, const std::string &item,
+          long &seen, bool progress) {
+    std::vector<kdirent_t> ents;
+    if (u::list_dir(rel.empty() ? root : u::join(root, rel), ents) < 0) return;
+    for (auto &e : ents) {
+        std::string r = rel.empty() ? std::string(e.name) : rel + "/" + e.name;
+        if (rel.empty() && skip.count(e.name)) continue;
+        std::string full = u::join(root, r);
+        kstat_t st;
+        if (sys_stat(full.c_str(), &st) < 0) continue;
+        if (st.type == KT_DIR) {
+            out.push_back({item, r, full, 'd', st.mode, st.mtime, 0});
+            walk(root, r, skip, out, item, seen, progress);
+        } else if (st.type == KT_REG) {
+            out.push_back({item, r, full, 'f', st.mode, st.mtime, st.size});
+            if (progress && ++seen % 100 == 0) say("procurando\t%ld\n", seen);
+        }
+    }
+}
+
+std::vector<Item> items_of(const std::string &account) {
+    std::vector<Item> v;
+    std::string home = "/home/" + account;
+    if (u::is_dir(home + "/Midia")) v.push_back({"galeria", home + "/Midia"});
+    if (u::is_dir(home)) v.push_back({"arquivos", home});
+    for (const char *kind : {"System", "user"}) {
+        std::string d = std::string("/data/") + kind + "/" + account;
+        std::vector<kdirent_t> ents;
+        if (u::list_dir(d, ents) < 0) continue;
+        for (auto &e : ents) {
+            std::string pkg = e.name;
+            if (pkg == "app-backup" || !u::is_dir(u::join(d, pkg))) continue;
+            v.push_back({"app:" + pkg, u::join(d, pkg)});
+        }
+    }
+    v.push_back({"sistema", "/etc/shield"});
+    return v;
+}
+
+std::set<std::string> skip_of(const std::string &id) {
+    if (id == "arquivos") return {"Midia", "Backup", "Vault", ".vault"};
+    return {};
+}
+
+// the files of an item (for "sistema", only the settings that belong in a backup)
+std::vector<FileRef> files_of(const Item &it, long &seen, bool progress) {
+    std::vector<FileRef> out;
+    if (it.id == "sistema") {
+        for (const char *f : SYSTEM_FILES) {
+            kstat_t st;
+            std::string full = u::join(it.root, f);
+            if (sys_stat(full.c_str(), &st) == 0 && st.type == KT_REG) out.push_back({it.id, f, full, 'f', st.mode, st.mtime, st.size});
+        }
+        return out;
+    }
+    walk(it.root, "", skip_of(it.id), out, it.id, seen, progress);
+    return out;
+}
+
+int fail(const std::string &code, const std::string &why, int status) {
+    say("erro\t%s\t%s\n", code.c_str(), why.c_str());
+    return status;
+}
+
+// stdin: the key on the first line, then one selection a line
+void read_input(std::string &key, std::vector<std::string> &lines) {
+    std::string all;
+    u::read_fd_all(0, all);
+    size_t nl = all.find('\n');
+    key = all.substr(0, nl);
+    if (nl != std::string::npos)
+        for (auto &l : u::split(all.substr(nl + 1), '\n'))
+            if (!u::trim(l).empty()) lines.push_back(l);
+    secure_zero(&all[0], all.size());
+}
+
+bool chosen(const std::map<std::string, std::vector<std::string>> &sel, const FileRef &f) {
+    auto it = sel.find(f.item);
+    if (it == sel.end()) return false;
+    if (it->second.empty()) return true;  // the whole item
+    for (auto &p : it->second) {
+        // "bloqueio-*": every file whose path starts so
+        if (!p.empty() && p.back() == '*') {
+            if (u::starts_with(f.rel, p.substr(0, p.size() - 1))) return true;
+            continue;
+        }
+        if (f.rel == p || u::starts_with(f.rel, p + "/") || u::starts_with(p, f.rel + "/")) return true;  // inside it, or a folder on the way
+    }
+    return false;
+}
+
+int cmd_scan(const std::string &account) {
+    long seen = 0;
+    uint64_t total_files = 0, total_bytes = 0;
+    for (auto &it : items_of(account)) {
+        Item x = it;
+        for (auto &f : files_of(it, seen, true))
+            if (f.type == 'f') x.files++, x.bytes += f.size;
+        total_files += x.files;
+        total_bytes += x.bytes;
+        say("item\t%s\t%llu\t%llu\t%s\n", x.id.c_str(), (unsigned long long)x.files, (unsigned long long)x.bytes, x.root.c_str());
+    }
+    say("total\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_bytes);
+    return 0;
+}
+
+int cmd_create(const std::string &account, const std::string &out) {
+    std::string key;
+    std::vector<std::string> lines;
+    read_input(key, lines);
+    if (clean_key(key).size() < 8) return fail("chave", u::tr("chave de segurança curta demais"), 2);
+    std::map<std::string, std::vector<std::string>> sel;
+    for (auto &l : lines) {
+        size_t t = l.find('\t');
+        std::string id = l.substr(0, t);
+        auto &v = sel[id];
+        if (t != std::string::npos && safe_rel(l.substr(t + 1))) v.push_back(l.substr(t + 1));
+    }
+    std::vector<FileRef> files;
+    std::vector<Item> items;
+    long seen = 0;
+    for (auto &it : items_of(account)) {
+        if (!sel.count(it.id)) continue;
+        Item x = it;
+        for (auto &f : files_of(it, seen, false)) {
+            if (!chosen(sel, f)) continue;
+            if (f.type == 'f') x.files++, x.bytes += f.size;
+            files.push_back(f);
+        }
+        items.push_back(x);
+    }
+    uint64_t total_files = 0, total_bytes = 0;
+    for (auto &x : items) total_files += x.files, total_bytes += x.bytes;
+    std::string dir = u::dirname(out);
+    u::mkdir_p(dir, 0700);
+    std::string part = out + ".parcial", cancel = out + ".cancelar";
+    sys_unlink(cancel.c_str());
+    Sealer s;
+    if (!s.open(part, key)) return fail("gravar", u::strerr(s.fd), 1);
+    secure_zero(&key[0], key.size());
+    // the list of items first
+    std::string man = "conta\t" + account + "\ndata\t" + std::to_string((long long)time(nullptr)) + "\n";
+    for (auto &x : items) man += "item\t" + x.id + "\t" + std::to_string((unsigned long long)x.files) + "\t" + std::to_string((unsigned long long)x.bytes) + "\t" + x.root + "\n";
+    s.put("SBKM", 4);
+    std::string len;
+    put_le(len, man.size(), 4);
+    s.put(len);
+    s.put(man);
+    uint64_t done_files = 0, done_bytes = 0;
+    long long last_report = 0;
+    std::vector<char> chunk(256 * 1024);
+    for (auto &f : files) {
+        if (u::exists(cancel)) {
+            sys_unlink(cancel.c_str());
+            s.finish();
+            sys_unlink(part.c_str());
+            say("cancelado\n");
+            return 4;
+        }
+        std::string e(1, f.type);
+        put_le(e, f.item.size(), 2);
+        e += f.item;
+        put_le(e, f.rel.size(), 2);
+        e += f.rel;
+        put_le(e, f.mode, 4);
+        put_le(e, (uint64_t)f.mtime, 8);
+        if (f.type == 'd') {
+            put_le(e, 0, 8);
+            s.put(e);
+            continue;
+        }
+        int fd = sys_open(f.full.c_str(), K_O_RDONLY, 0);
+        if (fd < 0) {  // gone or not readable since the list was made: written empty, and said so
+            put_le(e, 0, 8);
+            s.put(e);
+            say("aviso\t%s\t%s\n", f.full.c_str(), u::strerr(fd).c_str());
+            continue;
+        }
+        put_le(e, f.size, 8);
+        s.put(e);
+        uint64_t left = f.size;
+        while (left) {
+            ssize_t r = sys_read(fd, chunk.data(), (size_t)std::min<uint64_t>(left, chunk.size()));
+            if (r <= 0) break;
+            s.put(chunk.data(), (size_t)r);
+            left -= (uint64_t)r;
+            done_bytes += (uint64_t)r;
+        }
+        if (left) {  // it got shorter meanwhile: zeros keep the file readable
+            std::string z((size_t)std::min<uint64_t>(left, chunk.size()), '\0');
+            while (left) {
+                size_t k = (size_t)std::min<uint64_t>(left, z.size());
+                s.put(z.data(), k);
+                left -= k;
+            }
+        }
+        sys_close(fd);
+        done_files++;
+        long long now = (long long)time(nullptr);
+        if (now != last_report || done_files == total_files) {
+            last_report = now;
+            say("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)done_files, (unsigned long long)total_files, (unsigned long long)done_bytes,
+                   (unsigned long long)total_bytes);
+        }
+    }
+    s.put("E", 1);
+    if (!s.finish()) {
+        sys_unlink(part.c_str());
+        return fail("gravar", u::tr("não foi possível gravar o arquivo do backup"), 1);
+    }
+    sys_rename(part.c_str(), out.c_str());
+    if (u::is_root()) {  // made by an administrator for another account: the file belongs to whoever owns the folder
+        kstat_t st;
+        if (sys_stat(dir.c_str(), &st) == 0) sys_chown(out.c_str(), (int)st.uid, (int)st.gid);
+    }
+    kstat_t st;
+    sys_stat(out.c_str(), &st);
+    say("progresso\t%llu\t%llu\t%llu\t%llu\n", (unsigned long long)total_files, (unsigned long long)total_files, (unsigned long long)total_bytes,
+           (unsigned long long)total_bytes);
+    say("ok\t%s\t%llu\n", out.c_str(), (unsigned long long)st.size);
+    return 0;
+}
+
+struct Entry {
+    char type;
+    std::string item, rel;
+    uint32_t mode;
+    uint64_t size;
+};
+
+bool next_entry(Opener &o, Entry &e) {
+    char t;
+    if (!o.get(&t, 1)) return false;
+    e.type = t;
+    if (t == 'E') return true;
+    if (t != 'f' && t != 'd') return false;
+    uint8_t b[8];
+    if (!o.get(b, 2) || !o.get(e.item, (size_t)get_le(b, 2)) || !o.get(b, 2) || !o.get(e.rel, (size_t)get_le(b, 2))) return false;
+    if (!o.get(b, 4)) return false;
+    e.mode = (uint32_t)get_le(b, 4);
+    if (!o.get(b, 8) || !o.get(b, 8)) return false;  // the date, then the size
+    e.size = get_le(b, 8);
+    return true;
+}
+
+// opens and reads the list of items: 0, or the status to leave with
+int open_backup(Opener &o, const std::string &file, const std::string &key, std::string &man) {
+    int r = o.open(file, key);
+    if (r == -1) return fail("formato", u::tr("este arquivo não é um backup do Shield OS"), 3);
+    if (r == -2) return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
+    char magic[4];
+    uint8_t b[4];
+    if (!o.get(magic, 4) || memcmp(magic, "SBKM", 4) != 0 || !o.get(b, 4) || get_le(b, 4) > (16u << 20) || !o.get(man, (size_t)get_le(b, 4)))
+        return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
+    return 0;
+}
+
+int cmd_info(const std::string &file) {
+    std::string key;
+    std::vector<std::string> lines;
+    read_input(key, lines);
+    Opener o;
+    std::string man;
+    int r = open_backup(o, file, key, man);
+    o.close();
+    if (r) return r;
+    u::write_str(1, man);
+    say("ok\n");
+    return 0;
+}
+
+// where an item goes back on this phone, for the account
+std::string target_root(const std::string &id, const std::string &old_root, const std::string &account) {
+    std::string home = "/home/" + account;
+    if (id == "galeria") return home + "/Midia";
+    if (id == "arquivos") return home;
+    if (id == "sistema") return "/etc/shield";
+    if (u::starts_with(id, "app:")) {
+        std::string pkg = id.substr(4);
+        if (!safe_rel(pkg) || pkg.find('/') != std::string::npos) return "";
+        std::string kind = u::starts_with(old_root, "/data/System/") ? "System" : "user";
+        return "/data/" + kind + "/" + account + "/" + pkg;
+    }
+    return "";
+}
+
+bool merged(const std::string &id, const std::string &rel) {
+    if (id != "app:shield-browser") return false;
+    for (const char *m : MERGED)
+        if (rel == m) return true;
+    return false;
+}
+
+int cmd_restore(const std::string &file, const std::string &account) {
+    std::string key;
+    std::vector<std::string> lines;
+    read_input(key, lines);
+    std::set<std::string> want;
+    for (auto &l : lines) want.insert(l.substr(0, l.find('\t')));
+    if (want.count("sistema") && !u::is_root()) return fail("permissao", u::tr("os ajustes do sistema só voltam com a senha de um administrador"), 13);
+    long uid = u::user_uid(account);
+    if (uid < 0) return fail("conta", u::tr("conta não encontrada"), 1);
+    // first the whole file is checked: nothing is written from a backup that does not open to the end
+    {
+        Opener o;
+        std::string man;
+        int r = open_backup(o, file, key, man);
+        if (r) {
+            o.close();
+            return r;
+        }
+        Entry e;
+        uint64_t n = 0;
+        std::string skip;
+        for (;;) {
+            if (!next_entry(o, e)) {
+                o.close();
+                return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
+            }
+            if (e.type == 'E') break;
+            for (uint64_t left = e.size; left;) {
+                size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
+                if (!o.get(skip, k)) {
+                    o.close();
+                    return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
+                }
+                left -= k;
+            }
+            if (++n % 200 == 0) say("conferindo\t%llu\n", (unsigned long long)n);
+        }
+        // a last read: the end of the file must be the last block
+        while (o.more()) {
+        }
+        bool bad = o.bad;
+        o.close();
+        if (bad) return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
+    }
+    Opener o;
+    std::string man;
+    int r = open_backup(o, file, key, man);
+    secure_zero(&key[0], key.size());
+    if (r) {
+        o.close();
+        return r;
+    }
+    std::map<std::string, std::string> roots;  // item -> where it was
+    uint64_t total = 0;
+    for (auto &l : u::split(man, '\n')) {
+        auto f = u::split(l, '\t', false);
+        if (f.size() >= 5 && f[0] == "item") {
+            roots[f[1]] = f[4];
+            if (want.count(f[1])) total += strtoull(f[2].c_str(), nullptr, 10);
+        }
+    }
+    uint64_t done = 0;
+    long long last_report = 0;
+    Entry e;
+    std::string data;
+    while (next_entry(o, e) && e.type != 'E') {
+        bool keep = want.count(e.item) && safe_rel(e.rel);
+        std::string root = keep ? target_root(e.item, roots[e.item], account) : "";
+        if (e.item == "sistema") {
+            bool allowed = false;
+            for (const char *f : SYSTEM_FILES) allowed = allowed || e.rel == f;
+            keep = keep && allowed;
+        }
+        std::string path = root.empty() ? "" : u::join(root, e.rel);
+        if (e.type == 'd') {
+            if (keep && !path.empty()) {
+                u::mkdir_p(path, 0755);
+                if (u::is_root() && e.item != "sistema") sys_chown(path.c_str(), (int)uid, -1);
+            }
+            continue;
+        }
+        if (!keep || path.empty()) {  // not asked for: skipped, a piece at a time
+            bool ok = true;
+            for (uint64_t left = e.size; left && ok;) {
+                size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
+                ok = o.get(data, k);
+                left -= k;
+            }
+            if (!ok) break;
+            continue;
+        }
+        u::mkdir_p(u::dirname(path), 0755);
+        std::string tmp = path + ".restaurando";
+        if (!merged(e.item, e.rel)) {  // straight into the file, a piece at a time (videos do not fit in memory)
+            int fd = sys_open(tmp.c_str(), K_O_WRONLY | K_O_CREAT | K_O_TRUNC, e.mode & 0777);
+            bool ok = true, written = fd >= 0;
+            for (uint64_t left = e.size; left && ok;) {
+                size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
+                ok = o.get(data, k);
+                if (ok && written) written = write_all(fd, data.data(), k);
+                left -= k;
+            }
+            if (fd >= 0) sys_close(fd);
+            if (!ok) {
+                sys_unlink(tmp.c_str());
+                break;
+            }
+            if (!written || sys_rename(tmp.c_str(), path.c_str()) < 0) {
+                sys_unlink(tmp.c_str());
+                say("aviso\t%s\n", path.c_str());
+                continue;
+            }
+        } else {
+        if (!o.get(data, (size_t)std::min<uint64_t>(e.size, 64u << 20))) break;
+        if (u::exists(path)) {  // the lines that are not there yet go to the end
+            std::string mine;
+            u::read_file(path, mine);
+            std::set<std::string> have;
+            for (auto &l : u::split(mine, '\n')) have.insert(l);
+            std::string add;
+            for (auto &l : u::split(data, '\n'))
+                if (!have.count(l)) {
+                    add += l + "\n";
+                    have.insert(l);
+                }
+            if (!mine.empty() && mine.back() != '\n') mine += "\n";
+            data = mine + add;
+        }
+        if (u::write_file(tmp, data, false, e.mode & 0777) < 0 || sys_rename(tmp.c_str(), path.c_str()) < 0) {
+            sys_unlink(tmp.c_str());
+            say("aviso\t%s\n", path.c_str());
+            continue;
+        }
+        }
+        if (u::is_root() && e.item != "sistema") sys_chown(path.c_str(), (int)uid, -1);
+        done++;
+        long long now = (long long)time(nullptr);
+        if (now != last_report) {
+            last_report = now;
+            say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
+        }
+    }
+    o.close();
+    say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
+    say("ok\t%llu\n", (unsigned long long)done);
+    return 0;
+}
+
+// the same command again, in the background: its input through a pipe, what it prints into the log
+int background(int argc, char **argv) {
+    std::string log = argv[2];
+    std::vector<std::string> args = {"backup"};
+    for (int i = 3; i < argc; i++) args.push_back(argv[i]);
+    std::string input;
+    u::read_fd_all(0, input);
+    int p[2];
+    if (sys_pipe(p) < 0) return fail("fundo", "pipe", 1);
+    int out = sys_open(log.c_str(), K_O_WRONLY | K_O_CREAT | K_O_TRUNC, 0600);
+    if (out < 0) return fail("fundo", u::strerr(out), 1);
+    if (u::is_root()) {  // run with the password of an administrator: the app that asked reads the log
+        std::string dir = log.substr(0, log.rfind('/') == std::string::npos ? 0 : log.rfind('/'));
+        kstat_t st;
+        if (!dir.empty() && sys_stat(dir.c_str(), &st) == 0) sys_chown(log.c_str(), (int)st.uid, (int)st.gid);
+    }
+    int pid = u::spawn(args, -1, p[0], out, out, 0, "/bin/backup");
+    sys_close(p[0]);
+    sys_close(out);
+    if (pid < 0) {
+        sys_close(p[1]);
+        return fail("fundo", u::strerr(pid), 1);
+    }
+    write_all(p[1], input.data(), input.size());
+    secure_zero(&input[0], input.size());
+    sys_close(p[1]);
+    say("fundo\t%d\n", pid);
+    return 0;
+}
+
+}  // namespace
+
+int cmd_backup(int argc, char **argv) {
+    std::string op = argc > 1 ? argv[1] : "";
+    if (op == "--fundo" && argc > 3) return background(argc, argv);
+    if (op == "conferir") {  // stdin: a key; 0 if it has the form of the ones "backup key" makes
+        std::string k;
+        u::read_fd_all(0, k);
+        k = k.substr(0, k.find('\n'));
+        bool ok = key_ok(k);
+        say(ok ? "ok\n" : "erro\n");
+        return ok ? 0 : 1;
+    }
+    if (op == "key") {
+        u::out("%s\n", new_key().c_str());
+        return 0;
+    }
+    if (op == "scan" && argc > 2) return cmd_scan(argv[2]);
+    if (op == "create" && argc > 3) return cmd_create(argv[2], argv[3]);
+    if (op == "info" && argc > 2) return cmd_info(argv[2]);
+    if (op == "restore" && argc > 3) return cmd_restore(argv[2], argv[3]);
+    u::err("%s", u::tr("uso: backup key | scan <conta> | create <conta> <arquivo> | info <arquivo> | restore <arquivo> <conta>\n"
+                       "  a chave e o que copiar vêm pela entrada (a chave na primeira linha)\n"));
+    return 2;
+}

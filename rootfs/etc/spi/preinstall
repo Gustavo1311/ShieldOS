@@ -6,6 +6,7 @@ app-files
 app-terminal
 app-editor
 app-vault
+app-backup
 app-monitor
 app-calculator
 app-gallery

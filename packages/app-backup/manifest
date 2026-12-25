@@ -1,0 +1,9 @@
+name=app-backup
+version=1.0.@BUILD@
+title=Shield Backup
+author=Shield OS Team
+license=MIT
+description=Backup cifrado de arquivos e ajustes
+relocatable=yes
+title.en=Shield Backup
+description.en=Encrypted backup of files and settings

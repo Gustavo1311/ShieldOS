@@ -1125,6 +1125,14 @@ int main(int argc, char **argv) {
                 event("focus", 2, "");
                 wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide");
                 check(frame.find("thin:FFC107") == std::string::npos && frame.find("Carregando") == std::string::npos, "loaded: no loading bar and no line of text");
+                check(frame.find("pull:") == std::string::npos, "level 12: no pull to reload");
+                // level 13: pulling the page down at its top reloads it (the tap of Recarregar), not while typing
+                event("ui", -1, "13 dark");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide pull:6"), "level 13: on a site, pulling down reloads");
+                event("focus", 2, "1");
+                check(wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0'), "typing: no pull");
+                event("focus", 2, "");
+                wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + "hide pull:6");
                 event("ui", -1, "11 dark");
                 wait(std::string("head") + '\0' + "-1" + '\0' + '\0' + '\0');
                 event("tap", 10, "");  // drawn again, without the shortcuts
@@ -1286,8 +1294,11 @@ int main(int argc, char **argv) {
         check(wait(std::string("action") + '\0' + "-1" + '\0' + "close " + std::to_string(first)), "closing all tabs closes this one too");
     }
     call({"win_close", std::to_string(win)});
-    usleep(300000);
-    call({"ps"});
+    for (int i = 0; i < 50; i++) {  // a busy machine may take a moment to end it
+        usleep(100000);
+        call({"ps"});
+        if (!has("sxweb")) break;
+    }
     check(!has("sxweb"), "closing the Véu window ends the tab's process");
     {
         // an anonymous tab: dark bars, Tor only and no history

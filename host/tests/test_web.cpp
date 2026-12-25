@@ -9,6 +9,10 @@
 #include "web/text.h"
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -62,6 +66,45 @@ static void styled(Document &d, float width = 400) {
 }
 
 // ---------------- HTML ----------------
+
+// ---------------- a crash says where it was ----------------
+
+static const char *stage = "start";
+
+// on a crash (also of a stack that ran out): the part of the test, then the calls, with names and lines from the
+// debug information (this is for the CI: a test that only says "SegFault" is hard to fix)
+static void crashed(int sig) {
+    void *pc[64];
+    int n = backtrace(pc, 64);
+    fprintf(stderr, "\n*** test_web: signal %d during %s\n", sig, stage);
+    backtrace_symbols_fd(pc, n, 2);
+    std::string cmd = "addr2line -f -C -i -p -e /proc/" + std::to_string(getpid()) + "/exe";
+    for (int i = 0; i < n; i++) {
+        Dl_info d;
+        char a[32];
+        if (dladdr(pc[i], &d) && d.dli_fbase) {
+            snprintf(a, sizeof a, " 0x%lx", (unsigned long)((char *)pc[i] - (char *)d.dli_fbase) - (i ? 1 : 0));
+            cmd += a;
+        }
+    }
+    cmd += " 1>&2";
+    if (system(cmd.c_str()) != 0) fprintf(stderr, "(addr2line did not run)\n");
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void on_crash() {
+    static char alt[256 * 1024];
+    stack_t st = {};
+    st.ss_sp = alt;
+    st.ss_size = sizeof alt;
+    sigaltstack(&st, nullptr);
+    struct sigaction sa = {};
+    sa.sa_handler = crashed;
+    sa.sa_flags = SA_ONSTACK;
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &sa, nullptr);
+    setvbuf(stdout, nullptr, _IOLBF, 0);  // what was checked before a crash is not lost in a buffer
+}
 
 static void test_html() {
     auto d = parse_html("<title>T&eacute;st</title><p>one<p>two &amp; three<table><tr><td>a<td>b</table><ul><li>x<li>y</ul>"
@@ -637,11 +680,138 @@ static void test_js_generators() {
     for (auto w : want) CHECK(has(o, w), (std::string("generators: ") + w + "\n--- got:\n" + o).c_str());
 }
 
+// generators and async functions that really stop (each on a stack of its own), and the garbage collector meanwhile
+static void test_js_coroutines() {
+    std::string o = run_js("", R"(
+        const log = console.log;
+        function* talk() { const a = yield "first"; log("got", a); const b = yield a * 2; return a + b; }
+        const t = talk(); log(JSON.stringify(t.next("lost")), JSON.stringify(t.next(5)), JSON.stringify(t.next(1)), JSON.stringify(t.next()));
+        function* fin() { try { yield 1; yield 2; } finally { log("finally ran"); } }
+        const f = fin(); f.next(); log("return", JSON.stringify(f.return(7)), JSON.stringify(f.next()));
+        function* catcher() { try { yield 1; } catch (e) { log("caught inside", e); yield 2; } }
+        const c = catcher(); c.next(); log("throw", c.throw("boom").value);
+        function* nat() { let i = 0; while (true) yield i++; }
+        const take = (it, n) => { const out = []; for (const v of it) { if (out.length >= n) break; out.push(v); } return out; };
+        log("take", take(nat(), 5).join());
+        function* inner() { const x = yield "i1"; return "ret" + x; }
+        function* outer() { const r = yield* inner(); yield r; }
+        const d = outer(); log("deleg", d.next().value, d.next("X").value);
+        let side = 0; function* lazy() { side++; yield side; }
+        const l = lazy(); log("lazy before next", side); l.next(); log("lazy after", side);
+        const order = [];
+        async function a1() { order.push("a1 start"); await null; order.push("a1 after await"); return "A"; }
+        async function a2() { order.push("a2 start"); const v = await a1(); order.push("a2 got " + v); }
+        a2(); order.push("sync end");
+        queueMicrotask(() => order.push("microtask"));
+        setTimeout(() => log("order", order.join(" | ")), 0);
+        async function failing() { await 1; throw new Error("late"); }
+        failing().catch(e => log("rejected after await", e.message));
+        async function loop() { let s = 0; for (const x of [1, 2, 3]) s += await Promise.resolve(x); return s; }
+        loop().then(v => log("awaited loop", v));
+        async function args(a, b) { return a + await b + (await new Promise(r => r(100))); }
+        args(1, Promise.resolve(10)).then(v => log("args", v));
+        const many = []; for (let i = 0; i < 400; i++) many.push((async (k) => { await null; return k; })(i));
+        Promise.all(many).then(v => log("many", v.length, v[399]));
+        function* deep(n) { if (n > 0) yield* deep(n - 1); yield n; }
+        log("deep", [...deep(30)].length);
+    )");
+    const char *want[] = {"got 5", "{\"value\":\"first\",\"done\":false} {\"value\":10,\"done\":false} {\"value\":6,\"done\":true} {\"done\":true}",
+                          "finally ran", "return {\"value\":7,\"done\":true} {\"done\":true}", "caught inside boom", "throw 2", "take 0,1,2,3,4",
+                          "deleg i1 retX", "lazy before next 0", "lazy after 1", "rejected after await late", "awaited loop 6", "args 111", "many 400 399", "deep 31"};
+    for (auto w : want) CHECK(has(o, w), (std::string("coroutines: ") + w + "\n--- got:\n" + o).c_str());
+    CHECK(has(o, "order a2 start | a1 start | sync end | a1 after await"), (std::string("an async body runs at once until its first await\n") + o).c_str());
+    // the garbage collector while bodies are stopped: what only their stacks hold stays alive
+    auto d = parse_html("");
+    js::Page pg;
+    pg.doc = d.get();
+    pg.url = "https://example.com/";
+    std::string out;
+    pg.log = [&](const std::string &x) { out += x + "\n"; };
+    js::Engine e(pg);
+    e.run(R"(
+        function* keep() { const big = { list: [1, 2, 3], name: "kept" }; let s = "s" + Math.random(); yield 1; yield big.name + big.list.length; }
+        var g = keep(); g.next();
+        var resolveLater; var p = new Promise(r => resolveLater = r);
+        (async () => { const obj = { v: "alive" }; const arr = [obj]; const got = await p; console.log("after gc", arr[0].v, got.w); })();
+        // promises no script holds any more: only the C++ of a resolve and of a then still points at them
+        var later = [];
+        (async () => { const got = await new Promise(r => later.push(r)); return "dropped " + got; })().then(v => console.log("chain", v));
+        new Promise(r => later.push(r)).finally(() => console.log("finally after gc"));
+    )", "t.js");
+    for (int i = 0; i < 3; i++) {
+        e.run("for (let i = 0; i < 2000; i++) ({ junk: [i] });", "junk.js");
+        e.collect();
+    }
+    e.run("console.log('gen after gc', g.next().value); g.next(); resolveLater({ w: 'sent' }); later[0]('ok'); later[1]();", "t2.js");
+    e.run_timers(e.now() + 1000);
+    CHECK(has(out, "gen after gc kept3") && has(out, "after gc alive sent"), (std::string("values held by stopped bodies survive the collector\n") + out).c_str());
+    CHECK(has(out, "chain dropped ok") && has(out, "finally after gc"), (std::string("promises only a resolve points at survive the collector\n") + out).c_str());
+    CHECK(e.coroutines() == 0, "finished bodies free their stacks");
+}
+
+// bytes: ArrayBuffer, typed arrays, DataView, TextEncoder/TextDecoder, crypto; and a big script
+static void test_js_binary() {
+    std::string o = run_js("", R"(
+        const log = console.log;
+        const u = new Uint8Array([1, 2, 300, -1]);
+        log("u8", u.length, u[2], u[3], u.join("-"), Array.isArray(u), u instanceof Uint8Array, Object.prototype.toString.call(u));
+        const b = new ArrayBuffer(8); const v32 = new Uint32Array(b); v32[0] = 0xdeadbeef; const v8 = new Uint8Array(b);
+        log("shared", v8[0].toString(16), v8[3].toString(16), b.byteLength, v8.buffer === b, ArrayBuffer.isView(v8), ArrayBuffer.isView(b));
+        const sub = v8.subarray(1, 3); sub[0] = 7; log("subarray", v8[1], sub.length, sub.byteOffset);
+        const sl = v8.slice(0, 2); sl[0] = 9; log("slice copies", v8[0] !== 9, sl.length);
+        const c = new Uint8ClampedArray([300, -5, 1.5, 2.5]); log("clamped", c.join());
+        const f = new Float32Array([1.5, 0.1]); log("float", f[0], Math.abs(f[1] - 0.1) < 1e-6, new Float64Array(2).BYTES_PER_ELEMENT);
+        const i16 = Int16Array.from([1, 2, 3], x => x * -1000); log("from", i16.join(), Int8Array.of(127, 128).join());
+        log("methods", u.map(x => x * 2).join(), [...u.filter(x => x > 1)].join(), u.indexOf(44), u.includes(2), u.reduce((a, x) => a + x, 0),
+            new Uint8Array([3, 1, 2]).sort().join(), u.at(-1), new Uint16Array(3).fill(5).join());
+        const t = new Uint8Array(4); t.set([9, 8], 1); log("set", t.join(), [...t.entries()].length, Object.keys(t).join());
+        const dv = new DataView(new ArrayBuffer(8)); dv.setUint16(0, 0x1234); dv.setUint16(2, 0x1234, true); dv.setFloat64(0, 2.5);
+        log("dataview", dv.getFloat64(0), dv.getUint8(0), new DataView(new ArrayBuffer(4)).byteLength);
+        const dv2 = new DataView(new ArrayBuffer(4)); dv2.setUint16(0, 0x1234); dv2.setUint16(2, 0x1234, true);
+        log("endian", dv2.getUint8(0).toString(16), dv2.getUint8(2).toString(16), dv2.getInt16(0, false));
+        const enc = new TextEncoder().encode("héllo €"); log("encode", enc.length, enc[1], enc.constructor.name);
+        log("decode", new TextDecoder().decode(enc), new TextDecoder("utf-8").decode(enc.buffer), new TextDecoder().decode(new Uint8Array([0x68, 0xff, 0x69])));
+        try { new TextDecoder("utf-8", {fatal: true}).decode(new Uint8Array([0xff])); } catch (e) { log("fatal", e.name); }
+        const r = crypto.getRandomValues(new Uint8Array(32)); log("random", r.length, r.some(x => x !== 0), /^[0-9a-f-]{36}$/.test(crypto.randomUUID()));
+        try { new Uint8Array(new ArrayBuffer(3), 1, 4); } catch (e) { log("range", e.name); }
+        log("json", JSON.stringify(new Uint8Array([1, 2])));
+    )");
+    const char *want[] = {"u8 4 44 255 1-2-44-255 false true [object Uint8Array]", "shared ef de 8 true true false", "subarray 7 2 1", "slice copies true 2",
+                          "clamped 255,0,2,2", "float 1.5 true 8", "from -1000,-2000,-3000 127,-128", "methods 2,4,88,254 2,44,255 2 true 302 1,2,3 255 5,5,5",
+                          "set 0,9,8,0 4 0,1,2,3", "dataview 2.5 64 4", "endian 12 34 4660", "encode 10 195 Uint8Array",
+                          "decode héllo € héllo € h\xEF\xBF\xBDi", "fatal TypeError", "random 32 true true", "range RangeError", "json {\"0\":1,\"1\":2}"};
+    for (auto w : want) CHECK(has(o, w), (std::string("bytes: ") + w + "\n--- got:\n" + o).c_str());
+    // a / after the } of a block starts a regular expression; after the } of an object it divides; escaped names
+    o = run_js("", R"(
+        function f(n) { try { n = n + ""; } catch (e) {} /\.(css|js)$/.test(n) && console.log("regex after block", n); }
+        f("a.js");
+        var o = {a: 4}, x = {a: 8}.a / 2; console.log("division after object", x);
+        var \u0061bc = 5; console.log("escaped name", abc);
+    )");
+    for (auto w : {"regex after block a.js", "division after object 4", "escaped name 5"}) CHECK(has(o, w), (std::string("lexer: ") + w + "\n--- got:\n" + o).c_str());
+    // a big script (about 5 MB, the size of the bundles of big sites) parses and runs
+    std::string big = "var total = 0;\n";
+    while (big.size() < 5u << 20) big += "total += (function (a, b) { return a + b * 2; })(1, 2);\n";
+    big += "console.log('big ran', total > 0);";
+    std::string err;
+    o = run_js("", big, &err);
+    CHECK(has(o, "big ran true"), (std::string("a 5 MB script runs: ") + err).c_str());
+}
+
 static void test_js() {
+    stage = "js open";
     test_js_open();
+    stage = "js binary";
+    test_js_binary();
+    stage = "js generators";
     test_js_generators();
+    stage = "js coroutines";
+    test_js_coroutines();
+    stage = "js restricted";
     test_js_restricted();
+    stage = "js full";
     test_js_full();
+    stage = "js language";
     std::string o = run_js("", R"(
         var log = console.log;
         log(1 + 2, "a" + 1, 0.1 + 0.2, typeof null, typeof nada);
@@ -755,12 +925,19 @@ static void test_fuzz() {
 }
 
 int main(int argc, char **argv) {
+    on_crash();
+    stage = "html";
     test_html();
+    stage = "css and layout";
     test_css_layout();
+    stage = "images";
     if (argc > 1) test_images(argv[1]);
+    stage = "urls and cookies";
     test_urls_cookies();
+    stage = "http";
     test_http();
     test_js();
+    stage = "fuzz";
     test_fuzz();
     printf("web: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

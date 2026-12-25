@@ -1254,3 +1254,93 @@ Instalando atualizações…	Installing updates…
 Atualizado. Reiniciar agora para usar as partes novas?	Updated. Restart now to use the new parts?
 As partes novas do sistema começam a valer ao reiniciar o Shield OS.	The new parts of the system take effect when Shield OS restarts.
 Depois	Later
+Shield Backup	Shield Backup
+Bem-vindo ao Shield Backup	Welcome to Shield Backup
+Copie seus arquivos, os dados dos aplicativos e os ajustes do sistema para um arquivo cifrado na pasta Backup. Com a chave de segurança, tudo volta, neste ou em outro aparelho.	Copy your files, app data and system settings into an encrypted file in the Backup folder. With the security key, everything comes back, on this or another device.
+Começar	Get started
+Escolha a conta	Choose the account
+O backup leva os arquivos e ajustes da conta escolhida. Para outra conta que não a sua, é preciso a senha de um administrador.	The backup takes the files and settings of the chosen account. For an account other than yours, an administrator password is needed.
+você	you
+Fazer backup da conta %s	Back up the account %s
+Não deu certo	Something went wrong
+Procurando arquivos e configurações…	Looking for files and settings…
+Procurando no sistema	Searching the system
+Ler os arquivos da conta %s	Read the files of the account %s
+%s arquivos encontrados…	%s files found…
+Conta: %s	Account: %s
+Seus arquivos, aplicativos e ajustes	Your files, apps and settings
+%s arquivos  ·  %s	%s files  ·  %s
+Fazer backup	Back up
+Restaurar dados	Restore data
+Pôr de volta o que está num backup	Put back what is in a backup
+Ajustes do sistema	System settings
+O que vai no backup	What goes into the backup
+Toque num item para escolher partes dele. A marca à direita tira ou põe o item inteiro.	Tap an item to choose parts of it. The mark on the right removes or adds the whole item.
+Vazio	Empty
+%s escolhidos	%s chosen
+Fora do backup	Left out of the backup
+Tirar do backup: %s	Remove from the backup: %s
+Pôr no backup: %s	Add to the backup: %s
+Escolha pelo menos um item	Choose at least one item
+Cerca de %s arquivos  ·  %s	About %s files  ·  %s
+Escolha para o backup	Choose for the backup
+Para escolher arquivos de outra conta, entre nela. Por ora vai tudo.	To choose files of another account, sign in to it. For now everything goes.
+Este aplicativo não guardou nada ainda.	This app has not saved anything yet.
+Pronto	Done
+Não foi possível criar a chave	Could not create the key
+Chave de segurança	Security key
+Chave copiada	Key copied
+Sua chave de segurança	Your security key
+Guarde esta chave. Ela é a única forma de restaurar este backup: sem ela ninguém abre o arquivo, nem o Shield OS.	Keep this key. It is the only way to restore this backup: without it nobody can open the file, not even Shield OS.
+Anotei a chave	I wrote down the key
+Confirme a chave	Confirm the key
+Digite os 4 últimos caracteres da chave.	Type the last 4 characters of the key.
+4 últimos caracteres	Last 4 characters
+Não confere	Does not match
+Os 4 últimos caracteres não são esses. Veja a chave de novo.	Those are not the last 4 characters. See the key again.
+Ver a chave	See the key
+Fazendo backup	Backing up
+Copiando…	Copying…
+Copiando… %s de %s	Copying… %s of %s
+Backup cancelado	Backup canceled
+Não foi possível fazer o backup	Could not make the backup
+Cancelando…	Canceling…
+Backup pronto	Backup done
+Backup salvo	Backup saved
+Abrir pasta	Open folder
+Concluir	Finish
+Nenhum backup	No backups
+Os backups ficam na pasta Backup. Copie um arquivo .sbk para lá para restaurá-lo.	Backups are kept in the Backup folder. Copy a .sbk file there to restore it.
+Backups na pasta Backup	Backups in the Backup folder
+Digite a chave de 20 caracteres que apareceu quando o backup foi feito.	Type the 20-character key shown when the backup was made.
+Chave	Key
+Abrindo o backup…	Opening the backup…
+Conferindo a chave…	Checking the key…
+Chave incorreta ou arquivo danificado	Wrong key or damaged file
+Nada foi alterado. Confira a chave e tente de novo.	Nothing was changed. Check the key and try again.
+O que restaurar	What to restore
+Backup de %s  ·  %s	Backup of %s  ·  %s
+Este backup é da conta %s. Os dados vão para a conta %s.	This backup is from the account %s. The data goes to the account %s.
+pede a senha de um administrador	needs an administrator password
+Restaurar agora?	Restore now?
+Favoritos, histórico e atalhos do Véu são somados aos de agora. Os outros arquivos com o mesmo nome são substituídos pelos do backup.	Véu bookmarks, history and shortcuts are added to the current ones. Other files with the same name are replaced by the ones in the backup.
+Restaurando	Restoring
+Conferindo o backup…	Checking the backup…
+Restaurar dados na conta %s	Restore data to the account %s
+Pondo de volta… %s de %s	Putting back… %s of %s
+Dados restaurados	Data restored
+%s arquivos voltaram para a conta %s.	%s files came back to the account %s.
+Não foi possível restaurar	Could not restore
+Já entra com a pasta escolhida	Already included with the chosen folder
+Nada escolhido: entra tudo	Nothing chosen: everything goes
+Usar no backup	Use in the backup
+Já entra com o álbum escolhido	Already included with the chosen album
+Favoritos	Bookmarks
+Atalhos da página inicial	Home page shortcuts
+Bloqueador (sites e estatísticas)	Blocker (sites and statistics)
+Torrents	Torrents
+Backup cifrado de arquivos e ajustes	Encrypted backup of files and settings
+Solte para recarregar	Release to reload
+Reinicie para terminar a atualização	Restart to finish the update
+O Shield Backup usa uma parte nova do sistema, que passa a valer depois de reiniciar o Shield OS.	Shield Backup uses a new part of the system, which takes effect after restarting Shield OS.
+Reiniciar agora	Restart now

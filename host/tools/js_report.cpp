@@ -101,6 +101,16 @@ int main(int argc, char **argv) {
     pg.cookie_set = [&](const std::string &c) { jar += (jar.empty() ? "" : "; ") + c.substr(0, c.find(';')); };
     pg.storage = true;
     js::Engine e(pg);
+    auto count_nodes = [&] {
+        size_t n = 0;
+        walk(doc->root, [&](Node *) {
+            n++;
+            return true;
+        });
+        return n;
+    };
+    const size_t nodes_before = count_nodes();
+    size_t biggest = 0;
     std::vector<Node *> scripts, modules;
     walk(doc->root, [&](Node *n) {
         if (n->is("script")) {
@@ -131,6 +141,7 @@ int main(int argc, char **argv) {
             }
             name = su.str(false);
         } else code = n->text_content();
+        biggest = std::max(biggest, code.size());
         std::string error;
         bool ok = module ? e.run_module(code, name == "inline" ? url : name, e.make(), &error) : e.run(code, name, &error);
         ok_runs += ok;
@@ -142,6 +153,9 @@ int main(int argc, char **argv) {
     printf("scripts: %zu (%zu módulos, %zu de arquivos, %zu não baixaram), rodaram sem erro: %zu\n", classic + modules.size(), modules.size(), external,
            failed_download, ok_runs);
     printf("pedidos dos scripts (fetch/XMLHttpRequest): %zu; módulos importados: %zu\n", asked, modules_loaded);
+    const size_t nodes_after = count_nodes();
+    printf("nós da página: %zu antes dos scripts, %zu depois (%+ld criados pelos scripts); maior script: %zu KB; funções paradas em await/yield: %zu\n",
+           nodes_before, nodes_after, (long)nodes_after - (long)nodes_before, biggest / 1024, e.coroutines());
     std::map<std::string, int> errors, missing;
     for (auto &line : console) {
         size_t at = std::string::npos;
@@ -171,5 +185,8 @@ int main(int argc, char **argv) {
     }
     std::string text = dump_text(*doc, 78).text;
     printf("\ntexto da página depois dos scripts: %zu caracteres\n%s\n", text.size(), text.substr(0, 600).c_str());
+    // one line to compare one run with another (the CI keeps it)
+    printf("\nRESUMO scripts=%zu sem_erro=%zu erros=%zu nos_antes=%zu nos_depois=%zu texto=%zu pedidos=%zu\n", classic + modules.size(), ok_runs, errors.size(),
+           nodes_before, nodes_after, text.size(), asked);
     return 0;
 }

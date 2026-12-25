@@ -684,7 +684,7 @@ public final class Shell extends FrameLayout implements Desk {
 
     /** A notification that stays while a window of the app wants it (text null: no longer); percent: how far it is
      * (0 to 100), or -1. */
-    void pin(ShellApp from, String app, String text, int percent) {
+    public void pin(ShellApp from, String app, String text, int percent) {
         if (app != null && app.indexOf('#') > 0) app = app.substring(0, app.indexOf('#'));  // a tab: "sxweb#3"
         String[] was = pins.get(from);
         String pct = String.valueOf(percent);
@@ -1132,8 +1132,8 @@ public final class Shell extends FrameLayout implements Desk {
         wideVideo = on && landscape;
         orient();
         if (Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
-            if (on) getWindowInsetsController().hide(WindowInsets.Type.navigationBars());
-            else getWindowInsetsController().show(WindowInsets.Type.navigationBars());
+            // the buttons of Android stay hidden also when it ends: Shield OS has its own bar at the bottom
+            getWindowInsetsController().hide(WindowInsets.Type.navigationBars());
         }
         place();
         requestApplyInsets();
@@ -1550,6 +1550,32 @@ public final class Shell extends FrameLayout implements Desk {
         ScrollView sc = new ScrollView(c);
         sc.addView(sheet);
         LayoutParams p = new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        p.setMargins(Ui.dp(10), Ui.dp(40), Ui.dp(10), Ui.dp(10));
+        layer.addView(sc, p);
+    }
+
+    /** A panel at the bottom with what an app puts in it (a checklist) and a button that closes it; done runs when it
+     * goes away, however it was closed. */
+    public void sheet(String title, View body, String button, Runnable done) {
+        Context c = getContext();
+        FrameLayout layer = overlay(0x80000000);
+        Ui.Clamp sheet = new Ui.Clamp(c, 480);
+        sheet.setBackground(Ui.round(Theme.popover(), 18));
+        sheet.setClickable(true);
+        sheet.setPadding(0, Ui.dp(14), 0, Ui.dp(12));
+        TextView t = Ui.bold(Ui.text(c, title, 16, Theme.fg()));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(16), 0, Ui.dp(16), Ui.dp(8));
+        sheet.addView(t, Ui.wide(0));
+        sheet.addView(body, Ui.wide(0));
+        TextView ok = Ui.button(c, button, Ui.SUGGESTED, v -> dismiss(layer));
+        LinearLayout.LayoutParams bp = Ui.wide(12);
+        bp.setMargins(Ui.dp(16), Ui.dp(12), Ui.dp(16), 0);
+        sheet.addView(ok, bp);
+        layer.setTag(done);
+        ScrollView sc = new ScrollView(c);
+        sc.addView(sheet);
+        LayoutParams p = new LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         p.setMargins(Ui.dp(10), Ui.dp(40), Ui.dp(10), Ui.dp(10));
         layer.addView(sc, p);
     }

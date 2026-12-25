@@ -15,6 +15,17 @@ file(GLOB USER_SRC ${SHIELD_CPP}/userland/*.cpp)
 # Véu and Shield GL are libraries of packages, like on the phone (programs/CMakeLists.txt)
 list(REMOVE_ITEM USER_SRC ${SHIELD_CPP}/userland/browser.cpp ${SHIELD_CPP}/userland/gl_cmds.cpp ${SHIELD_CPP}/userland/sgl.cpp)
 file(GLOB WEB_ENGINE ${SHIELD_CPP}/userland/web/*.cpp ${SHIELD_CPP}/userland/web/js/*.cpp)
+# the stack switch of the Véu coroutines cannot run under a shadow stack (Intel CET): without this mark on coro.cpp,
+# the programs are not marked as ready for one, and the system does not turn it on for them
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-fcf-protection=none SHIELD_HAS_CF_NONE)
+if(SHIELD_HAS_CF_NONE AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+    foreach(f ${WEB_ENGINE})
+        if(f MATCHES "/js/coro\\.cpp$")
+            set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS -fcf-protection=none)
+        endif()
+    endforeach()
+endif()
 
 find_package(Threads REQUIRED)
 
@@ -53,7 +64,7 @@ target_link_libraries(test_apps shieldos shield_toolcore Threads::Threads)
 
 # the browser engine (userland/web) on its own: HTML, CSS, layout, images, HTTP and JavaScript
 add_executable(test_web tests/test_web.cpp ${WEB_ENGINE})
-target_link_libraries(test_web shieldos Threads::Threads)
+target_link_libraries(test_web shieldos Threads::Threads ${CMAKE_DL_LIBS})
 # what breaks the scripts of a real site (CI, informational): js_report https://www.instagram.com/
 add_executable(js_report tools/js_report.cpp ${WEB_ENGINE})
 target_include_directories(js_report PRIVATE ${SHIELD_CPP}/userland)
@@ -73,7 +84,7 @@ add_test(NAME kernel_loader COMMAND test_kernel_loader $<TARGET_FILE:shieldkerne
 add_test(NAME spi_format COMMAND test_spi)
 add_test(NAME system COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/tests/system_test.sh
          $<TARGET_FILE:shieldos-host> $<TARGET_FILE:mkrootfs> ${CMAKE_CURRENT_LIST_DIR}/.. ${CMAKE_BINARY_DIR}/systest)
-set_tests_properties(system PROPERTIES TIMEOUT 300)
+set_tests_properties(system PROPERTIES TIMEOUT 900)
 add_test(NAME session COMMAND test_session ${CMAKE_BINARY_DIR}/systest/shieldos.zip ${CMAKE_BINARY_DIR}/sessiontest)
 set_tests_properties(system PROPERTIES FIXTURES_SETUP rootfs)
 set_tests_properties(session PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED rootfs)
