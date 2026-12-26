@@ -6,6 +6,7 @@
  */
 #include "kinternal.h"
 #include "shield/session.h"
+#include "shield/own_hash.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>

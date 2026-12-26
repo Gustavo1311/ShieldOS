@@ -110,5 +110,3 @@ SHIELD_FN(int, sys_p2p_wait, (const int *hs, const int *want, int *got, int coun
 SHIELD_FN(int, sys_p2p_port, (int h), (h))
 SHIELD_FN(int, sys_p2p_error, (int h), (h))
 SHIELD_FN(int, sys_p2p_close, (int h), (h))
-SHIELD_FN(int, sys_own_hash, (char *out, size_t n), (out, n))
-SHIELD_FN(int, sys_set_own_hash, (const char *hash), (hash))

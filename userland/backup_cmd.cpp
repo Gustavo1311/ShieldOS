@@ -16,6 +16,7 @@
 // with it, so a block cut, removed, swapped or added is noticed. Inside: the list of items, then each file (item,
 // path, mode, date, size, bytes). The key is not tied to this phone: the backup opens on another one.
 #include "ulib.h"
+#include <shield/own_hash.h>
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
