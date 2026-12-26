@@ -725,7 +725,7 @@ public final class GalleryApp extends ShellApp {
             // chosen itself: blue frame and box; with its album: a light blue box (it goes with the album)
             check.setBackground(Ui.round(mine || asked == null ? Theme.accent : (Theme.accent & 0xFFFFFF) | 0x99000000, 5));
             ring.setVisibility(mine && marks ? VISIBLE : GONE);
-            img.setAlpha(1);
+            img.setAlpha(1f);  // float: ImageView.setAlpha(int) is 0..255 and 1 would leave it almost invisible
             setOnClickListener(v -> {
                 if (asked != null && !selecting) {  // one photo: it goes to the list of who asked, and back there
                     if (!on) picked.add(x.path);

@@ -69,6 +69,15 @@ int cmd_init(int, char **) {
         owners = init_owners();
         u::out("[" C_YELLOW " !! " C_RESET "] Modo de seguranca: so o que veio com o sistema\n");
     }
+    // what a restore of Shield Backup left for the whole phone (Privacidade, the language, the accounts): before the
+    // services, which start with it, and before boot-complete, so the start animation lasts until it is done
+    if (u::is_dir("/var/lib/shield-backup/pendente")) {
+        u::out("[" C_YELLOW " .. " C_RESET "] Aplicando o backup\n");
+        int pid = u::spawn({"backup", "aplicar"}, -1, -1, -1, -1, 0, "/bin/backup");
+        int st = pid < 0 ? pid : wait_child(pid);
+        if (st == 0) u::out("[" C_GREEN " OK " C_RESET "] backup aplicado\n");
+        else u::out("[" C_RED "FALHA" C_RESET "] backup (codigo %d)\n", st);
+    }
     std::vector<kdirent_t> svcs;
     u::list_dir("/etc/init.d", svcs);
     for (auto &s : svcs) {

@@ -291,6 +291,61 @@ int user_set_password(const char *name, const char *password) {
     return 0;
 }
 
+/* the hash of an account in /etc/shadow (Shield Backup keeps it in "Conta"); 0, or -ENOENT */
+int user_get_hash(const char *name, char *out, size_t n) {
+    shq_t q;
+    int r = -ENOENT;
+    if (!name || !out || n == 0) return -EINVAL;
+    memset(&q, 0, sizeof q);
+    q.name = name;
+    pthread_mutex_lock(&ulock);
+    each_line("/etc/shadow", sh_cb, &q);
+    pthread_mutex_unlock(&ulock);
+    if (q.found && q.hash[0] == '$') {
+        if (strlen(q.hash) >= n) r = -ERANGE;
+        else {
+            snprintf(out, n, "%s", q.hash);
+            r = 0;
+        }
+    }
+    secure_zero(&q, sizeof q);
+    return r;
+}
+
+/* the form of a password hash made by this system: $pbkdf2-sha256$<iterations>$<salt hex>$<hash hex> */
+static int hash_form_ok(const char *h) {
+    char tmp[256], *parts[5];
+    size_t i;
+    int k;
+    if (!h || strlen(h) >= sizeof tmp || h[0] != '$') return 0;
+    snprintf(tmp, sizeof tmp, "%s", h + 1);
+    if (split(tmp, '$', parts, 4) != 4 || strcmp(parts[0], "pbkdf2-sha256") != 0) return 0;
+    if (!parts[1][0] || strtoul(parts[1], NULL, 10) == 0) return 0;
+    for (i = 0; parts[1][i]; i++)
+        if (!isdigit((unsigned char)parts[1][i])) return 0;
+    for (k = 2; k < 4; k++) {
+        if (!parts[k][0]) return 0;
+        for (i = 0; parts[k][i]; i++)
+            if (!isxdigit((unsigned char)parts[k][i])) return 0;
+    }
+    return 1;
+}
+
+/* puts back a hash kept in a backup (the password of then); only the form made by this system */
+int user_set_hash(const char *name, const char *hash) {
+    setpw_t s;
+    kpasswd_t pw;
+    if (!name || !hash_form_ok(hash)) return -EINVAL;
+    if (user_by_name(name, &pw) < 0) return -ENOENT;
+    s.name = name;
+    s.hash = hash;
+    s.done = 0;
+    pthread_mutex_lock(&ulock);
+    rewrite("/etc/shadow", setpw_fn, &s, NULL);
+    pthread_mutex_unlock(&ulock);
+    return s.done ? 0 : -ENOENT;
+}
+
 static int valid_username(const char *n) {
     size_t i, l = strlen(n);
     if (l < 1 || l > 31) return 0;

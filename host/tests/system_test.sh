@@ -52,7 +52,7 @@ cofre-teste-1
 echo "R:vault=$(cat ~/Vault/a.txt)"
 vault lock
 mkdir -p ~/Midia/Album; echo foto-um > ~/Midia/Album/f1.jpg; echo doc-secreto > ~/doc.txt
-backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"
+backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"; echo 'abcdefghijkmnpq!#*+=' | backup conferir; echo "R:nodigits=$?"
 echo galeria > ~/sel.txt; echo arquivos >> ~/sel.txt
 cat ~/k.txt ~/sel.txt | backup create teste ~/Backup/t.sbk | grep -c "^ok"
 echo "R:sbkfile=$(ls ~/Backup)"
@@ -63,7 +63,7 @@ head -n 1 ~/Backup/t.sbk > ~/cut.sbk; echo mudado > ~/doc.txt; cat ~/k.txt ~/sel
 rm ~/doc.txt ~/Midia/Album/f1.jpg
 cat ~/k.txt ~/sel.txt | backup restore ~/Backup/t.sbk teste | grep -c "^ok"
 echo "R:restored=$(cat ~/doc.txt) $(cat ~/Midia/Album/f1.jpg)"
-echo sistema > ~/sys.txt; cat ~/k.txt ~/sys.txt | backup restore ~/Backup/t.sbk teste; echo "R:sysrestore=$?"
+echo -e 'sistema\tprivacy.conf' > ~/sys.txt; cat ~/k.txt ~/sys.txt | backup restore ~/Backup/t.sbk teste; echo "R:sysrestore=$?"
 sudo useradd outra
 outra-senha1
 outra-senha1
@@ -71,9 +71,13 @@ A=/data/System/teste/app-backup; mkdir -p $A; echo -e 'tema=claro\ncor=2' > $A/a
 echo -e 'sistema\tconta\nsistema\tcontas\nsistema\taparencia.conf' > ~/sysp.txt
 sudo sh -c 'cat /home/teste/k.txt /home/teste/sysp.txt | backup create teste /home/teste/Backup/s.sbk' | grep -c "^ok"
 H1=$(sudo grep "^outra:" /etc/shadow); sudo userdel outra > /dev/null; echo escuro > $A/aparencia.conf
-sudo sh -c 'cat /home/teste/k.txt /home/teste/sysp.txt | backup restore /home/teste/Backup/s.sbk teste' | grep -c "^ok"
+sudo sh -c 'cat /home/teste/k.txt /home/teste/sysp.txt | backup restore /home/teste/Backup/s.sbk teste' | grep -c "^pendente"
+echo "R:pendente=$(sudo ls /var/lib/shield-backup/pendente | grep -c "^contas$") $(grep -c "^outra:" /etc/passwd)"
+sudo backup aplicar | grep -c "^ok"; echo "R:aplicado=$(sudo ls /var/lib/shield-backup | grep -c pendente)"; sudo backup aplicar; echo "R:aplicar2=$?"
 H2=$(sudo grep "^outra:" /etc/shadow); echo "R:contas=$(grep -c "^outra:" /etc/passwd) $([ -n "$H1" ] && [ "$H1" = "$H2" ] && echo mesma) $(head -n 1 $A/aparencia.conf)"
-cat ~/k.txt ~/sysp.txt | backup create teste ~/Backup/u.sbk > /dev/null; echo "R:userparts=$(cat ~/k.txt | backup info ~/Backup/u.sbk | grep -c "$(echo -e 'sistema\t1\t')")"
+cat ~/k.txt ~/sysp.txt | backup create teste ~/Backup/u.sbk > /dev/null; echo "R:userparts=$(cat ~/k.txt | backup info ~/Backup/u.sbk | grep -c "$(echo -e 'sistema\t2\t')")"
+echo -e 'sistema\tconta' > ~/sysc.txt; echo "R:ownconta=$(cat ~/k.txt ~/sysc.txt | backup restore ~/Backup/u.sbk teste | grep -c "$(echo -e '^contas\tconta\t1')")"
+echo -e 'sistema\tcontas' > ~/sysx.txt; cat ~/k.txt ~/sysx.txt | backup restore ~/Backup/s.sbk teste > /dev/null; echo "R:contasuser=$?"
 cp ~/k.txt $A/auto.chave; echo galeria > $A/auto.selecao; echo -e 'frequencia=1\nultimo=0' > $A/auto.conf
 sudo backup auto; echo "R:auto=$(ls ~/Backup | grep -c "^automatico.sbk$") $(grep -c "Backup automático feito" /data/System/teste/shield-notify/avisos.tsv)"
 echo "R:autoinfo=$(cat ~/k.txt | backup info ~/Backup/automatico.sbk | grep -c "$(echo -e '^item\tgaleria')")"
@@ -252,7 +256,7 @@ expect out2.txt "R:location=1" "location off for privacy"
 expect out2.txt "R:fw=1" "firewall blocks by default"
 expect out2.txt "R:vault_plain=1" "vault stores no plain text"
 expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
-expect out2.txt "R:keyform=0" "backup key: 20 letters and symbols, nothing that looks alike"
+expect out2.txt "R:keyform=0" "backup key: 20 letters, digits and symbols, nothing that looks alike"
 expect out2.txt "R:nosymbols=1" "a key without symbols is not one of them"
 expect out2.txt "R:info=1" "backup info lists what the backup holds"
 expect out2.txt "R:sbkfile=t.sbk" "backup creates the file in Backup"
@@ -260,9 +264,15 @@ expect out2.txt "R:sbk_plain=1" "the backup holds no plain text"
 expect out2.txt "R:wrongkey=2" "a wrong key does not open the backup"
 expect out2.txt "R:cut=[23] mudado" "a cut backup is refused before anything is written"
 expect out2.txt "R:restored=doc-secreto foto-um" "restore puts the files back"
-expect out2.txt "R:sysrestore=13" "system settings only come back with an administrator"
+expect out2.txt "R:sysrestore=13" "Privacidade only comes back with an administrator"
+expect out2.txt "R:nodigits=1" "a key without digits is not of the form of backup key"
+expect out2.txt "R:pendente=1 0" "the parts of the whole phone wait for the next start"
+expect out2.txt "R:aplicado=0" "backup aplicar applies them and clears what was waiting"
+expect out2.txt "R:aplicar2=0" "with nothing waiting, backup aplicar does nothing"
+expect out2.txt "R:ownconta=1" "one's own password comes back without an administrator"
+expect out2.txt "R:contasuser=13" "the other accounts only come back with an administrator"
 expect out2.txt "R:contas=1 mesma tema=claro" "an account that is gone comes back with its password, and the appearance of the backup comes back"
-expect out2.txt "R:userparts=1" "without an administrator, Conta and Contas are left out (only the appearance goes)"
+expect out2.txt "R:userparts=1" "without an administrator, one's own password and the appearance go, the other accounts do not"
 expect out2.txt "R:auto=1 1" "an automatic backup that is due is made, with a notice for the person"
 expect out2.txt "R:autoinfo=1" "the automatic backup opens with the kept key and holds what was chosen"
 expect out2.txt "R:autonotdue=0" "an automatic backup is not made again before its time"

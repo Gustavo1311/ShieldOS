@@ -1291,14 +1291,7 @@ Não foi possível criar a chave	Could not create the key
 Chave de segurança	Security key
 Chave copiada	Key copied
 Sua chave de segurança	Your security key
-Guarde esta chave. Ela é a única forma de restaurar este backup: sem ela ninguém abre o arquivo, nem o Shield OS.	Keep this key. It is the only way to restore this backup: without it nobody can open the file, not even Shield OS.
 Anotei a chave	I wrote down the key
-Confirme a chave	Confirm the key
-Digite os 4 últimos caracteres da chave.	Type the last 4 characters of the key.
-4 últimos caracteres	Last 4 characters
-Não confere	Does not match
-Os 4 últimos caracteres não são esses. Veja a chave de novo.	Those are not the last 4 characters. See the key again.
-Ver a chave	See the key
 Fazendo backup	Backing up
 Copiando…	Copying…
 Copiando… %s de %s	Copying… %s of %s
@@ -1372,3 +1365,11 @@ Nada escolhido	Nothing chosen
 24 horas	24 hours
 1 Semana	1 Week
 1 Mês	1 Month
+Só administradores	Administrators only
+Prosseguir	Continue
+Essa é sua chave de segurança, salve em um lugar seguro e não compartilhe com ninguém.	This is your security key. Keep it in a safe place and don't share it with anyone.
+Lembre-se	Remember
+Você não poderá recuperar sem essa chave de segurança!	You won't be able to restore without this security key!
+Privacidade, Contas e idioma do aparelho precisam de um administrador	Privacy, Accounts and the language of the phone need an administrator
+É necessário reiniciar	A restart is needed
+O sistema irá reiniciar para aplicar todas as alterações.	The system will restart to apply all the changes.

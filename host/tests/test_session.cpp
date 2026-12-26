@@ -54,6 +54,10 @@ int main(int argc, char **argv) {
         put("/etc/init.d/90-fora", "echo x > /run/fora-rodou\n", false);
         put("/etc/init.d/91-dentro", "echo x > /run/dentro-rodou\n", false);
         put("/var/lib/spi/owners.db", "jogo-de-fora /etc/init.d/90-fora\nshield-base /etc/init.d/91-dentro\n", true);
+        // a restore of Shield Backup left Privacidade for the next start: init applies it before boot-complete
+        if (system(("mkdir -p '" + root + "/var/lib/shield-backup/pendente'").c_str())) return 1;
+        put("/var/lib/shield-backup/pendente/privacy.conf", "# do backup\nlocation=off\nsensors=on\nnet=on\nvibrator=on\n", false);
+        put("/var/lib/shield-backup/pendente/conta", "ana\n", false);
     }
     snprintf(g_host_data_dir, sizeof g_host_data_dir, "%s/private", dir.c_str());
     kernel_set_gui(1);
@@ -65,6 +69,17 @@ int main(int argc, char **argv) {
         usleep(100000);
     }
     check(out[0] == '1', "full graphical boot, without text login");
+    {
+        // what the backup left was applied before the start was over (the animation waits for boot-complete)
+        std::string conf, left;
+        FILE *f = fopen((root + "/etc/shield/privacy.conf").c_str(), "r");
+        char b[512] = "";
+        if (f) b[fread(b, 1, sizeof b - 1, f)] = 0, fclose(f);
+        conf = b;
+        struct stat st;
+        check(conf.find("# do backup") != std::string::npos && stat((root + "/var/lib/shield-backup/pendente").c_str(), &st) != 0,
+              "a restore of the whole phone is applied by init before the start is over");
+    }
     check(call({"read", "/etc/passwd"}) == -EACCES, "nothing is accessible without login");
     check(call({"admin", "", "", "whoami"}) == -EACCES, "no administration without login");
     {
@@ -131,6 +146,26 @@ int main(int argc, char **argv) {
         }
         check(f == 0 && log.find("total\t") != std::string::npos,
               ("backup in the background from the app: status " + std::to_string(f) + " " + started + " log: " + log).c_str());
+    }
+    {
+        // one's own password goes in the backup without an administrator; the other accounts do not
+        call({"run", "", "backup", "key"});
+        std::string key = out.substr(0, out.find('\n'));
+        int c1 = call({"run", key + "\nsistema\tconta\n", "backup", "create", "ana", "/home/ana/c.sbk"});
+        std::string made = out;
+        call({"run", key + "\n", "backup", "info", "/home/ana/c.sbk"});
+        bool has = out.find("item\tsistema\t1\t") != std::string::npos;
+        check(c1 == 0 && has, ("backup of one's own password without an administrator: " + made + " " + out).c_str());
+        int c2 = call({"run", key + "\nsistema\tcontas\n", "backup", "create", "ana", "/home/ana/d.sbk"});
+        call({"run", key + "\n", "backup", "info", "/home/ana/d.sbk"});
+        check(c2 == 0 && out.find("item\tsistema\t0\t") != std::string::npos, ("the other accounts need an administrator: " + out).c_str());
+        // the password changes, and the one of the backup comes back without an administrator
+        check(call({"run", "segredo1\nnova-senha9\nnova-senha9\n", "passwd"}) == 0, "passwd changes the password");
+        int r = call({"run", key + "\nsistema\tconta\n", "backup", "restore", "/home/ana/c.sbk", "ana"});
+        check(r == 0 && out.find("contas\tconta\t1") != std::string::npos, ("one's own password comes back from the backup: " + out).c_str());
+        check(call({"unlock", "nova-senha9"}) < 0 && call({"unlock", "segredo1"}) == 0, "the password of the backup works again");
+        int pr = call({"run", key + "\nsistema\tprivacy.conf\n", "backup", "restore", "/home/ana/c.sbk", "ana"});
+        check(pr == 13, ("Privacidade needs an administrator: " + std::to_string(pr) + " " + out).c_str());
     }
     check(call({"write", "/home/ana/Vault/s", "segredo"}) == 0, "writes in the vault");
     {

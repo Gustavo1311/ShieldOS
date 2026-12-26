@@ -112,6 +112,7 @@ public final class Shell extends FrameLayout implements Desk {
     private final java.util.Set<String> usbDevices = new java.util.HashSet<>(), usbDrives = new java.util.HashSet<>();
     private final View handle;
     private final List<View> overlays = new ArrayList<>();
+    private final java.util.Set<View> fixed = new java.util.HashSet<>();  // overlays that only their button closes
     private Modules.Lock lock;
     private BootScreen boot;
     private Bitmap wall;
@@ -1417,7 +1418,10 @@ public final class Shell extends FrameLayout implements Desk {
 
     /** Android Back button. */
     public void back() {
-        if (!overlays.isEmpty()) dismiss(overlays.get(overlays.size() - 1));
+        if (!overlays.isEmpty()) {
+            View top = overlays.get(overlays.size() - 1);
+            if (!fixed.contains(top)) dismiss(top);
+        }
         else if (lock != null) lock.back();
         else if (boot != null) return;
         else if (current != null) {
@@ -1448,6 +1452,7 @@ public final class Shell extends FrameLayout implements Desk {
 
     private void dismiss(View v) {
         if (!overlays.remove(v)) return;
+        fixed.remove(v);
         hideKeyboard();
         removeView(v);
         if (v.getTag() instanceof Runnable) ((Runnable) v.getTag()).run();
@@ -1461,7 +1466,8 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     private void dismissAll() {
-        for (View v : new ArrayList<>(overlays)) dismiss(v);
+        for (View v : new ArrayList<>(overlays))
+            if (!fixed.contains(v)) dismiss(v);  // Reiniciar stays, under the lock screen
     }
 
     public final class Dialog {
@@ -1512,6 +1518,15 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     public Dialog dialog(String title, String body, View extra) { return new Dialog(title, body, extra); }
+
+    /** What only a restart finishes (a restore of Shield Backup): one button, Reiniciar; neither a tap outside nor
+     * Back closes it. At the start, init applies what was left before the start animation ends. */
+    public void restartNeeded(String title, String body) {
+        Dialog d = new Dialog(title, body, null);
+        d.layer.setOnClickListener(null);
+        fixed.add(d.layer);
+        d.button(T.t("Reiniciar"), Ui.SUGGESTED, () -> platform.power(2));
+    }
 
     /** Asks for a text or password. */
     public void ask(String title, String body, String hint, String initial, boolean password, String action, Consumer<String> cb) {

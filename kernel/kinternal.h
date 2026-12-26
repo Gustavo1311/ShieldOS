@@ -227,6 +227,8 @@ int user_groups(const char *name, uint32_t primary, uint32_t *out, int max);
 int user_in_group(const char *name, const char *group);
 int user_verify(const char *name, const char *password);
 int user_set_password(const char *name, const char *password);
+int user_get_hash(const char *name, char *out, size_t n);
+int user_set_hash(const char *name, const char *hash);
 int user_add(const char *name, const char *password, int wheel);
 int user_data_dirs(const char *name);
 int user_del(const char *name);
