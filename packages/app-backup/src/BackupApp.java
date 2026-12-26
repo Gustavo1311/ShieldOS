@@ -302,6 +302,7 @@ public final class BackupApp extends ShellApp {
     }
 
     private void drawHome() {
+        page.title(T.t("Shield Backup"), T.t("Conta: %s", account));  // also after a search (turning the sync on)
         String found = items == null ? T.t("Seus arquivos, aplicativos e ajustes") : T.t("%s arquivos  ·  %s", grouped(String.valueOf(totalFiles)), Ui.size(totalBytes));
         LinearLayout sync = card(R.drawable.ic_restart, 0xFF9141AC, T.t("Sincronização automática"), autoSummary(), v -> {
             if (!mine()) {
@@ -588,6 +589,7 @@ public final class BackupApp extends ShellApp {
             if (!on) sub = T.t("Fora do backup");
             android.widget.ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
             mark.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+            mark.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));  // the 22 dp of the icon plus the padding
             mark.setContentDescription(on ? T.t("Tirar do backup: %s", name(x.id)) : T.t("Pôr no backup: %s", name(x.id)));
             mark.setOnClickListener(v -> {
                 if (!off.remove(x.id)) off.add(x.id);
