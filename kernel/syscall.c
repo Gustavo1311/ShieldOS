@@ -1039,6 +1039,23 @@ int sys_passwd(const char *user, const char *oldpw, const char *newpw) {
     return r;
 }
 
+/* the password hash of the account that calls (Shield Backup, "Conta"): never of another one */
+int sys_own_hash(char *out, size_t n) {
+    kpasswd_t pw;
+    if (user_by_uid(proc_self()->uid, &pw) < 0) return -ENOENT;
+    return user_get_hash(pw.name, out, n);
+}
+
+/* puts back the password hash of the account that calls, from its own backup */
+int sys_set_own_hash(const char *hash) {
+    kpasswd_t pw;
+    int r;
+    if (user_by_uid(proc_self()->uid, &pw) < 0) return -ENOENT;
+    r = user_set_hash(pw.name, hash);
+    audit_log(r == 0 ? "passwd.restore" : "passwd.restore.fail", "user=%s", pw.name);
+    return r;
+}
+
 int sys_useradd(const char *name, const char *password, int wheel) {
     int r;
     if (proc_self()->uid != 0) return -EPERM;

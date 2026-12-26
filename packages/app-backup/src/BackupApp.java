@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -55,10 +56,11 @@ public final class BackupApp extends ShellApp {
     // the parts of the Véu: name in the checklist, and the files of its folder that make it
     private static final String[][] VEU = {{"Favoritos", "favoritos"}, {"Histórico", "historico"}, {"Atalhos da página inicial", "atalhos"},
             {"Ajustes", "ajustes"}, {"Bloqueador (sites e estatísticas)", "bloqueio-*"}, {"Torrents", "torrents", "torrent-*"}};
-    // the parts of the system settings: Conta and Contas come from the account files (an administrator reads them)
+    // the parts of the system settings: Conta is the password of the account (anyone, of their own); Contas the other
+    // people of the phone (only an administrator)
     private static final String[][] SYSTEM = {{"Aparência", "aparencia.conf"}, {"Conta", "conta"}, {"Contas", "contas"},
             {"Idioma e região", "locale", "regiao.conf"}, {"Privacidade", "privacy.conf"}};
-    private static final List<String> SYSTEM_DEFAULT = java.util.Arrays.asList("aparencia.conf", "locale", "regiao.conf", "privacy.conf");
+    private static final List<String> SYSTEM_DEFAULT = java.util.Arrays.asList("aparencia.conf", "conta", "locale", "regiao.conf", "privacy.conf");
 
     private Page page;
     private String account;                 // the account whose data this is
@@ -261,7 +263,7 @@ public final class BackupApp extends ShellApp {
             found.removeIf(x -> x.files == 0 && !x.id.equals("sistema"));
             found.sort((a, b) -> rank(a.id) != rank(b.id) ? Integer.compare(rank(a.id), rank(b.id)) : name(a.id).compareToIgnoreCase(name(b.id)));
             for (Item x : found) if (x.files == 0) off.add(x.id);
-            if (!parts.containsKey("sistema")) parts.put("sistema", new ArrayList<>(SYSTEM_DEFAULT));  // Conta and Contas when chosen
+            if (!parts.containsKey("sistema")) parts.put("sistema", new ArrayList<>(SYSTEM_DEFAULT));  // Contas when chosen
             items = found;
             totalFiles = num(f[1]);
             totalBytes = f.length > 2 ? num(f[2]) : 0;
@@ -685,13 +687,14 @@ public final class BackupApp extends ShellApp {
         if (what == null || what.length == 0) return null;
         String[] details = foundDetails.get(x.id);
         List<String> now = parts.containsKey(x.id) ? parts.get(x.id) : new ArrayList<>();
-        boolean[] on = new boolean[what.length];
+        boolean[] on = new boolean[what.length], locked = new boolean[what.length];
         boolean every = true;
         for (int k = 0; k < what.length; k++) {
+            locked[k] = what == SYSTEM && what[k][1].equals("contas") && !shell.isAdmin();  // the other accounts: administrators
             boolean in = now.isEmpty();
             for (int i = 1; i < what[k].length; i++) in |= now.contains(what[k][i]);
-            on[k] = in && !off.contains(x.id);
-            every &= on[k];
+            on[k] = in && !off.contains(x.id) && !locked[k];
+            if (!locked[k]) every &= on[k];
         }
         LinearLayout box = Ui.column(c);
         box.setPadding(Ui.dp(14), Ui.dp(2), Ui.dp(8), Ui.dp(8));
@@ -702,7 +705,7 @@ public final class BackupApp extends ShellApp {
             all.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(6));
             all.setBackground(Ui.press(null, 10, Theme.accentText()));
             all.setOnClickListener(v -> {
-                java.util.Arrays.fill(on, !full);
+                for (int k = 0; k < on.length; k++) on[k] = !full && !locked[k];
                 setParts(x, what, on);
             });
             LinearLayout top = new LinearLayout(c);
@@ -718,15 +721,18 @@ public final class BackupApp extends ShellApp {
             row.setMinimumHeight(Ui.dp(48));
             row.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
             row.setBackground(Ui.press(null, 10, Theme.fg()));
-            row.addView(Ui.checkBox(c, on[k], false));
+            View box1 = Ui.checkBox(c, on[k], false);
+            if (locked[k]) box1.setAlpha(0.4f);
+            row.addView(box1);
             LinearLayout col = Ui.column(c);
             col.setPadding(Ui.dp(16), 0, 0, 0);
-            col.addView(Ui.text(c, label, 15, Theme.fg()));
+            col.addView(Ui.text(c, label, 15, locked[k] ? Theme.dim() : Theme.fg()));
             String d = details != null && k < details.length ? details[k] : what == SYSTEM ? systemHint(what[k][1]) : null;
             if (d != null && !d.isEmpty()) col.addView(Ui.text(c, d, 13, Theme.dim()));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             row.setContentDescription(on[k] ? T.t("Marcado: %s", label) : T.t("Desmarcado: %s", label));
-            row.setOnClickListener(v -> {
+            if (locked[k]) row.setEnabled(false);
+            else row.setOnClickListener(v -> {
                 on[n] = !on[n];
                 setParts(x, what, on);
             });
@@ -735,8 +741,8 @@ public final class BackupApp extends ShellApp {
         return box;
     }
 
-    private static String systemHint(String part) {
-        if (part.equals("conta") || part.equals("contas")) return T.t("Pede a senha de um administrador");
+    private String systemHint(String part) {
+        if (part.equals("contas")) return shell.isAdmin() ? T.t("Pede a senha de um administrador") : T.t("Só administradores");
         return null;
     }
 
@@ -782,14 +788,15 @@ public final class BackupApp extends ShellApp {
         return box;
     }
 
-    /** Conta and Contas come from the account files, which only an administrator reads. */
+    /** Contas (the other people of the phone) comes from the account files, which only an administrator reads; one's
+     * own password (Conta) the system gives without one. */
     private boolean needsAdmin() {
         if (!mine()) return true;
-        if (off.contains("sistema") || items == null) return false;
+        if (!shell.isAdmin() || off.contains("sistema") || items == null) return false;
         boolean has = false;
         for (Item x : items) has |= x.id.equals("sistema");
         List<String> p = parts.get("sistema");
-        return has && (p == null || p.isEmpty() || p.contains("conta") || p.contains("contas"));
+        return has && (p == null || p.isEmpty() || p.contains("contas"));
     }
 
     /** What "backup create" reads after the key: an item a line, or "item<TAB>path" for parts of it. */
@@ -819,33 +826,89 @@ public final class BackupApp extends ShellApp {
     }
 
     private void showKey(String key, java.util.function.Consumer<String> then, Runnable cancelled) {
+        Shell.Dialog[] d = new Shell.Dialog[1];
         LinearLayout box = Ui.column(c);
-        TextView k = Ui.bold(Ui.text(c, key.substring(0, 5) + " " + key.substring(5, 10) + "\n" + key.substring(10, 15) + " " + key.substring(15), 24, Theme.fg()));
-        k.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        k.setGravity(Gravity.CENTER);
-        k.setLetterSpacing(0.08f);
-        k.setTextIsSelectable(true);
-        k.setPadding(Ui.dp(12), Ui.dp(14), Ui.dp(12), Ui.dp(14));
-        k.setBackground(Ui.round(Theme.button(), 12));
-        k.setContentDescription(T.t("Chave de segurança"));
-        box.addView(k, Ui.wide(0));
-        box.addView(Ui.button(c, T.t("Copiar"), Ui.FLAT, v -> {
+        // Copiar, in blue above the key
+        TextView copy = link(T.t("Copiar"), Theme.accentText(), v -> {
             ClipboardManager cm = (ClipboardManager) c.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(T.t("Chave de segurança"), key));
             shell.toast(T.t("Chave copiada"));
-        }), Ui.wide(10));
-        shell.dialog(T.t("Sua chave de segurança"),
-                T.t("Guarde esta chave. Ela é a única forma de restaurar este backup: sem ela ninguém abre o arquivo, nem o Shield OS."), box)
-                .button(T.t("Anotei a chave"), Ui.SUGGESTED, () -> confirmKey(key, then, cancelled))
-                .button(T.t("Cancelar"), Ui.FLAT, cancelled);
+        });
+        LinearLayout top = new LinearLayout(c);
+        top.setGravity(Gravity.END);
+        top.addView(copy);
+        box.addView(top, Ui.wide(0));
+        // the key on one line, without spaces: dragging shows the rest, and "…" says there is more to the right
+        FrameLayout frame = new FrameLayout(c);
+        frame.setBackground(Ui.round(Theme.button(), 12));
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(c);
+        scroll.setHorizontalScrollBarEnabled(false);
+        TextView k = Ui.bold(Ui.text(c, key, 24, Theme.fg()));
+        k.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        k.setSingleLine(true);
+        k.setLetterSpacing(0.08f);
+        k.setTextIsSelectable(true);
+        k.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(28), Ui.dp(14));
+        k.setContentDescription(T.t("Chave de segurança"));
+        scroll.addView(k);
+        frame.addView(scroll, new FrameLayout.LayoutParams(-1, -2));
+        TextView more = Ui.bold(Ui.text(c, "…", 24, Theme.fg()));
+        more.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        more.setPadding(Ui.dp(18), 0, Ui.dp(12), 0);
+        more.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] {Theme.button() & 0x00FFFFFF, Theme.button(), Theme.button()}));
+        more.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        frame.addView(more, new FrameLayout.LayoutParams(-2, -1, Gravity.END));
+        Runnable ends = () -> more.setVisibility(scroll.canScrollHorizontally(1) ? View.VISIBLE : View.GONE);
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> ends.run());
+        scroll.post(ends);
+        box.addView(frame, Ui.wide(4));
+        // Cancelar on the left, Prosseguir on the right
+        LinearLayout buttons = new LinearLayout(c);
+        TextView no = Ui.button(c, T.t("Cancelar"), Ui.FLAT, v -> {
+            d[0].close();
+            if (cancelled != null) cancelled.run();
+        });
+        TextView go = Ui.button(c, T.t("Prosseguir"), Ui.SUGGESTED, v -> {
+            d[0].close();
+            remember(key, then, cancelled);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1), rp = new LinearLayout.LayoutParams(0, -2, 1);
+        rp.setMarginStart(Ui.dp(8));
+        buttons.addView(no, lp);
+        buttons.addView(go, rp);
+        box.addView(buttons, Ui.wide(18));
+        d[0] = shell.dialog(T.t("Sua chave de segurança"), T.t("Essa é sua chave de segurança, salve em um lugar seguro e não compartilhe com ninguém."), box);
     }
 
-    private void confirmKey(String key, java.util.function.Consumer<String> then, Runnable cancelled) {
-        shell.ask(T.t("Confirme a chave"), T.t("Digite os 4 últimos caracteres da chave."), T.t("4 últimos caracteres"), "", false, T.t("Confirmar"), typed -> {
-            if (typed.trim().equals(key.substring(16))) then.accept(key);
-            else shell.dialog(T.t("Não confere"), T.t("Os 4 últimos caracteres não são esses. Veja a chave de novo."), null)
-                    .button(T.t("Ver a chave"), Ui.SUGGESTED, () -> showKey(key, then, cancelled)).button(T.t("Cancelar"), Ui.FLAT, cancelled);
+    /** After Prosseguir: without the key nothing comes back. Anotei a chave goes on. */
+    private void remember(String key, java.util.function.Consumer<String> then, Runnable cancelled) {
+        Shell.Dialog[] d = new Shell.Dialog[1];
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView no = link(T.t("Cancelar"), Theme.dim(), v -> {
+            d[0].close();
+            if (cancelled != null) cancelled.run();
         });
+        TextView yes = link(T.t("Anotei a chave"), Theme.accentText(), v -> {
+            d[0].close();
+            then.accept(key);
+        });
+        no.setGravity(Gravity.CENTER);
+        yes.setGravity(Gravity.CENTER);
+        row.addView(no, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(yes, new LinearLayout.LayoutParams(0, -2, 1));
+        d[0] = shell.dialog(T.t("Lembre-se"), T.t("Você não poderá recuperar sem essa chave de segurança!"), row);
+    }
+
+    private TextView link(String text, int color, View.OnClickListener l) {
+        TextView t = Ui.bold(Ui.text(c, text, 15, color));
+        t.setMinHeight(Ui.dp(48));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        t.setBackground(Ui.press(null, 10, color));
+        t.setOnClickListener(l);
+        return t;
     }
 
     private void create(String key) {
@@ -986,7 +1049,8 @@ public final class BackupApp extends ShellApp {
             for (Item x : in) {
                 boolean on = want.contains(x.id);
                 String sub = T.t("%s arquivos  ·  %s", grouped(String.valueOf(x.files)), Ui.size(x.bytes));
-                if (x.id.equals("sistema")) sub += "  ·  " + T.t("pede a senha de um administrador");
+                if (x.id.equals("sistema"))  // without an administrator, only what is the person's comes back
+                    sub += "  ·  " + (shell.isAdmin() ? T.t("pede a senha de um administrador") : T.t("Privacidade, Contas e idioma do aparelho precisam de um administrador"));
                 g.add(Ui.switchRow(c, iconOf(x.id), name(x.id), sub, on, b -> {
                     if (b) want.add(x.id);
                     else want.remove(x.id);
@@ -1010,7 +1074,8 @@ public final class BackupApp extends ShellApp {
         for (String w : want) input.append(w).append('\n');
         cancelFile = null;
         Progress p = new Progress(T.t("Restaurando"), T.t("Conferindo o backup…"));
-        background(!mine() || want.contains("sistema"), T.t("Restaurar dados na conta %s", account), input.toString(), f -> {
+        // an administrator puts back the whole system settings; anyone else, what is theirs (the command leaves the rest)
+        background(!mine() || want.contains("sistema") && shell.isAdmin(), T.t("Restaurar dados na conta %s", account), input.toString(), f -> {
             if (f[0].equals("progresso") && f.length > 2) {
                 long done = num(f[1]), all = num(f[2]);
                 p.set(T.t("Pondo de volta… %s de %s", grouped(f[1]), grouped(f[2])), all == 0 ? 0 : (int) (done * 100 / all), done);
@@ -1020,10 +1085,11 @@ public final class BackupApp extends ShellApp {
             page.onBack = null;
             if (f[0].equals("ok")) {
                 items = null;  // what there is changed
+                // a restart applies everything: init puts back what is of the whole phone before the start animation ends
                 Runnable shown = () -> {
                     page.title(T.t("Dados restaurados"), null);
-                    page.body(Ui.page(c, Ui.status(c, R.drawable.ic_check, T.t("Dados restaurados"), T.t("%s arquivos voltaram para a conta %s.", grouped(f.length > 1 ? f[1] : "0"), account)),
-                            Ui.button(c, T.t("Concluir"), Ui.SUGGESTED, v -> home())));
+                    page.body(Ui.status(c, R.drawable.ic_check, T.t("Dados restaurados"), T.t("%s arquivos voltaram para a conta %s.", grouped(f.length > 1 ? f[1] : "0"), account)));
+                    shell.restartNeeded(T.t("É necessário reiniciar"), T.t("O sistema irá reiniciar para aplicar todas as alterações."));
                 };
                 if (want.contains("sistema") && mine()) applySettings(shown);  // appearance and region of the backup
                 else shown.run();

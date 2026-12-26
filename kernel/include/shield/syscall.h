@@ -179,6 +179,8 @@ int sys_getpwuid(uint32_t uid, kpasswd_t *out);
 int sys_auth(const char *user, const char *password);
 int sys_auth_valid(uint32_t uid);
 int sys_passwd(const char *user, const char *oldpw, const char *newpw);
+int sys_own_hash(char *out, size_t n);
+int sys_set_own_hash(const char *hash);
 int sys_useradd(const char *name, const char *password, int wheel);
 int sys_user_data(const char *name);
 int sys_userdel(const char *name);

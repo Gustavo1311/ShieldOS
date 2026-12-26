@@ -27,8 +27,9 @@
 namespace {
 
 const char KEY_LETTERS[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
+const char KEY_DIGITS[] = "23456789";  // no 0 or 1: they look like O and l
 const char KEY_SYMBOLS[] = "!#$%&*+-=?@^_~";
-const size_t KEY_LEN = 20, KEY_MIN_SYMBOLS = 4;
+const size_t KEY_LEN = 20, KEY_MIN_SYMBOLS = 4, KEY_MIN_DIGITS = 2;
 const size_t BLOCK = 1u << 20;
 const size_t HDR = 37;
 const uint32_t MIN_ITERATIONS = 200000;
@@ -37,6 +38,8 @@ const uint32_t MIN_ITERATIONS = 200000;
 const char *const SYSTEM_FILES[] = {"locale", "privacy.conf"};
 // settings of the person that the shell keeps in Android, written by it into the folder of Shield Backup
 const char *const PERSON_FILES[] = {"aparencia.conf", "regiao.conf"};
+// what a restore leaves for the next start (init runs "backup aplicar" before the services)
+const char PENDING[] = "/var/lib/shield-backup/pendente";
 // made from the account files (only root reads /etc/shadow): "conta" is the password of the account, "contas" the
 // other accounts of the phone (name, administrator or not, password)
 const char *const ACCOUNT_PARTS[] = {"conta", "contas"};
@@ -69,34 +72,40 @@ uint64_t get_le(const uint8_t *p, int n) {
 }
 
 std::string new_key() {
-    const size_t nl = sizeof KEY_LETTERS - 1, ns = sizeof KEY_SYMBOLS - 1, all = nl + ns;
+    const size_t nl = sizeof KEY_LETTERS - 1, nd = sizeof KEY_DIGITS - 1, ns = sizeof KEY_SYMBOLS - 1, all = nl + nd + ns;
     for (;;) {
         std::string k;
-        size_t symbols = 0;
+        size_t symbols = 0, digits = 0;
         while (k.size() < KEY_LEN) {
             uint8_t b;
             sys_getrandom(&b, 1);
             if (b >= 256 - 256 % all) continue;  // no bias
             size_t i = b % all;
             if (i < nl) k += KEY_LETTERS[i];
-            else {
-                k += KEY_SYMBOLS[i - nl];
+            else if (i < nl + nd) {
+                k += KEY_DIGITS[i - nl];
+                digits++;
+            } else {
+                k += KEY_SYMBOLS[i - nl - nd];
                 symbols++;
             }
         }
-        if (symbols >= KEY_MIN_SYMBOLS) return k;
+        if (symbols >= KEY_MIN_SYMBOLS && digits >= KEY_MIN_DIGITS) return k;
+        secure_zero(&k[0], k.size());
     }
 }
 
-// a key made by "backup key": 20 of its letters and symbols, at least 4 symbols
+// a key made by "backup key": 20 of its letters, digits and symbols, at least 4 symbols and 2 digits
 bool key_ok(const std::string &k) {
     if (k.size() != KEY_LEN) return false;
-    size_t symbols = 0;
+    size_t symbols = 0, digits = 0;
     for (char c : k) {
-        if (strchr(KEY_SYMBOLS, c) && c) symbols++;
-        else if (!c || !strchr(KEY_LETTERS, c)) return false;
+        if (!c) return false;
+        if (strchr(KEY_SYMBOLS, c)) symbols++;
+        else if (strchr(KEY_DIGITS, c)) digits++;
+        else if (!strchr(KEY_LETTERS, c)) return false;
     }
-    return symbols >= KEY_MIN_SYMBOLS;
+    return symbols >= KEY_MIN_SYMBOLS && digits >= KEY_MIN_DIGITS;
 }
 
 std::string clean_key(const std::string &k) {
@@ -317,13 +326,20 @@ bool in_wheel(const std::string &name) {
     return false;
 }
 
-// "conta": the password of the account; "contas": the other people of the phone. Empty: nothing to say (or no root)
+// "conta": the password of the account (one's own, or any as root); "contas": the other people of the phone, only as
+// root. Empty: nothing to say
 std::string account_part(const std::string &part, const std::string &account) {
-    if (!u::is_root()) return "";
     if (part == "conta") {
-        std::string h = shadow_hash(account);
+        std::string h;
+        if (u::is_root()) h = shadow_hash(account);
+        else if (u::username(sys_getuid()) == account) {  // one's own password: the kernel gives it, never another's
+            char buf[256];
+            if (sys_own_hash(buf, sizeof buf) == 0) h = buf;
+            secure_zero(buf, sizeof buf);
+        }
         return h.empty() ? "" : h + "\n";
     }
+    if (!u::is_root()) return "";  // the other people of the phone: only an administrator
     std::string out;
     for (auto &f : colon_lines("/etc/passwd")) {
         if (f.size() < 7 || f[0] == account) continue;
@@ -682,13 +698,14 @@ bool set_shadow_hash(const std::string &name, const std::string &hash) {
     return r == 0;
 }
 
-// "conta" and "contas" of a backup, put back (as root): the password of the account, and the accounts that are not
-// on this phone (an account that exists is never changed). Answers how many changed.
+// "conta" and "contas" of a backup, put back: the password of the account (one's own without root), and, as root, the
+// accounts that are not on this phone (an account that exists is never changed). Answers how many changed.
 int apply_account_part(const std::string &part, const std::string &data, const std::string &account) {
     int n = 0;
     if (part == "conta") {
         std::string h = u::trim(data.substr(0, data.find('\n')));
-        if (set_shadow_hash(account, h)) n++;
+        if (u::is_root() ? set_shadow_hash(account, h) : u::username(sys_getuid()) == account && sys_set_own_hash(h.c_str()) == 0) n++;
+        secure_zero(&h[0], h.size());
         return n;
     }
     for (auto &l : u::split(data, '\n')) {
@@ -709,6 +726,29 @@ int apply_account_part(const std::string &part, const std::string &data, const s
     return n;
 }
 
+// what of "sistema" belongs to the whole phone (Privacidade, the language, the other accounts), not to the person
+bool device_part(const std::string &rel) { return ONE_OF(rel, SYSTEM_FILES) || rel == "contas"; }
+
+// a small entry read whole into data (the parts of "sistema"; past 1 MB the rest is skipped)
+bool read_whole(Opener &o, const Entry &e, std::string &data) {
+    if (!o.get(data, (size_t)std::min<uint64_t>(e.size, 1u << 20))) return false;
+    for (uint64_t left = e.size > (1u << 20) ? e.size - (1u << 20) : 0; left;) {
+        std::string skip;
+        size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
+        if (!o.get(skip, k)) return false;
+        left -= k;
+    }
+    return true;
+}
+
+// a part of the whole phone, kept for "backup aplicar" (root only, nobody else reads it)
+bool stage(const std::string &rel, const std::string &data, const std::string &account) {
+    u::mkdir_p(PENDING, 0700);
+    sys_chmod(PENDING, 0700);
+    u::write_file(std::string(PENDING) + "/conta", account + "\n", false, 0600);
+    return u::write_file(std::string(PENDING) + "/" + rel, data, false, 0600) == 0;
+}
+
 bool merged(const std::string &id, const std::string &rel) {
     if (id != "app:shield-browser") return false;
     for (const char *m : MERGED)
@@ -727,7 +767,12 @@ int cmd_restore(const std::string &file, const std::string &account) {
         want.insert(l.substr(0, t));
         if (t != std::string::npos) only[l.substr(0, t)].insert(u::trim(l.substr(t + 1)));
     }
-    if (want.count("sistema") && !u::is_root()) return fail("permissao", u::tr("os ajustes do sistema só voltam com a senha de um administrador"), 13);
+    // without an administrator, only what is the person's: Privacidade, Contas and the language of the phone are of
+    // everyone (asked for by name, a refusal; with the whole "sistema", left out)
+    bool root = u::is_root();
+    if (!root && only.count("sistema"))
+        for (auto &p : only["sistema"])
+            if (device_part(p)) return fail("permissao", u::tr("Privacidade, Contas e o idioma do aparelho só voltam com a senha de um administrador"), 13);
     long uid = u::user_uid(account);
     if (uid < 0) return fail("conta", u::tr("conta não encontrada"), 1);
     // first the whole file is checked: nothing is written from a backup that does not open to the end
@@ -784,11 +829,12 @@ int cmd_restore(const std::string &file, const std::string &account) {
     }
     uint64_t done = 0;
     long long last_report = 0;
+    int pending = 0;
     Entry e;
     std::string data;
     while (next_entry(o, e) && e.type != 'E') {
         bool keep = want.count(e.item) && safe_rel(e.rel);
-        std::string root = keep ? target_root(e.item, roots[e.item], account) : "";
+        std::string dest = keep ? target_root(e.item, roots[e.item], account) : "";
         bool person = false, made = false;
         if (e.item == "sistema") {
             person = ONE_OF(e.rel, PERSON_FILES);
@@ -796,16 +842,18 @@ int cmd_restore(const std::string &file, const std::string &account) {
             keep = keep && (ONE_OF(e.rel, SYSTEM_FILES) || person || made);
         }
         if (keep && only.count(e.item) && !only[e.item].count(e.rel)) keep = false;
-        if (keep && person) root = backup_dir_of(account);
-        std::string path = root.empty() ? "" : u::join(root, e.rel);
+        bool device = e.item == "sistema" && device_part(e.rel);
+        if (keep && device && !root) keep = false;
+        if (keep && device && e.type == 'f') {  // of the whole phone: applied by init at the next start, before the services
+            if (!read_whole(o, e, data)) break;
+            if (stage(e.rel, data, account)) pending++;
+            secure_zero(&data[0], data.size());
+            continue;
+        }
+        if (keep && person) dest = backup_dir_of(account);
+        std::string path = dest.empty() ? "" : u::join(dest, e.rel);
         if (keep && made && e.type == 'f') {  // read whole and put into the account files
-            if (!o.get(data, (size_t)std::min<uint64_t>(e.size, 1u << 20))) break;
-            for (uint64_t left = e.size > (1u << 20) ? e.size - (1u << 20) : 0; left;) {  // never that big: the rest is skipped
-                std::string skip;
-                size_t k = (size_t)std::min<uint64_t>(left, 1u << 20);
-                if (!o.get(skip, k)) break;
-                left -= k;
-            }
+            if (!read_whole(o, e, data)) break;
             int changed = apply_account_part(e.rel, data, account);
             secure_zero(&data[0], data.size());
             say("contas\t%s\t%d\n", e.rel.c_str(), changed);
@@ -883,7 +931,42 @@ int cmd_restore(const std::string &file, const std::string &account) {
     }
     o.close();
     say("progresso\t%llu\t%llu\n", (unsigned long long)done, (unsigned long long)total);
+    if (pending) say("pendente\t%d\n", pending);
     say("ok\t%llu\n", (unsigned long long)done);
+    return 0;
+}
+
+// "backup aplicar", by init before the services at each start: what a restore left for the whole phone
+int cmd_apply() {
+    if (!u::is_root()) return fail("permissao", u::tr("só o sistema aplica o que um backup deixou"), 13);
+    if (!u::is_dir(PENDING)) return 0;
+    std::string account;
+    u::read_file(std::string(PENDING) + "/conta", account);
+    account = u::trim(account);
+    int n = 0;
+    for (const char *f : SYSTEM_FILES) {
+        std::string from = std::string(PENDING) + "/" + f, data;
+        if (u::read_file(from, data) < 0) continue;
+        std::string to = std::string("/etc/shield/") + f, tmp = to + ".restaurando";
+        kstat_t st;
+        uint32_t mode = sys_stat(to.c_str(), &st) == 0 ? st.mode & 0777 : 0644;
+        if (u::write_file(tmp, data, false, mode) == 0 && sys_rename(tmp.c_str(), to.c_str()) == 0) {
+            say("aplicado\t%s\n", f);
+            n++;
+        } else {
+            sys_unlink(tmp.c_str());
+            say("aviso\t%s\n", to.c_str());
+        }
+    }
+    std::string contas;
+    if (u::read_file(std::string(PENDING) + "/contas", contas) >= 0) {
+        int changed = apply_account_part("contas", contas, account);
+        secure_zero(&contas[0], contas.size());
+        say("contas\tcontas\t%d\n", changed);
+        n++;
+    }
+    u::remove_tree(PENDING);
+    say("ok\t%d\n", n);
     return 0;
 }
 
@@ -1028,7 +1111,8 @@ int cmd_backup(int argc, char **argv) {
     if (op == "info" && argc > 2) return cmd_info(argv[2]);
     if (op == "restore" && argc > 3) return cmd_restore(argv[2], argv[3]);
     if (op == "auto") return cmd_auto(argc, argv);
-    u::err("%s", u::tr("uso: backup key | scan <conta> | create <conta> <arquivo> | info <arquivo> | restore <arquivo> <conta> | auto [conta]\n"
+    if (op == "aplicar") return cmd_apply();
+    u::err("%s", u::tr("uso: backup key | scan <conta> | create <conta> <arquivo> | info <arquivo> | restore <arquivo> <conta> | auto [conta] | aplicar\n"
                        "  a chave e o que copiar vêm pela entrada (a chave na primeira linha)\n"));
     return 2;
 }

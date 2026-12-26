@@ -782,7 +782,12 @@ public final class FilesApp extends ShellApp {
         else if (Media.kind(e) == Media.PHOTO) shell.launch("gallery", p);
         else if (Media.kind(e) == Media.VIDEO) shell.launch("video", p);
         else if (Media.kind(e) == Media.AUDIO) shell.launch("music", p);
-        else if (MEDIA.contains(e) || NO_APP.contains(e)) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), n, null).button(T.t("Fechar"), Ui.FLAT, null);
+        else if (n.endsWith(".sbk") && child(n).equals(p)) {  // a backup of Shield Backup: opened there, not as text; here, copy or compress it
+            List<String> one = new ArrayList<>(Arrays.asList(n));
+            shell.menu(n, new String[] {T.t("Copiar"), T.t("Compactar")}, new int[] {R.drawable.ic_copy, R.drawable.ic_archive},
+                    new Runnable[] {() -> take(false, one), () -> compress(one)});
+        }
+        else if (MEDIA.contains(e) || NO_APP.contains(e) || n.endsWith(".sbk")) shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), n, null).button(T.t("Fechar"), Ui.FLAT, null);
         else shell.launch("editor", p);
     }
 
