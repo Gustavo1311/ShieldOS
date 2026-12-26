@@ -94,7 +94,13 @@ int cmd_init(int, char **) {
     if (sys_gui_mode()) {
         // the graphical interface handles login; init only keeps the system up
         u::write_file("/run/boot-complete", "1\n");
-        while (!sys_interrupted()) sys_sleep_ms(60000);
+        // once a minute: the automatic backups that are due (Shield Backup, "backup auto")
+        while (!sys_interrupted()) {
+            sys_sleep_ms(60000);
+            if (sys_interrupted()) break;
+            int pid = u::spawn({"backup", "auto"}, -1, -1, -1, -1, 0, "/bin/backup");
+            if (pid > 0) wait_child(pid);
+        }
         return 0;
     }
 

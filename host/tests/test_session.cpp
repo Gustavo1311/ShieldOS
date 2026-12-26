@@ -120,6 +120,8 @@ int main(int argc, char **argv) {
         std::string key = out;
         check(k == 0 && key.size() == 21, ("backup key from the app: status " + std::to_string(k) + " out " + key).c_str());
         call({"run", "", "mkdir", "-p", "--", "/home/ana/.cache"});
+        // init runs "backup auto" every minute, quiet: the programs share one memory, and that must not silence the next ones
+        check(call({"admin", "", "", "backup", "auto"}) == 0, "backup auto as the system");
         int f = call({"run", "", "backup", "--fundo", "/home/ana/.cache/b.log", "scan", "ana"});
         std::string started = out;
         std::string log;

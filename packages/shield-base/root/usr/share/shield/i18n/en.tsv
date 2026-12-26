@@ -1347,3 +1347,28 @@ Reiniciar agora	Restart now
 Tirar tudo	Clear all
 Marcado: %s	Checked: %s
 Desmarcado: %s	Unchecked: %s
+Sincronização automática	Automatic sync
+A sincronização automática é só da sua conta.	Automatic sync is only for your own account.
+A cada %s dias	Every %s days
+ainda não feito	not done yet
+último: %s	last: %s
+A cada 24 horas	Every 24 hours
+O backup automático usa uma chave guardada nesta conta e substitui o anterior (Backup/automatico.sbk).	The automatic backup uses a key kept in this account and replaces the previous one (Backup/automatico.sbk).
+Frequência de sincronização	Sync frequency
+Personalizado: a cada %s dias	Custom: every %s days
+Personalizado	Custom
+A cada quantos dias? De 1 a 365.	Every how many days? From 1 to 365.
+Dias	Days
+Digite um número de 1 a 365	Type a number from 1 to 365
+Fazer agora	Back up now
+Escolher o que vai	Choose what goes
+Sincronização automática ligada	Automatic sync on
+Backup automático	Automatic backup
+Backup automático feito	Automatic backup done
+O backup automático não deu certo	The automatic backup did not work
+Pede a senha de um administrador	Asks for an administrator password
+Tirar da lista: %s	Remove from the list: %s
+Nada escolhido	Nothing chosen
+24 horas	24 hours
+1 Semana	1 Week
+1 Mês	1 Month

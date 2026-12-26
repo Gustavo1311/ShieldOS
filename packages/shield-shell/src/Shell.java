@@ -400,6 +400,7 @@ public final class Shell extends FrameLayout implements Desk {
     /** Applies theme, color and wallpaper to everything that is open. */
     public void restyle() {
         Theme.save();
+        keepSettingsForBackup();
         wall = Wallpaper.render(Theme.wallpaper, getWidth(), Math.max(getHeight(), getResources().getDisplayMetrics().heightPixels));
         for (Window w : windows) w.app.restyle();
         refreshApps();
@@ -1039,6 +1040,7 @@ public final class Shell extends FrameLayout implements Desk {
                     if (mail != null) mail.loggedIn();
                     usbScan();
                     refreshStatus();
+                    keepSettingsForBackup();
                 });
             }, "read", "/etc/spi/preinstall");
             if (desk != safeHome && !broken.isEmpty()) offerRepair();
@@ -1141,6 +1143,18 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     public String user() { return user; }
+
+    /** Appearance and region live in Android: a copy in the folder of Shield Backup, so the automatic backup (run
+     * by the system, with this app closed or not) takes them along. */
+    private void keepSettingsForBackup() {
+        if (user == null || !ready) return;
+        int a = 0;
+        for (int i = 0; i < Theme.ACCENTS.length; i++) if (Theme.ACCENTS[i] == Theme.accent) a = i;
+        String d = dataDir("app-backup");
+        Session.call(null, "write", d + "/aparencia.conf", "tema=" + (Theme.dark ? "escuro" : "claro") + "\ncor=" + a + "\npapel=" + Theme.wallpaper
+                + "\ntexto=" + Theme.textScale + "\n");
+        Session.call(null, "write", d + "/regiao.conf", "fuso=" + T.zone() + "\nhoras=" + T.hours() + "\nsemana=" + T.firstDay() + "\n");
+    }
 
     public String home() { return "/home/" + user; }
 

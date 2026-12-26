@@ -104,8 +104,13 @@ public final class GalleryApp extends ShellApp {
     }
 
     private boolean unpick() {
+        if (asked != null && selecting) {  // first out of choosing several, back to what was chosen before
+            endSelecting(true);
+            return true;
+        }
         if (asked != null) {  // Back while choosing for another app: nothing changes there, and it goes back to it
             asked = null;
+            selecting = false;
             picked.clear();
             root.title(T.t("Galeria"), null);
             show();
@@ -168,13 +173,14 @@ public final class GalleryApp extends ShellApp {
             boolean mine = i == 1;
             TextView t = Ui.button(c, mine ? T.t("Álbuns") : T.t("Tudo"), albumsTab == mine ? Ui.SUGGESTED : Ui.FLAT, v -> {
                 albumsTab = mine;
-                picked.clear();
+                if (asked == null) picked.clear();
                 show();
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
             p.setMargins(Theme.dp(4), 0, Theme.dp(4), 0);
             tabs.addView(t, p);
         }
+        if (asked != null && selecting && albumsTab) col.addView(chooseTop());
         col.addView(tabs);
         col.addView(albumsTab ? albumList() : content(all), new LinearLayout.LayoutParams(-1, 0, 1));
         if (asked != null && albumsTab) col.addView(chosenBar());
@@ -191,6 +197,16 @@ public final class GalleryApp extends ShellApp {
         col.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         Grid g = grid;
         g.post(() -> g.setSelection(first));
+        if (asked == null && !picked.isEmpty()) {  // choosing: Cancelar and Selecionar tudo at the top
+            List<String> every = new ArrayList<>();
+            for (Item x : items) every.add(x.path);
+            col.addView(selectTop(T.t("%s selecionados", picked.size()), picked.containsAll(every), this::unpick, on -> {
+                if (on) picked.addAll(every);
+                else picked.clear();
+                show();
+            }), 0);
+        }
+        if (asked != null && selecting) col.addView(chooseTop(), 0);
         if (asked != null) col.addView(chosenBar());
         else if (!picked.isEmpty()) col.addView(pickedBar());
         return col;
@@ -203,15 +219,25 @@ public final class GalleryApp extends ShellApp {
             if (asked != null && !e.getKey().startsWith(base())) continue;  // choosing for a backup: only what is in Mídia
             View end = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
             boolean on = asked != null && picked.contains(e.getKey());
-            if (asked != null) {  // the box chooses the whole album
+            String key = e.getKey();
+            if (asked != null && selecting) {  // choosing several: the box chooses the whole album
                 FrameLayout hit = new FrameLayout(c);
                 hit.addView(Ui.checkBox(c, on, false), new FrameLayout.LayoutParams(Theme.dp(22), Theme.dp(22), Gravity.CENTER));
-                hit.setContentDescription(on ? T.t("Tirar do backup: %s", label(e.getKey())) : T.t("Pôr no backup: %s", label(e.getKey())));
-                hit.setOnClickListener(v -> toggle(e.getKey()));
+                hit.setContentDescription(on ? T.t("Marcado: %s", label(key)) : T.t("Desmarcado: %s", label(key)));
+                hit.setOnClickListener(v -> toggle(key));
                 hit.setLayoutParams(new LinearLayout.LayoutParams(Theme.dp(48), Theme.dp(48)));
                 end = hit;
             }
-            LinearLayout r = Ui.row(c, 0, label(e.getKey()), count(e.getValue().size()), end, v -> openAlbum(e.getKey()));
+            LinearLayout r = Ui.row(c, 0, label(key), count(e.getValue().size()), end, v -> {
+                if (asked != null && selecting) toggle(key);
+                else openAlbum(key);
+            });
+            if (asked != null) r.setOnLongClickListener(v -> {
+                startSelecting();
+                if (!picked.contains(key)) toggle(key);
+                else show();
+                return true;
+            });
             ImageView i = new ImageView(c);
             i.setScaleType(ImageView.ScaleType.CENTER_CROP);
             i.setBackground(Ui.round(Theme.button(), 10));
@@ -223,7 +249,7 @@ public final class GalleryApp extends ShellApp {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Theme.dp(64), Theme.dp(64));
             p.setMarginEnd(Theme.dp(14));
             r.addView(i, 0, p);
-            if (asked != null) {
+            if (asked != null && selecting) {
                 r.setBackground(Ui.press(Ui.chosenFrame(on, 12, 2), 12, Theme.fg()));
                 LinearLayout.LayoutParams fp = Ui.wide(0);
                 fp.bottomMargin = Theme.dp(6);
@@ -231,18 +257,23 @@ public final class GalleryApp extends ShellApp {
             } else g.add(r);
         }
         if (albums.isEmpty()) return Ui.status(c, R.drawable.ic_folder, T.t("Nenhum álbum"), T.t("Crie um álbum com o botão acima."));
-        return Ui.page(c, asked != null ? framed : g);
+        return Ui.page(c, asked != null && selecting ? framed : g);
     }
 
     private void openAlbum(String dir) {
         album = dir;
-        picked.clear();
+        if (asked == null) picked.clear();  // choosing for another app: what was chosen stays
         grid = null;
         albumPage = page(label(dir));
         albumPage.action(R.drawable.ic_download, T.t("Importar do Android"), v -> bring(dir));
         if (!dir.equals(shell.home() + "/Download")) albumPage.action(R.drawable.ic_more, T.t("Opções do álbum"), v -> albumMenu(dir));
         albumPage.onBack = () -> {
-            if (unpick()) return true;
+            if (asked != null) {  // choosing for another app: Back goes to the albums, still choosing
+                if (selecting) {
+                    endSelecting(true);
+                    return true;
+                }
+            } else if (unpick()) return true;
             albumPage = null;
             album = null;
             grid = null;
@@ -324,7 +355,6 @@ public final class GalleryApp extends ShellApp {
         b.addView(Ui.iconButton(c, R.drawable.ic_copy, T.t("Copiar para álbum"), Theme.fg(), v -> transfer(now, true)));
         b.addView(Ui.iconButton(c, R.drawable.ic_upload, T.t("Salvar no celular"), Theme.fg(), v -> export(now)));
         b.addView(Ui.iconButton(c, R.drawable.ic_trash, T.t("Apagar"), Theme.danger(), v -> delete(now)));
-        b.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar seleção"), Theme.fg(), v -> unpick()));
         return b;
     }
 
@@ -457,6 +487,7 @@ public final class GalleryApp extends ShellApp {
             asked = (ShellApp.Pick) arg;
             picked.clear();
             picked.addAll(asked.chosen);
+            selecting = false;
             albumsTab = true;
             albumPage = null;
             album = null;
@@ -689,17 +720,25 @@ public final class GalleryApp extends ShellApp {
             setContentDescription(x.name);
             Media.thumb(img, x.path, x.size + "." + x.date, Theme.dp(130));
             badge.setVisibility(x.kind == Media.VIDEO ? VISIBLE : GONE);
-            check.setVisibility(on ? VISIBLE : GONE);
+            boolean marks = asked == null || selecting;  // for another app, the marks show only while choosing several
+            check.setVisibility(on && marks ? VISIBLE : GONE);
             // chosen itself: blue frame and box; with its album: a light blue box (it goes with the album)
             check.setBackground(Ui.round(mine || asked == null ? Theme.accent : (Theme.accent & 0xFFFFFF) | 0x99000000, 5));
-            ring.setVisibility(mine ? VISIBLE : GONE);
-            img.setAlpha(asked == null && on ? 0.6f : 1);
+            ring.setVisibility(mine && marks ? VISIBLE : GONE);
+            img.setAlpha(1);
             setOnClickListener(v -> {
-                if (asked == null && picked.isEmpty()) view(items, i);
+                if (asked != null && !selecting) {  // one photo: it goes to the list of who asked, and back there
+                    if (!on) picked.add(x.path);
+                    answer();
+                } else if (asked == null && picked.isEmpty()) view(items, i);
                 else toggle(x.path);
             });
             setOnLongClickListener(v -> {
-                toggle(x.path);
+                if (asked != null) {
+                    startSelecting();
+                    if (!on) toggle(x.path);
+                    else show();
+                } else toggle(x.path);
                 return true;
             });
         }
@@ -718,45 +757,101 @@ public final class GalleryApp extends ShellApp {
         show();
     }
 
-    /** Choosing for another app: how many, and Usar, which answers it and goes back to it. */
-    private View chosenBar() {
+    // ---------- choosing several ----------
+
+    // choosing for another app, after a long touch: the boxes and the strip at the top; before: what was chosen then
+    private boolean selecting;
+    private final java.util.Set<String> before = new java.util.LinkedHashSet<>();
+
+    private void startSelecting() {
+        if (selecting) return;
+        selecting = true;
+        before.clear();
+        before.addAll(picked);
+    }
+
+    private void endSelecting(boolean undo) {
+        if (undo) {
+            picked.clear();
+            picked.addAll(before);
+        }
+        selecting = false;
+        show();
+    }
+
+    private TextView link(String text, View.OnClickListener l) {
+        TextView t = Ui.bold(Ui.text(c, text, 15, Theme.accentText()));
+        t.setPadding(Theme.dp(12), Theme.dp(12), Theme.dp(12), Theme.dp(12));
+        t.setBackground(Ui.press(null, 10, Theme.accentText()));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (Tirar tudo when all are). */
+    private View selectTop(String count, boolean every, Runnable cancel, Consumer<Boolean> all) {
         LinearLayout b = new LinearLayout(c);
         b.setGravity(Gravity.CENTER_VERTICAL);
         b.setBackgroundColor(Theme.sidebar());
-        b.setPadding(Theme.dp(16), Theme.dp(6), Theme.dp(12), Theme.dp(6));
-        TextView t = Ui.text(c, picked.isEmpty() ? T.t("Nada escolhido: entra tudo") : T.t("%s escolhidos", picked.size()), 14, Theme.fg());
-        t.setSingleLine(true);
-        b.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        // Selecionar tudo: every album of Mídia (in the list), or the whole album open
+        b.setPadding(Theme.dp(4), 0, Theme.dp(4), 0);
+        b.addView(link(T.t("Cancelar"), v -> cancel.run()));
+        TextView n = Ui.text(c, count, 14, Theme.fg());
+        n.setGravity(Gravity.CENTER);
+        n.setSingleLine(true);
+        b.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
+        b.addView(link(every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), v -> all.accept(!every)));
+        return b;
+    }
+
+    /** For another app: Selecionar tudo takes every album of Mídia (in the list), or the whole album open. */
+    private View chooseTop() {
         List<String> here = new ArrayList<>();
         if (album != null && top() == albumPage) here.add(album);
         else for (String k : albums.keySet()) if (k.startsWith(base())) here.add(k);
-        if (!here.isEmpty()) {
-            boolean every = picked.containsAll(here);
-            TextView all = Ui.bold(Ui.text(c, every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
-            all.setPadding(Theme.dp(10), Theme.dp(12), Theme.dp(12), Theme.dp(12));
-            all.setBackground(Ui.press(null, 10, Theme.accentText()));
-            all.setOnClickListener(v -> {
-                if (every) picked.removeAll(here);
-                else for (String k : here) {
-                    picked.removeIf(p -> p.startsWith(k + "/"));  // an album takes the place of its photos
-                    picked.add(k);
-                }
-                show();
-            });
-            b.addView(all, new LinearLayout.LayoutParams(-2, -2));
-        }
-        b.addView(Ui.button(c, T.t("Usar no backup"), Ui.SUGGESTED, v -> {
-            ShellApp.Pick p = asked;
-            List<String> out = new ArrayList<>(picked);
+        boolean every = !here.isEmpty() && picked.containsAll(here);
+        return selectTop(picked.isEmpty() ? T.t("Nada escolhido") : T.t("%s escolhidos", picked.size()), every, () -> endSelecting(true), on -> {
+            if (!on) picked.removeAll(here);
+            else for (String k : here) {
+                picked.removeIf(p -> p.startsWith(k + "/"));  // an album takes the place of its photos
+                picked.add(k);
+            }
+            show();
+        });
+    }
+
+    /** At the bottom while choosing for another app: Cancelar (nothing changes there) and Selecionar. */
+    private View chosenBar() {
+        LinearLayout b = new LinearLayout(c);
+        b.setBackgroundColor(Theme.sidebar());
+        b.setPadding(Theme.dp(12), Theme.dp(8), Theme.dp(12), Theme.dp(8));
+        TextView cancel = Ui.button(c, T.t("Cancelar"), Ui.FLAT, v -> {
             asked = null;
+            selecting = false;
             picked.clear();
             albumPage = null;
             album = null;
             root.title(T.t("Galeria"), null);
             shell.back();
-            if (p != null) p.done.accept(out);
-        }), new LinearLayout.LayoutParams(-2, -2));
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMarginEnd(Theme.dp(6));
+        b.addView(cancel, lp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
+        rp.setMarginStart(Theme.dp(6));
+        b.addView(Ui.button(c, T.t("Selecionar"), Ui.SUGGESTED, v -> answer()), rp);
         return b;
+    }
+
+    /** What was chosen goes to who asked, and the app goes back there. */
+    private void answer() {
+        ShellApp.Pick p = asked;
+        List<String> out = new ArrayList<>(picked);
+        asked = null;
+        selecting = false;
+        picked.clear();
+        albumPage = null;
+        album = null;
+        root.title(T.t("Galeria"), null);
+        shell.back();
+        if (p != null) p.done.accept(out);
     }
 }
