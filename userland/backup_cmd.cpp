@@ -43,7 +43,9 @@ const char *const ACCOUNT_PARTS[] = {"conta", "contas"};
 // Véu: lists that are added to what is there when put back (nothing of the phone is lost)
 const char *const MERGED[] = {"favoritos", "historico", "atalhos"};
 
-bool quiet = false;  // "backup auto" from init: nobody reads it
+// "backup auto" from init: nobody reads it. Per thread: the programs of Shield OS share one memory, and a
+// global would silence every backup that runs after it
+thread_local bool quiet = false;
 
 // a line for the app that reads it (Shield Backup), not for people: never translated
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -1006,6 +1008,7 @@ int background(int argc, char **argv) {
 }  // namespace
 
 int cmd_backup(int argc, char **argv) {
+    quiet = false;
     std::string op = argc > 1 ? argv[1] : "";
     if (op == "--fundo" && argc > 3) return background(argc, argv);
     if (op == "conferir") {  // stdin: a key; 0 if it has the form of the ones "backup key" makes
