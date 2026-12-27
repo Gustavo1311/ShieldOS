@@ -1221,6 +1221,11 @@ public final class Shell extends FrameLayout implements Desk {
         if (current == null) w.mode = desk.mode() == Modules.APPS ? Modules.APPS : Modules.HOME;
     }
 
+    /** An app that answered another (a choice for Shield Backup) goes back to it, wherever it was inside. */
+    public void returnFrom(ShellApp app) {
+        if (current != null && current.app == app) leaveToOrigin(current);
+    }
+
     /** Leaves the current app to where it was opened from. */
     private void leaveToOrigin(Window w) {
         if (w.from != null) focus(w.from);

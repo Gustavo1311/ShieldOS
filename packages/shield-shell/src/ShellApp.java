@@ -189,6 +189,13 @@ public abstract class ShellApp {
         push(p);
     }
 
+    /** Back to the first page, without the ones opened over it. */
+    protected void popAll() {
+        while (stack.size() > 1) stack.remove(stack.size() - 1);
+        shell.hideKeyboard();
+        layout();
+    }
+
     /** The page on top of the stack (the one on the screen), or null. */
     protected Page top() { return stack.isEmpty() ? null : stack.get(stack.size() - 1); }
 

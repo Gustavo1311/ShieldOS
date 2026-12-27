@@ -787,7 +787,7 @@ public final class GalleryApp extends ShellApp {
         return t;
     }
 
-    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (Tirar tudo when all are). */
+    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Tirar tudo, or Remover tudo while choosing for a backup). */
     private View selectTop(String count, boolean every, Runnable cancel, Consumer<Boolean> all) {
         LinearLayout b = new LinearLayout(c);
         b.setGravity(Gravity.CENTER_VERTICAL);
@@ -798,7 +798,7 @@ public final class GalleryApp extends ShellApp {
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         b.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
-        b.addView(link(every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), v -> all.accept(!every)));
+        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Tirar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
         return b;
     }
 
@@ -827,10 +827,7 @@ public final class GalleryApp extends ShellApp {
             asked = null;
             selecting = false;
             picked.clear();
-            albumPage = null;
-            album = null;
-            root.title(T.t("Galeria"), null);
-            shell.back();
+            leaveChoice();
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
         lp.setMarginEnd(Theme.dp(6));
@@ -848,10 +845,20 @@ public final class GalleryApp extends ShellApp {
         asked = null;
         selecting = false;
         picked.clear();
-        albumPage = null;
-        album = null;
-        root.title(T.t("Galeria"), null);
-        shell.back();
+        leaveChoice();
         if (p != null) p.done.accept(out);
+    }
+
+    /** Out of choosing, from wherever it was (an album, a photo): the Gallery back at its start, and the app that
+     * asked in front again (Back would only go out of the album). */
+    private void leaveChoice() {
+        if (viewer != null) closeViewer();
+        albumPage = viewer = null;
+        album = null;
+        grid = null;
+        popAll();
+        root.title(T.t("Galeria"), null);
+        show();
+        shell.returnFrom(this);
     }
 }

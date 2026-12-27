@@ -60,7 +60,6 @@ public final class BackupApp extends ShellApp {
     // people of the phone (only an administrator)
     private static final String[][] SYSTEM = {{"Aparência", "aparencia.conf"}, {"Conta", "conta"}, {"Contas", "contas"},
             {"Idioma e região", "locale", "regiao.conf"}, {"Privacidade", "privacy.conf"}};
-    private static final List<String> SYSTEM_DEFAULT = java.util.Arrays.asList("aparencia.conf", "conta", "locale", "regiao.conf", "privacy.conf");
 
     private Page page;
     private String account;                 // the account whose data this is
@@ -156,7 +155,8 @@ public final class BackupApp extends ShellApp {
 
     private void background(boolean admin, String why, String input, Lines each, Lines done, String... args) {
         int me = ++job;
-        String log = shell.home() + "/.cache/backup-" + me + ".log";
+        // a name never used before: a log of another time (even one in a backup) cannot take the place of this one
+        String log = shell.home() + "/.cache/backup-" + System.currentTimeMillis() + "-" + me + ".log";
         String[] argv = new String[args.length + 3];
         argv[0] = BIN;
         argv[1] = "--fundo";
@@ -262,8 +262,7 @@ public final class BackupApp extends ShellApp {
             // what has nothing to copy is left out of the list; the order: Gallery, Files, Véu, the other apps by name, the system
             found.removeIf(x -> x.files == 0 && !x.id.equals("sistema"));
             found.sort((a, b) -> rank(a.id) != rank(b.id) ? Integer.compare(rank(a.id), rank(b.id)) : name(a.id).compareToIgnoreCase(name(b.id)));
-            for (Item x : found) if (x.files == 0) off.add(x.id);
-            if (!parts.containsKey("sistema")) parts.put("sistema", new ArrayList<>(SYSTEM_DEFAULT));  // Contas when chosen
+            if (items == null) for (Item x : found) if (!parts.containsKey(x.id)) off.add(x.id);  // nothing chosen at first: the person picks
             items = found;
             totalFiles = num(f[1]);
             totalBytes = f.length > 2 ? num(f[2]) : 0;
@@ -439,6 +438,11 @@ public final class BackupApp extends ShellApp {
             });
             return;
         }
+        if (selection().isEmpty()) {  // nothing chosen yet (everything starts unmarked): first what goes
+            shell.toast(T.t("Escolha pelo menos um item"));
+            list();
+            return;
+        }
         Session.call(r -> {
             String key = r.text().trim();
             if (missing(r)) return;
@@ -575,7 +579,7 @@ public final class BackupApp extends ShellApp {
             home();
             return true;
         };
-        Ui.Group g = new Ui.Group(c, T.t("O que vai no backup"), T.t("Toque num item para escolher partes dele. A marca à direita tira ou põe o item inteiro."));
+        Ui.Group g = new Ui.Group(c, T.t("O que vai no backup"), T.t("Toque num item para escolher o que vai no backup."));
         long files = 0, bytes = 0;
         for (Item x : items) {
             boolean on = !off.contains(x.id);
@@ -587,22 +591,13 @@ public final class BackupApp extends ShellApp {
             boolean picks = x.id.equals("galeria") || x.id.equals("arquivos");
             String sub = x.files == 0 && !x.id.equals("sistema") ? T.t("Vazio") : T.t("%s arquivos  ·  %s", grouped(String.valueOf(x.files)), Ui.size(x.bytes));
             if (on && p != null && !p.isEmpty()) sub = T.t("%s escolhidos", p.size()) + "  ·  " + sub;
-            else if (on && picks) sub = T.t("Tudo") + "  ·  " + sub;
-            if (!on) sub = T.t("Fora do backup");
-            android.widget.ImageView mark = Ui.icon(c, on ? R.drawable.ic_check : R.drawable.ic_plus, on ? Theme.accentText() : Theme.dim(), 22);
-            mark.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
-            mark.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(42), Ui.dp(42)));  // the 22 dp of the icon plus the padding
-            mark.setContentDescription(on ? T.t("Tirar do backup: %s", name(x.id)) : T.t("Pôr no backup: %s", name(x.id)));
-            mark.setOnClickListener(v -> {
-                if (!off.remove(x.id)) off.add(x.id);
-                list();
-            });
-            LinearLayout row = Ui.row(c, iconOf(x.id), name(x.id), sub, mark, v -> open(x));
-            if (!picks) {  // the arrow: down while its parts show below
-                android.widget.ImageView arrow = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
-                arrow.setRotation(expanded.contains(x.id) ? 90 : 0);
-                row.addView(arrow, 2);
-            }
+            else if (on) sub = T.t("Tudo") + "  ·  " + sub;
+            // no mark of its own: an item goes into the backup by what is chosen in it
+            LinearLayout row = Ui.row(c, iconOf(x.id), name(x.id), sub, null, v -> open(x));
+            android.widget.ImageView arrow = Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);  // down while its parts show below
+            arrow.setRotation(!picks && expanded.contains(x.id) ? 90 : 0);
+            row.addView(arrow);
+            row.setContentDescription(name(x.id) + ": " + (on ? T.t("no backup") : T.t("fora do backup")));
             g.add(row);
             if (picks && on && p != null && !p.isEmpty()) g.add(chosenList(x, p));
             if (!picks && expanded.contains(x.id)) {
@@ -640,8 +635,13 @@ public final class BackupApp extends ShellApp {
             Pick pick = new Pick(full, T.t("Escolha para o backup"), chosen -> {
                 List<String> rel = new ArrayList<>();
                 for (String p : chosen) if (p.startsWith(x.root + "/")) rel.add(p.substring(x.root.length() + 1));
-                parts.put(x.id, rel);
-                off.remove(x.id);
+                if (rel.isEmpty()) {  // nothing chosen: out of the backup, not all of it
+                    parts.remove(x.id);
+                    off.add(x.id);
+                } else {
+                    parts.put(x.id, rel);
+                    off.remove(x.id);
+                }
                 list();
             });
             shell.launch(x.id.equals("galeria") ? "gallery" : "files", pick);
@@ -701,7 +701,7 @@ public final class BackupApp extends ShellApp {
         box.setBackgroundColor((Theme.accent & 0xFFFFFF) | 0x0D000000);
         if (what.length > 1) {
             boolean full = every;
-            TextView all = Ui.bold(Ui.text(c, full ? T.t("Tirar tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
+            TextView all = Ui.bold(Ui.text(c, full ? T.t("Remover tudo") : T.t("Selecionar tudo"), 14, Theme.accentText()));
             all.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(6));
             all.setBackground(Ui.press(null, 10, Theme.accentText()));
             all.setOnClickListener(v -> {
@@ -779,6 +779,10 @@ public final class BackupApp extends ShellApp {
             android.widget.ImageView remove = Ui.iconButton(c, R.drawable.ic_close, T.t("Tirar da lista: %s", name), Theme.dim(), v -> {
                 List<String> p = parts.get(x.id);
                 if (p != null) p.remove(rel);
+                if (p == null || p.isEmpty()) {  // the last one out: the item is out, not all of it in
+                    parts.remove(x.id);
+                    off.add(x.id);
+                }
                 list();
             });
             LinearLayout row = Ui.row(c, folder ? R.drawable.ic_folder : R.drawable.ic_file, name, from, remove, null);
@@ -937,7 +941,7 @@ public final class BackupApp extends ShellApp {
 
     /** The screen while the background work goes: a bar, how far, Cancelar; and the notification that stays. */
     private final class Progress {
-        final TextView what;
+        final TextView what, detail;
         final ProgressBar bar;
         final String title;
 
@@ -957,12 +961,24 @@ public final class BackupApp extends ShellApp {
             what = Ui.text(c, first, 15, Theme.dim());
             what.setGravity(Gravity.CENTER);
             l.addView(what, Ui.wide(10));
+            // what is being worked on, on one line ("…" when it does not fit): a file, a setting
+            detail = Ui.text(c, "", 14, Theme.dim());
+            detail.setGravity(Gravity.CENTER);
+            detail.setSingleLine(true);
+            detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            detail.setVisibility(View.GONE);
+            l.addView(detail, Ui.wide(6));
             if (cancelFile != null) l.addView(Ui.button(c, T.t("Cancelar"), Ui.FLAT, v -> {
                 Session.call(null, "write", cancelFile, "1");
                 what.setText(T.t("Cancelando…"));
             }), Ui.wide(28));
             page.body(Ui.page(c, l));
             shell.pin(BackupApp.this, PKG, first, -1);
+        }
+
+        void detail(String text) {
+            detail.setText(text);
+            detail.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
         void set(String text, int percent, long done) {
@@ -983,9 +999,18 @@ public final class BackupApp extends ShellApp {
 
     // ---------------- putting back ----------------
 
+    private boolean choosing;                                   // Restaurar dados: choosing backups to delete
+    private final Set<String> marked = new LinkedHashSet<>();
+
     private void backups() {
         page.title(T.t("Restaurar dados"), T.t("Conta: %s", account));
         page.onBack = () -> {
+            if (choosing) {  // first out of choosing
+                choosing = false;
+                marked.clear();
+                backups();
+                return true;
+            }
             page.onBack = null;
             home();
             return true;
@@ -996,16 +1021,109 @@ public final class BackupApp extends ShellApp {
             if (r.ok()) for (String[] x : r.rows(5)) if (x[0].endsWith(".sbk") && !x[1].equals("d")) found.add(x);
             found.sort((a, b) -> Long.compare(num(b[3]), num(a[3])));
             if (found.isEmpty()) {
+                choosing = false;
+                marked.clear();
                 page.body(Ui.page(c, Ui.status(c, R.drawable.ic_archive, T.t("Nenhum backup"), T.t("Os backups ficam na pasta Backup. Copie um arquivo .sbk para lá para restaurá-lo."))));
                 return;
             }
-            Ui.Group g = new Ui.Group(c, T.t("Backups na pasta Backup"), null);
+            List<String> all = new ArrayList<>();
+            for (String[] x : found) all.add(folder + "/" + x[0]);
+            marked.retainAll(all);
+            Ui.Group g = new Ui.Group(c, T.t("Backups na pasta Backup"), choosing ? null : T.t("Segure um backup para selecionar e excluir."));
             DateFormat df = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, T.locale());
-            for (String[] x : found)
-                g.add(Ui.row(c, R.drawable.ic_archive, x[0], df.format(new Date(num(x[3]) * 1000)) + "  ·  " + Ui.size(num(x[2])),
-                        Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18), v -> askKey(folder + "/" + x[0])));
-            page.body(Ui.page(c, g));
+            for (String[] x : found) {
+                String path = folder + "/" + x[0];
+                boolean on = marked.contains(path);
+                View suffix = choosing ? Ui.checkBox(c, on, false) : Ui.icon(c, R.drawable.ic_next, Theme.dim(), 18);
+                LinearLayout row = Ui.row(c, R.drawable.ic_archive, x[0], df.format(new Date(num(x[3]) * 1000)) + "  ·  " + Ui.size(num(x[2])), suffix, v -> {
+                    if (!choosing) {
+                        openBackup(path);
+                        return;
+                    }
+                    if (!marked.remove(path)) marked.add(path);
+                    backups();
+                });
+                row.setOnLongClickListener(v -> {
+                    if (!choosing) {
+                        choosing = true;
+                        marked.add(path);
+                        backups();
+                    }
+                    return true;
+                });
+                if (choosing) row.setContentDescription((on ? T.t("Marcado: %s", x[0]) : T.t("Desmarcado: %s", x[0])));
+                g.add(row);
+            }
+            if (!choosing) {
+                page.body(Ui.page(c, g));
+                return;
+            }
+            // choosing: Cancelar and Selecionar tudo at the top, Excluir at the bottom
+            LinearLayout top = new LinearLayout(c);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(link(T.t("Cancelar"), Theme.accentText(), v -> {
+                choosing = false;
+                marked.clear();
+                backups();
+            }));
+            TextView n = Ui.text(c, T.t("%s selecionados", marked.size()), 14, Theme.fg());
+            n.setGravity(Gravity.CENTER);
+            top.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
+            boolean every = marked.containsAll(all);
+            top.addView(link(every ? T.t("Remover tudo") : T.t("Selecionar tudo"), Theme.accentText(), v -> {
+                if (every) marked.clear();
+                else marked.addAll(all);
+                backups();
+            }));
+            TextView del = Ui.button(c, T.t("Excluir (%s)", marked.size()), Ui.DESTRUCTIVE, v -> {
+                if (marked.isEmpty()) {
+                    shell.toast(T.t("Escolha pelo menos um backup"));
+                    return;
+                }
+                List<String> gone = new ArrayList<>(marked);
+                shell.dialog(gone.size() == 1 ? T.t("Excluir 1 backup?") : T.t("Excluir %s backups?", gone.size()), T.t("Os arquivos são apagados de vez e não dá para desfazer."), null)
+                        .button(T.t("Excluir"), Ui.DESTRUCTIVE, () -> forget(gone)).button(T.t("Cancelar"), Ui.FLAT, null);
+            });
+            page.body(Ui.page(c, top, g, del));
         }, "ls", folder);
+    }
+
+    /** Deletes backups of the Backup folder, and the keys this phone kept for them. */
+    private void forget(List<String> files) {
+        Object[] call = new Object[files.size() + 4];
+        call[0] = "run";
+        call[1] = "";
+        call[2] = BIN;
+        call[3] = "esquecer";
+        for (int i = 0; i < files.size(); i++) call[4 + i] = files.get(i);
+        Session.call(r -> {
+            if (missing(r)) return;
+            if (!r.ok()) shell.toast(T.t("Não foi possível excluir"));
+            else shell.toast(files.size() == 1 ? T.t("Backup excluído") : T.t("%s backups excluídos", files.size()));
+            choosing = false;
+            marked.clear();
+            backups();
+        }, call);
+    }
+
+    /** A backup made or opened here opens with the key the system kept; otherwise (a reinstall, a reset, another
+     * phone) the key is asked for. */
+    private void openBackup(String file) {
+        page.title(T.t("Abrindo o backup…"), null);
+        page.body(Ui.status(c, R.drawable.ic_lock, T.t("Abrindo o backup…"), T.t("Isso leva alguns segundos.")));
+        Session.call(r -> {
+            if (missing(r)) return;
+            if (r.ok()) {
+                contents(file, "", r.text());  // the key stays in the system: "" says to use the kept one
+                return;
+            }
+            if (r.status == 2) {  // no key kept for it, or the kept one does not open it
+                backups();
+                askKey(file);
+                return;
+            }
+            failed(r.text().isEmpty() ? r.error() : last(r.text())[2]);
+        }, "run", "\n", BIN, "info", file);
     }
 
     private void askKey(String file) {
@@ -1037,7 +1155,7 @@ public final class BackupApp extends ShellApp {
             String[] f = l.split("\t", -1);
             if (f[0].equals("conta") && f.length > 1) from = f[1];
             else if (f[0].equals("data") && f.length > 1) date = f[1];
-            else if (f[0].equals("item") && f.length > 4) in.add(new Item(f[1], num(f[2]), num(f[3]), f[4]));
+            else if (f[0].equals("item") && f.length > 4 && (num(f[2]) > 0 || f[1].equals("sistema"))) in.add(new Item(f[1], num(f[2]), num(f[3]), f[4]));  // nothing in it: not offered
         }
         Set<String> want = new LinkedHashSet<>();
         for (Item x : in) if (!x.id.equals("sistema")) want.add(x.id);
@@ -1076,9 +1194,13 @@ public final class BackupApp extends ShellApp {
         Progress p = new Progress(T.t("Restaurando"), T.t("Conferindo o backup…"));
         // an administrator puts back the whole system settings; anyone else, what is theirs (the command leaves the rest)
         background(!mine() || want.contains("sistema") && shell.isAdmin(), T.t("Restaurar dados na conta %s", account), input.toString(), f -> {
-            if (f[0].equals("progresso") && f.length > 2) {
+            if (f[0].equals("conferindo") && f.length > 2) {
+                long done = num(f[1]), all = num(f[2]);
+                p.set(T.t("Conferindo o backup… %s de %s", grouped(f[1]), grouped(f[2])), all == 0 ? 0 : (int) (done * 100 / all), done);
+            } else if (f[0].equals("progresso") && f.length > 2) {
                 long done = num(f[1]), all = num(f[2]);
                 p.set(T.t("Pondo de volta… %s de %s", grouped(f[1]), grouped(f[2])), all == 0 ? 0 : (int) (done * 100 / all), done);
+                if (f.length > 4) p.detail(name(f[3]) + "  ›  " + partName(f[3], f[4]));
             }
         }, f -> {
             shell.pin(this, PKG, null, -1);
@@ -1098,6 +1220,20 @@ public final class BackupApp extends ShellApp {
                 backups();
             } else failed(f.length > 2 ? f[2] : T.t("Não foi possível restaurar"));
         }, "restore", file, account);
+    }
+
+    /** A file of the backup as the person knows it: a setting by its name, a file by its path. */
+    private String partName(String item, String rel) {
+        String[][] what = item.equals("sistema") ? SYSTEM : item.equals(BROWSER) ? VEU : null;
+        if (what != null)
+            for (String[] w : what)
+                for (int i = 1; i < w.length; i++)
+                    if (w[i].equals(rel) || w[i].endsWith("*") && rel.startsWith(w[i].substring(0, w[i].length() - 1))) return T.t(w[0]);
+        if (item.equals("galeria") || item.equals("arquivos")) {
+            String[] disk = {"Download/", "Midia/", "Documentos/"}, shown = {T.t("Download") + "/", T.t("Mídia") + "/", T.t("Documentos") + "/"};
+            for (int i = 0; i < disk.length; i++) if (rel.startsWith(disk[i])) return shown[i] + rel.substring(disk[i].length());
+        }
+        return rel;
     }
 
     @Override
