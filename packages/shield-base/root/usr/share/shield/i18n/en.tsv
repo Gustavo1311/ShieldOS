@@ -1190,11 +1190,9 @@ Nenhuma aba.	No tabs.
 Fechar aba	Close tab
 Aba	Tab
 o pacote ainda não está instalado	the package is not installed yet
-assinatura inválida	invalid signature
 arquivo danificado	damaged file
 não terminou de iniciar	it did not finish starting
 não combina com este app	it does not fit this app
-Núcleo	Kernel
 Um núcleo novo foi instalado. Ele vale depois de reiniciar.	A new kernel was installed. It applies after restarting.
 Do pacote shield-kernel	From the package shield-kernel
 Cópia de reserva do app	Backup copy in the app
@@ -1275,12 +1273,8 @@ Restaurar dados	Restore data
 Pôr de volta o que está num backup	Put back what is in a backup
 Ajustes do sistema	System settings
 O que vai no backup	What goes into the backup
-Toque num item para escolher partes dele. A marca à direita tira ou põe o item inteiro.	Tap an item to choose parts of it. The mark on the right removes or adds the whole item.
 Vazio	Empty
 %s escolhidos	%s chosen
-Fora do backup	Left out of the backup
-Tirar do backup: %s	Remove from the backup: %s
-Pôr no backup: %s	Add to the backup: %s
 Escolha pelo menos um item	Choose at least one item
 Cerca de %s arquivos  ·  %s	About %s files  ·  %s
 Escolha para o backup	Choose for the backup
@@ -1362,7 +1356,6 @@ O backup automático não deu certo	The automatic backup did not work
 Pede a senha de um administrador	Asks for an administrator password
 Tirar da lista: %s	Remove from the list: %s
 Nada escolhido	Nothing chosen
-24 horas	24 hours
 1 Semana	1 Week
 1 Mês	1 Month
 Só administradores	Administrators only
@@ -1373,3 +1366,18 @@ Você não poderá recuperar sem essa chave de segurança!	You won't be able to 
 Privacidade, Contas e idioma do aparelho precisam de um administrador	Privacy, Accounts and the language of the phone need an administrator
 É necessário reiniciar	A restart is needed
 O sistema irá reiniciar para aplicar todas as alterações.	The system will restart to apply all the changes.
+Toque num item para escolher o que vai no backup.	Tap an item to choose what goes into the backup.
+no backup	in the backup
+fora do backup	not in the backup
+Remover tudo	Remove all
+Segure um backup para selecionar e excluir.	Hold a backup to select and delete.
+Excluir (%s)	Delete (%s)
+Escolha pelo menos um backup	Choose at least one backup
+Excluir 1 backup?	Delete 1 backup?
+Excluir %s backups?	Delete %s backups?
+Os arquivos são apagados de vez e não dá para desfazer.	The files are deleted for good and this cannot be undone.
+Excluir	Delete
+Não foi possível excluir	Could not delete
+Backup excluído	Backup deleted
+%s backups excluídos	%s backups deleted
+Conferindo o backup… %s de %s	Checking the backup… %s of %s

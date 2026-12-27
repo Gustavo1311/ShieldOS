@@ -52,6 +52,8 @@ cofre-teste-1
 echo "R:vault=$(cat ~/Vault/a.txt)"
 vault lock
 mkdir -p ~/Midia/Album; echo foto-um > ~/Midia/Album/f1.jpg; echo doc-secreto > ~/doc.txt
+mkdir -p ~/.cache /data/System/teste/shieldUI /data/System/teste/system-update; echo registro > ~/.cache/x.log; echo interno > /data/System/teste/shieldUI/a.conf; echo interno > /data/System/teste/system-update/b.conf
+backup scan teste > ~/sc.txt; echo "R:scanskip=$(grep -c shieldUI ~/sc.txt)$(grep -c system-update ~/sc.txt) $(grep -c "$(echo -e '^item\tarquivos')" ~/sc.txt)"
 backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"; echo 'abcdefghijkmnpq!#*+=' | backup conferir; echo "R:nodigits=$?"
 echo galeria > ~/sel.txt; echo arquivos >> ~/sel.txt
 cat ~/k.txt ~/sel.txt | backup create teste ~/Backup/t.sbk | grep -c "^ok"
@@ -60,9 +62,16 @@ grep -c doc-secreto ~/Backup/t.sbk; echo "R:sbk_plain=$?"
 echo "R:info=$(cat ~/k.txt | backup info ~/Backup/t.sbk | grep -c galeria)"
 echo errada-errada | backup info ~/Backup/t.sbk; echo "R:wrongkey=$?"
 head -n 1 ~/Backup/t.sbk > ~/cut.sbk; echo mudado > ~/doc.txt; cat ~/k.txt ~/sel.txt | backup restore ~/cut.sbk teste; echo "R:cut=$? $(cat ~/doc.txt)"
-rm ~/doc.txt ~/Midia/Album/f1.jpg
-cat ~/k.txt ~/sel.txt | backup restore ~/Backup/t.sbk teste | grep -c "^ok"
+rm ~/doc.txt ~/Midia/Album/f1.jpg ~/.cache/x.log
+cat ~/k.txt ~/sel.txt | backup restore ~/Backup/t.sbk teste > ~/r.txt; grep -c "^ok" ~/r.txt
 echo "R:restored=$(cat ~/doc.txt) $(cat ~/Midia/Album/f1.jpg)"
+echo "R:cache=$(ls ~/.cache | grep -c x.log) R:progname=$(grep "^progresso" ~/r.txt | grep -c "$(echo -e '\tarquivos\t')") R:checking=$(grep -c "^conferindo" ~/r.txt)"
+K=/data/System/teste/app-backup/chaves.tsv
+echo "R:kept=$(grep -c "/home/teste/Backup/t.sbk" $K)"
+echo "R:keptinfo=$(echo | backup info ~/Backup/t.sbk | grep -c galeria)"
+mv $K ~/chaves.bak; echo | backup info ~/Backup/t.sbk > ~/n.txt; echo "R:nokey=$? $(grep -c "$(echo -e '^erro\tsemchave')" ~/n.txt)"
+cat ~/k.txt | backup info ~/Backup/t.sbk > /dev/null; echo "R:relearn=$(grep -c t.sbk $K)"
+echo "" > ~/g.txt; echo galeria >> ~/g.txt; cat ~/g.txt | backup restore ~/Backup/t.sbk teste | grep -c "^ok"; echo "R:keptrestore=$?"
 echo -e 'sistema\tprivacy.conf' > ~/sys.txt; cat ~/k.txt ~/sys.txt | backup restore ~/Backup/t.sbk teste; echo "R:sysrestore=$?"
 sudo useradd outra
 outra-senha1
@@ -87,6 +96,8 @@ echo -e 'frequencia=3\nultimo=0' > $A/auto.conf; echo 1 > $A/auto.rodando; sudo 
 backup auto teste > /dev/null; echo "R:autobusy=$?"
 rm $A/auto.rodando; backup auto teste > /dev/null; echo "R:autonow=$(ls ~/Backup | grep -c "^automatico.sbk$")"
 backup auto outra; echo "R:autoother=$?"
+cp ~/Backup/t.sbk ~/Backup/c.sbk; backup esquecer ~/Backup/t.sbk | grep -c "^ok"; echo "R:forget=$(ls ~/Backup | grep -c '^t.sbk$') $(grep -c '/t.sbk' $K)"
+backup esquecer /etc/passwd > /dev/null; echo "R:forgetout=$? $(grep -c '^root:' /etc/passwd)"
 echo "R:arith=$((6*7))"
 for i in 1 2 3; do echo -n "$i"; done; echo " R:for"
 if [ -d /etc ]; then echo "R:if=ok"; fi
@@ -259,6 +270,15 @@ expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
 expect out2.txt "R:keyform=0" "backup key: 20 letters, digits and symbols, nothing that looks alike"
 expect out2.txt "R:nosymbols=1" "a key without symbols is not one of them"
 expect out2.txt "R:info=1" "backup info lists what the backup holds"
+expect out2.txt "R:scanskip=00 1" "the data of the system itself (shieldUI, system-update) is not offered in a backup"
+expect out2.txt "R:cache=0 R:progname=[1-9][0-9]* R:checking=[1-9][0-9]*" "~/.cache stays out; while restoring, the item and the file coming back are said"
+expect out2.txt "R:kept=1" "a backup made here keeps its key on this phone"
+expect out2.txt "R:keptinfo=1" "with an empty key line, the kept key opens the backup"
+expect out2.txt "R:nokey=2 1" "without the kept keys (a reinstall), the key is asked for"
+expect out2.txt "R:relearn=1" "a key typed that opens the backup is kept again"
+expect out2.txt "R:keptrestore=0" "a restore with the kept key"
+expect out2.txt "R:forget=0 0" "backup esquecer deletes the backup and its kept key"
+expect out2.txt "R:forgetout=13 1" "backup esquecer touches nothing outside the Backup folder of the account"
 expect out2.txt "R:sbkfile=t.sbk" "backup creates the file in Backup"
 expect out2.txt "R:sbk_plain=1" "the backup holds no plain text"
 expect out2.txt "R:wrongkey=2" "a wrong key does not open the backup"

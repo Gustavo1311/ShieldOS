@@ -478,7 +478,7 @@ public final class FilesApp extends ShellApp {
         return t;
     }
 
-    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (Tirar tudo when all are). */
+    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Tirar tudo, or Remover tudo while choosing for a backup). */
     private View selectTop(String count, boolean every, Runnable cancel, java.util.function.Consumer<Boolean> all) {
         LinearLayout b = new LinearLayout(c);
         b.setGravity(Gravity.CENTER_VERTICAL);
@@ -489,7 +489,7 @@ public final class FilesApp extends ShellApp {
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         b.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
-        b.addView(link(every ? T.t("Tirar tudo") : T.t("Selecionar tudo"), v -> all.accept(!every)));
+        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Tirar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
         return b;
     }
 
@@ -667,7 +667,7 @@ public final class FilesApp extends ShellApp {
             mode = 0;
             selecting = false;
             dir = base;
-            shell.back();
+            shell.returnFrom(this);  // from any folder: Back would go up one
         });
         TextView use = Ui.button(c, T.t("Selecionar"), Ui.SUGGESTED, v -> answer());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -687,7 +687,7 @@ public final class FilesApp extends ShellApp {
         mode = 0;
         selecting = false;
         dir = base;
-        shell.back();
+        shell.returnFrom(this);
         if (p != null) p.done.accept(out);
     }
 
