@@ -52,8 +52,8 @@ cofre-teste-1
 echo "R:vault=$(cat ~/Vault/a.txt)"
 vault lock
 mkdir -p ~/Midia/Album; echo foto-um > ~/Midia/Album/f1.jpg; echo doc-secreto > ~/doc.txt
-mkdir -p ~/.cache /data/System/teste/shieldUI /data/System/teste/system-update; echo registro > ~/.cache/x.log; echo interno > /data/System/teste/shieldUI/a.conf; echo interno > /data/System/teste/system-update/b.conf
-backup scan teste > ~/sc.txt; echo "R:scanskip=$(grep -c shieldUI ~/sc.txt)$(grep -c system-update ~/sc.txt) $(grep -c "$(echo -e '^item\tarquivos')" ~/sc.txt)"
+mkdir -p ~/.cache /data/System/teste/shield-ui /data/System/teste/system-update; echo registro > ~/.cache/x.log; echo interno > /data/System/teste/shield-ui/a.conf; echo interno > /data/System/teste/system-update/b.conf
+backup scan teste > ~/sc.txt; echo "R:scanskip=$(grep -c shield-ui ~/sc.txt)$(grep -c system-update ~/sc.txt) $(grep -c "$(echo -e '^item\tarquivos')" ~/sc.txt)"
 backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"; echo 'abcdefghijkmnpq!#*+=' | backup conferir; echo "R:nodigits=$?"
 echo galeria > ~/sel.txt; echo arquivos >> ~/sel.txt
 cat ~/k.txt ~/sel.txt | backup create teste ~/Backup/t.sbk | grep -c "^ok"
@@ -270,7 +270,7 @@ expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
 expect out2.txt "R:keyform=0" "backup key: 20 letters, digits and symbols, nothing that looks alike"
 expect out2.txt "R:nosymbols=1" "a key without symbols is not one of them"
 expect out2.txt "R:info=1" "backup info lists what the backup holds"
-expect out2.txt "R:scanskip=00 1" "the data of the system itself (shieldUI, system-update) is not offered in a backup"
+expect out2.txt "R:scanskip=00 1" "the data of the system itself (shield-ui, system-update) is not offered in a backup"
 expect out2.txt "R:cache=0 R:progname=[1-9][0-9]* R:checking=[1-9][0-9]*" "~/.cache stays out; while restoring, the item and the file coming back are said"
 expect out2.txt "R:kept=1" "a backup made here keeps its key on this phone"
 expect out2.txt "R:keptinfo=1" "with an empty key line, the kept key opens the backup"
