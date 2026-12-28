@@ -723,6 +723,11 @@ Response HttpClient::fetch(Request req, const std::string &fp, const HttpOptions
                 r.error = "address";
                 return r;
             }
+            if (!opt.stop_at.empty() && next.str().compare(0, opt.stop_at.size(), opt.stop_at) == 0) {  // the way back of a login
+                r.error = "stop";
+                r.url = next;
+                return r;
+            }
             if (req.url.scheme == "https" && next.scheme == "http" && !next.onion() && !opt.allow_downgrade) {
                 r.error = "downgrade";
                 r.url = next;

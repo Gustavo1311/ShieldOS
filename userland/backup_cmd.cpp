@@ -5,9 +5,8 @@
 //   backup scan <account>           what there is to copy, by item (with progress lines while it looks)
 //   backup create <account> <file>  stdin: the key, then what to copy (one item a line, or "item<TAB>path")
 //   backup info <file>              stdin: the key; prints what the backup holds
-//   backup restore <file> <account> stdin: the key, then the items to put back
-//                                   (an empty key line: the one kept when the backup was made or first opened)
-//   backup esquecer <file>...       deletes backups of ~/Backup and the keys kept for them
+//   backup restore <file> <account> stdin: the key, then the items to put back (the key is asked every time)
+//   backup esquecer <file>...       deletes backups of ~/Backup
 //   backup auto [account]           automatic backups that are due (run by init every minute, as root); with an
 //                                   account, that one now, whatever the time
 //   backup --fundo <log> <command> ...  the same, in the background: what it prints goes to <log>
@@ -308,76 +307,16 @@ bool one_of(const std::string &s, const char *const *list, size_t n) {
 }
 #define ONE_OF(s, list) one_of(s, list, sizeof list / sizeof *list)
 
-// ---------------- the keys kept on this phone ----------------
-// Shield Backup keeps, in its folder of the account (out of every backup), the key of each backup made or opened
-// here: chaves.tsv, "<salt of the header in hex>\t<path>\t<key>". The salt is new in every backup, so a copy or a
-// renamed file is still known. Reinstalling the app or resetting the system erases /data, and with it the keys.
-
-std::string keys_file(const std::string &account) { return backup_dir_of(account) + "/chaves.tsv"; }
-
-// the salt of a backup, in hex ("" if it is not one)
-std::string salt_of(const std::string &file) {
-    int fd = sys_open(file.c_str(), K_O_RDONLY, 0);
-    if (fd < 0) return "";
-    uint8_t h[HDR];
-    bool ok = read_all(fd, h, HDR) && memcmp(h, "SBKP", 4) == 0;
-    sys_close(fd);
-    return ok ? u::hex(h + 9, 16) : "";
+// ---------------- no key is kept ----------------
+// A backup is opened only with the key typed: restoring asks for it every time. The keys an older version kept in
+// chaves.tsv (in the folder of Shield Backup of the account) are erased by any command that uses a key.
+void forget_kept_keys(const std::string &account) {
+    if (account.empty()) return;
+    std::string f = backup_dir_of(account) + "/chaves.tsv";
+    sys_unlink(f.c_str());
 }
 
-// the lines of chaves.tsv as they are, the ones that match left out
-void write_keys(const std::string &account, const std::string &data) {
-    std::string d = backup_dir_of(account), f = keys_file(account);
-    u::mkdir_p(d, 0700);
-    std::string tmp = f + ".novo";
-    if (u::write_file(tmp, data, false, 0600) < 0 || sys_rename(tmp.c_str(), f.c_str()) < 0) {
-        sys_unlink(tmp.c_str());
-        return;
-    }
-    long uid = u::user_uid(account);
-    if (u::is_root() && uid >= 0) sys_chown(f.c_str(), (int)uid, (int)uid);
-}
-
-// the kept lines without the ones of a salt or a path, and without the ones whose file is gone
-std::string keys_without(const std::string &account, const std::string &salt, const std::set<std::string> &paths) {
-    std::string data, out;
-    u::read_file(keys_file(account), data);
-    for (auto &l : u::split(data, '\n')) {
-        auto f = u::split(l, '\t', false);
-        if (f.size() < 3 || f[0] == salt || paths.count(f[1]) || !u::exists(f[1])) continue;
-        out += l + "\n";
-    }
-    secure_zero(&data[0], data.size());
-    return out;
-}
-
-void remember_key(const std::string &account, const std::string &file, const std::string &key) {
-    std::string salt = salt_of(file), k = clean_key(key);
-    if (salt.empty() || k.empty() || account.empty()) return;
-    std::string out = keys_without(account, salt, {file}) + salt + "\t" + file + "\t" + k + "\n";
-    write_keys(account, out);
-    secure_zero(&out[0], out.size());
-    secure_zero(&k[0], k.size());
-}
-
-// the key kept for a backup ("" if none): by its salt; the automatic one also by auto.chave
-std::string known_key(const std::string &account, const std::string &file) {
-    std::string salt = salt_of(file), data, key;
-    if (salt.empty() || account.empty()) return "";
-    u::read_file(keys_file(account), data);
-    for (auto &l : u::split(data, '\n')) {
-        auto f = u::split(l, '\t', false);
-        if (f.size() >= 3 && f[0] == salt) key = f[2];
-    }
-    secure_zero(&data[0], data.size());
-    if (key.empty() && u::basename(file) == "automatico.sbk") {
-        u::read_file(backup_dir_of(account) + "/auto.chave", key);
-        key = clean_key(key);
-    }
-    return key;
-}
-
-// who the keys of a command are kept for: the account that runs it (root: the account named, if any)
+// whose folder a command cleans: the account that runs it (root: the account named, if any)
 std::string key_owner(const std::string &account) {
     if (u::is_root()) return account;
     return u::username(sys_getuid());
@@ -594,7 +533,6 @@ int create(const std::string &account, const std::string &out, std::string &key,
     sys_unlink(cancel.c_str());
     Sealer s;
     if (!s.open(part, key)) return fail("gravar", u::strerr(s.fd), 1);
-    std::string kept = clean_key(key);  // kept on this phone once the file is there: it opens again without asking
     secure_zero(&key[0], key.size());
     // the list of items first
     std::string man = "conta\t" + account + "\ndata\t" + std::to_string((long long)time(nullptr)) + "\n";
@@ -612,7 +550,6 @@ int create(const std::string &account, const std::string &out, std::string &key,
             sys_unlink(cancel.c_str());
             s.finish();
             sys_unlink(part.c_str());
-            secure_zero(&kept[0], kept.size());
             say("cancelado\n");
             return 4;
         }
@@ -674,12 +611,10 @@ int create(const std::string &account, const std::string &out, std::string &key,
     s.put("E", 1);
     if (!s.finish()) {
         sys_unlink(part.c_str());
-        secure_zero(&kept[0], kept.size());
         return fail("gravar", u::tr("não foi possível gravar o arquivo do backup"), 1);
     }
     sys_rename(part.c_str(), out.c_str());
-    remember_key(account, out, kept);
-    secure_zero(&kept[0], kept.size());
+    forget_kept_keys(key_owner(account));
     if (u::is_root()) {  // made by an administrator for another account: the file belongs to whoever owns the folder
         kstat_t st;
         if (sys_stat(dir.c_str(), &st) == 0) sys_chown(out.c_str(), (int)st.uid, (int)st.gid);
@@ -752,27 +687,15 @@ std::string one_line(std::string s) {
     return s;
 }
 
-// the key of the input, or with an empty line the one kept on this phone: 0, or the status to leave with
-int resolve_key(std::string &key, bool &typed, const std::string &owner, const std::string &file) {
-    typed = !clean_key(key).empty();
-    if (typed) return 0;
-    key = known_key(owner, file);
-    if (key.empty()) return fail("semchave", u::tr("nenhuma chave guardada para este backup"), 2);
-    return 0;
-}
-
 int cmd_info(const std::string &file) {
     std::string key;
     std::vector<std::string> lines;
     read_input(key, lines);
-    std::string owner = key_owner("");
-    bool typed;
-    if (int r = resolve_key(key, typed, owner, file)) return r;
+    forget_kept_keys(key_owner(""));
     Opener o;
     std::string man;
     int r = open_backup(o, file, key, man);
     o.close();
-    if (!r && typed) remember_key(owner, file, key);  // a key that opens it: not asked again
     secure_zero(&key[0], key.size());
     if (r) return r;
     std::string shown;  // the data of the system itself, from a backup made before it was left out, is not offered
@@ -899,9 +822,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
             if (device_part(p)) return fail("permissao", u::tr("Privacidade, Contas e o idioma do aparelho só voltam com a senha de um administrador"), 13);
     long uid = u::user_uid(account);
     if (uid < 0) return fail("conta", u::tr("conta não encontrada"), 1);
-    std::string owner = key_owner(account);
-    bool typed;
-    if (int r = resolve_key(key, typed, owner, file)) return r;
+    forget_kept_keys(key_owner(account));
     // first the whole file is checked: nothing is written from a backup that does not open to the end
     {
         Opener o;
@@ -947,7 +868,6 @@ int cmd_restore(const std::string &file, const std::string &account) {
         bool bad = o.bad;
         o.close();
         if (bad) return fail("chave", u::tr("chave incorreta ou arquivo danificado"), 2);
-        if (typed) remember_key(owner, file, key);  // it opens to the end: not asked again
     }
     Opener o;
     std::string man;
@@ -1078,7 +998,7 @@ int cmd_restore(const std::string &file, const std::string &account) {
     return 0;
 }
 
-// "backup esquecer <file>...": backups of ~/Backup of the account that runs it are deleted, and so are their keys
+// "backup esquecer <file>...": backups of ~/Backup of the account that runs it are deleted
 int cmd_forget(int argc, char **argv) {
     std::string me = u::username(sys_getuid());
     if (me.empty()) return fail("conta", u::tr("conta não encontrada"), 1);
@@ -1097,16 +1017,6 @@ int cmd_forget(int argc, char **argv) {
         }
         gone.insert(f);
     }
-    std::string data, out;
-    u::read_file(keys_file(me), data);
-    for (auto &l : u::split(data, '\n')) {
-        auto f = u::split(l, '\t', false);
-        if (f.size() < 3 || gone.count(f[1]) || !u::exists(f[1])) continue;  // a copy of it keeps its own line
-        out += l + "\n";
-    }
-    if (!data.empty()) write_keys(me, out);
-    secure_zero(&data[0], data.size());
-    secure_zero(&out[0], out.size());
     say("ok\t%zu\n", gone.size());
     return 0;
 }

@@ -30,7 +30,8 @@ final class Account {
     String id = "", name = "", email = "", login = "";
     String imapHost = "", imapSecurity = "ssl", smtpHost = "", smtpSecurity = "ssl";
     int imapPort = 993, smtpPort = 465;
-    String secret = "";  // password, encrypted (base64 of iv + data)
+    String secret = "";  // password, encrypted (base64 of iv + data); with oauth, the refresh token
+    String oauth = "";   // "microsoft" or "google": login in the page of the provider, no password
     static String owner = "";  // person of Shield OS: names the key
 
     boolean local() { return LOCAL.equals(id); }
@@ -99,6 +100,7 @@ final class Account {
                 case "smtpport": a.smtpPort = (int) Imap.num(v); break;
                 case "smtpsec": a.smtpSecurity = v; break;
                 case "secret": a.secret = v; break;
+                case "oauth": a.oauth = v; break;
                 default: break;
             }
         }
@@ -120,6 +122,7 @@ final class Account {
             m.put("smtpport", String.valueOf(a.smtpPort));
             m.put("smtpsec", a.smtpSecurity);
             m.put("secret", a.secret);
+            if (!a.oauth.isEmpty()) m.put("oauth", a.oauth);
             b.append("\n[").append(a.id).append("]\n");
             for (Map.Entry<String, String> e : m.entrySet()) b.append(e.getKey()).append('=').append(e.getValue().replace("\n", " ")).append('\n');
         }

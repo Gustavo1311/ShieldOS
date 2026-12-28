@@ -1005,7 +1005,6 @@ Não foi possível ler o arquivo	Could not read the file
 Ajustes do Email	Email settings
 Email entre as contas deste sistema	Email between the accounts of this system
 Adicionar conta	Add account
-Gmail, Yahoo, iCloud ou outro provedor	Gmail, Yahoo, iCloud or another provider
 Opções	Options
 Assinatura	Signature
 Nenhuma	None
@@ -1018,8 +1017,6 @@ A cada hora	Every hour
 Nunca	Never
 Procurar emails novos	Check for new emails
 As contas locais procuram a cada minuto. Os avisos podem ser desligados em Configurações > Notificações.	Local accounts check every minute. Notices can be turned off in Settings > Notifications.
-Outlook não é aceito	Outlook is not supported
-A Microsoft só deixa entrar pelo login do navegador (OAuth), que o Shield OS não tem. Use outro provedor.	Microsoft only allows signing in through the browser login (OAuth), which Shield OS does not have. Use another provider.
 Outro provedor	Other provider
 Editar	Edit
 Remover conta	Remove account
@@ -1310,7 +1307,6 @@ Backup de %s  ·  %s	Backup of %s  ·  %s
 Este backup é da conta %s. Os dados vão para a conta %s.	This backup is from the account %s. The data goes to the account %s.
 pede a senha de um administrador	needs an administrator password
 Restaurar agora?	Restore now?
-Favoritos, histórico e atalhos do Véu são somados aos de agora. Os outros arquivos com o mesmo nome são substituídos pelos do backup.	Véu bookmarks, history and shortcuts are added to the current ones. Other files with the same name are replaced by the ones in the backup.
 Restaurando	Restoring
 Conferindo o backup…	Checking the backup…
 Restaurar dados na conta %s	Restore data to the account %s
@@ -1348,7 +1344,6 @@ A cada quantos dias? De 1 a 365.	Every how many days? From 1 to 365.
 Dias	Days
 Digite um número de 1 a 365	Type a number from 1 to 365
 Fazer agora	Back up now
-Escolher o que vai	Choose what goes
 Sincronização automática ligada	Automatic sync on
 Backup automático	Automatic backup
 Backup automático feito	Automatic backup done
@@ -1381,3 +1376,18 @@ Não foi possível excluir	Could not delete
 Backup excluído	Backup deleted
 %s backups excluídos	%s backups deleted
 Conferindo o backup… %s de %s	Checking the backup… %s of %s
+Selecionar items de backup	Select backup items
+Escolher	Choose
+Gmail, Outlook, Yahoo, iCloud ou outro provedor	Gmail, Outlook, Yahoo, iCloud or another provider
+Entrar com o Google	Sign in with Google
+Usar senha de app	Use an app password
+Entrar de novo	Sign in again
+Login com a Microsoft não configurado	Sign-in with Microsoft is not set up
+Um administrador precisa pôr o ID do app em %s.	An administrator needs to put the app ID in %s.
+Entrar com a Microsoft	Sign in with Microsoft
+Login com o Google não configurado	Sign-in with Google is not set up
+JavaScript do Véu desligado de novo	Véu JavaScript turned off again
+Login cancelado	Sign-in cancelled
+Se o Google não deixou entrar pelo Véu, use uma senha de app.	If Google did not let you sign in through Véu, use an app password.
+O provedor não informou o endereço de email.	The provider did not give the email address.
+Entre de novo na conta.	Sign in to the account again.

@@ -507,7 +507,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         // signature matches. The key comes from the APK, so not even root here can replace it.
         return signed_app(arg(1), arg(2), false, out);
     }
-    if (op == "win_open") {  // win_open <app or file> [anon]: starts a program and returns its window
+    if (op == "win_open") {  // win_open <app or file> [anon | login <https address> <way back>]: starts a program and returns its window
         std::string path = arg(1), pre;
         if (path.empty()) return -EINVAL;
         if (path[0] != '/') {
@@ -522,11 +522,21 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         bool library = u::starts_with(head, "#!shield-native ");
         if (!library && !u::starts_with(head, "#!native javavm\n")) return -ENOEXEC;
         bool anon = arg(2) == "anon";  // another kind of window of the same program, like an anonymous tab
-        if ((anon && !library) || (!anon && !arg(2).empty())) return -EINVAL;
+        // the login of Email in Véu: opens the address, and the way back (only to this phone) comes back to Email
+        bool login = arg(2) == "login";
+        if (login && (u::trim(head) != "#!shield-native sxweb" || !u::starts_with(arg(3), "https://") || !u::starts_with(arg(4), "http://127.0.0.1:") ||
+                      arg(3).find_first_of(" \t\r\n") != std::string::npos || arg(4).find_first_of(" \t\r\n") != std::string::npos))
+            return -EINVAL;
+        if ((anon && !library) || (!anon && !login && !arg(2).empty())) return -EINVAL;
         int64_t win = appwin::create();
-        appwin::describe(win, path, anon ? "anon" : "");
+        appwin::describe(win, path, anon ? "anon" : login ? "login" : "");
         std::vector<std::string> args{u::basename(path), std::to_string(win)};
         if (anon) args.push_back("--anon");
+        if (login) {
+            args.push_back("--login");
+            args.push_back(arg(4));
+            args.push_back(arg(3));
+        }
         int pid = u::spawn(args, -1, -1, -1, -1, 0, path);
         if (pid < 0) {
             appwin::close(win);

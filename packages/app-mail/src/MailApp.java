@@ -723,7 +723,7 @@ public final class MailApp extends ShellApp {
             if (a.local()) accts.add(Ui.row(c, R.drawable.ic_shield, a.email, T.t("Email entre as contas deste sistema"), null, null));
             else accts.add(Ui.nextRow(c, R.drawable.ic_mail, a.email, a.imapHost, v -> editAccount(a)));
         }
-        accts.add(Ui.nextRow(c, R.drawable.ic_plus, T.t("Adicionar conta"), T.t("Gmail, Yahoo, iCloud ou outro provedor"), v -> addAccount()));
+        accts.add(Ui.nextRow(c, R.drawable.ic_plus, T.t("Adicionar conta"), T.t("Gmail, Outlook, Yahoo, iCloud ou outro provedor"), v -> addAccount()));
         Ui.Group opts = new Ui.Group(c, T.t("Opções"), null);
         String sig = store.settings.get("signature");
         opts.add(Ui.nextRow(c, R.drawable.ic_edit, T.t("Assinatura"), sig == null || sig.trim().isEmpty() ? T.t("Nenhuma") : sig.trim().split("\n")[0], v ->
@@ -764,19 +764,26 @@ public final class MailApp extends ShellApp {
         for (int i = 0; i < ps.length; i++) {
             Account.Provider pr = ps[i];
             names[i] = pr.name;
-            acts[i] = () -> accountForm(null, pr);
+            if (pr.name.equals("Gmail"))  // in the page of Google (in Véu), or with an app password
+                acts[i] = () -> shell.menu("Gmail", new String[] {T.t("Entrar com o Google"), T.t("Usar senha de app")}, null,
+                        new Runnable[] {() -> googleLogin(null), () -> accountForm(null, pr)});
+            else acts[i] = () -> accountForm(null, pr);
         }
         names[ps.length] = "Outlook / Hotmail";
-        acts[ps.length] = () -> shell.dialog(T.t("Outlook não é aceito"), T.t("A Microsoft só deixa entrar pelo login do navegador (OAuth), que o Shield OS não tem. Use outro provedor."), null)
-                .button(T.t("Fechar"), Ui.FLAT, null);
+        acts[ps.length] = () -> microsoftLogin(null);
         names[ps.length + 1] = T.t("Outro provedor");
         acts[ps.length + 1] = () -> accountForm(null, null);
         shell.menu(T.t("Adicionar conta"), names, null, acts);
     }
 
     private void editAccount(Account a) {
-        shell.menu(a.email, new String[] {T.t("Editar"), T.t("Remover conta")}, new int[] {R.drawable.ic_edit, R.drawable.ic_trash}, new Runnable[] {
-            () -> accountForm(a, null),
+        boolean page = !a.oauth.isEmpty();  // entered in the page of the provider: no password to edit
+        shell.menu(a.email, new String[] {page ? T.t("Entrar de novo") : T.t("Editar"), T.t("Remover conta")}, new int[] {R.drawable.ic_edit, R.drawable.ic_trash}, new Runnable[] {
+            () -> {
+                if (!page) accountForm(a, null);
+                else if (a.oauth.equals(OAuth.MICROSOFT)) microsoftLogin(a);
+                else googleLogin(a);
+            },
             () -> shell.dialog(T.t("Remover %s?", a.email), T.t("Os emails guardados neste aparelho são apagados. No servidor, nada muda."), null)
                     .button(T.t("Remover"), Ui.DESTRUCTIVE, () -> Media.async(() -> {
                         store.removeAccount(a);
@@ -895,6 +902,121 @@ public final class MailApp extends ShellApp {
         ScrollView sv = Ui.page(c, col);
         p.body(sv);
         push(p);
+    }
+
+    // ---------- login in the page of the provider (Outlook, Gmail) ----------
+
+    private static Account.Provider gmail() {
+        for (Account.Provider pr : Account.providers()) if (pr.name.equals("Gmail")) return pr;
+        return null;
+    }
+
+    /** Outlook: the page of Microsoft inside Email (an Android WebView), with JavaScript only in it. */
+    private void microsoftLogin(Account old) {
+        OAuth o = OAuth.of(OAuth.MICROSOFT);
+        if (o == null) {
+            shell.dialog(T.t("Login com a Microsoft não configurado"), T.t("Um administrador precisa pôr o ID do app em %s.", OAuth.CONF), null)
+                    .button(T.t("Fechar"), Ui.FLAT, null);
+            return;
+        }
+        Page p = page(T.t("Entrar com a Microsoft"));
+        android.webkit.WebView w = new android.webkit.WebView(c);
+        android.webkit.WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        w.setContentDescription(T.t("Entrar com a Microsoft"));
+        boolean[] gone = {false};
+        Runnable clean = () -> {  // nothing of the page stays: cookies and storage go with it
+            if (gone[0]) return;
+            gone[0] = true;
+            w.stopLoading();
+            android.webkit.CookieManager.getInstance().removeAllCookies(null);
+            android.webkit.WebStorage.getInstance().deleteAllData();
+            w.destroy();
+        };
+        w.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) { return caught(r.getUrl().toString()); }
+
+            @Override
+            public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) { caught(url); }
+
+            private boolean caught(String url) {
+                if (gone[0] || url == null || !url.startsWith(OAuth.MS_BACK)) return false;
+                pop();
+                clean.run();
+                finishLogin(o, url, old);
+                return true;
+            }
+        });
+        p.onBack = () -> {
+            if (!gone[0] && w.canGoBack()) {
+                w.goBack();
+                return true;
+            }
+            clean.run();
+            return false;
+        };
+        p.body(w);
+        push(p);
+        w.loadUrl(o.url(OAuth.MS_BACK));
+    }
+
+    /** Gmail: the page of Google in Véu, with full JavaScript only in that window; it comes back here at the end. */
+    private void googleLogin(Account old) {
+        OAuth o = OAuth.of(OAuth.GOOGLE);
+        Account.Provider pr = gmail();
+        if (o == null) {
+            shell.dialog(T.t("Login com o Google não configurado"), T.t("Um administrador precisa pôr o ID do app em %s.", OAuth.CONF), null)
+                    .button(T.t("Usar senha de app"), Ui.SUGGESTED, () -> accountForm(null, pr)).button(T.t("Fechar"), Ui.FLAT, null);
+            return;
+        }
+        String back = "http://127.0.0.1:" + (20000 + new java.security.SecureRandom().nextInt(40000)) + "/";
+        shell.openLogin(o.url(back), back, to -> {
+            shell.toast(T.t("JavaScript do Véu desligado de novo"));
+            if (to == null) {
+                shell.dialog(T.t("Login cancelado"), T.t("Se o Google não deixou entrar pelo Véu, use uma senha de app."), null)
+                        .button(T.t("Usar senha de app"), Ui.SUGGESTED, () -> accountForm(null, pr)).button(T.t("Fechar"), Ui.FLAT, null);
+                return;
+            }
+            finishLogin(o, to, old);
+        });
+    }
+
+    /** The code the page gave back: the tokens, the account tested and kept. */
+    private void finishLogin(OAuth o, String url, Account old) {
+        shell.toast(T.t("Conferindo…"));
+        Media.async(() -> {
+            try {
+                OAuth.Tokens t = o.finish(url);
+                String em = !t.email.isEmpty() ? t.email : old != null ? old.email : "";
+                if (em.isEmpty()) throw new java.io.IOException(T.t("O provedor não informou o endereço de email."));
+                Account same = old;
+                for (Account x : store.accounts) if (same == null && !x.local() && x.email.equalsIgnoreCase(em)) same = x;
+                Account a = new Account();
+                a.id = same != null ? same.id : store.newId(em);
+                a.name = same != null ? same.name : "";
+                a.email = em;
+                a.oauth = o.kind;
+                OAuth.servers(a);
+                a.password(t.refresh);
+                OAuth.keep(a, t);
+                store.test(a);
+                if (same != null) store.accounts.remove(same);
+                store.accounts.add(a);
+                store.saveAccounts();
+                Media.ui(() -> {
+                    shell.toast(T.t("Conta %s pronta", a.email));
+                    pop();
+                    settings();
+                    refresh(true);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                Media.ui(() -> shell.dialog(T.t("Não foi possível entrar"), Store.why(e), null).button(T.t("Fechar"), Ui.FLAT, null));
+            }
+        });
     }
 
     /** TLS from the start on the usual secure ports; STARTTLS on the others. Without TLS only for the test server of the debug build. */

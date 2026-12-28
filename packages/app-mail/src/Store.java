@@ -105,6 +105,8 @@ final class Store {
 
     void saveAccounts() { Account.save(dir, accounts); }
 
+    { OAuth.saver = a -> saveAccounts(); }  // a new refresh token of the provider is kept at once
+
     Account account(String id) {
         for (Account a : accounts) if (a.id.equals(id)) return a;
         return null;
@@ -220,7 +222,17 @@ final class Store {
         check(a.imapHost, a.imapSecurity);
         Imap m = Imap.open(a.imapHost, a.imapPort, a.imapSecurity);
         try {
-            m.login(a.user(), a.password());
+            if (a.oauth.isEmpty()) m.login(a.user(), a.password());
+            else {
+                try {
+                    m.loginOAuth(a.user(), OAuth.access(a));
+                } catch (Imap.Auth e) {  // the token may have just expired: a new one, once
+                    m.close();
+                    OAuth.drop(a);
+                    m = Imap.open(a.imapHost, a.imapPort, a.imapSecurity);
+                    m.loginOAuth(a.user(), OAuth.access(a));
+                }
+            }
         } catch (IOException e) {
             m.close();
             throw e;
@@ -242,6 +254,7 @@ final class Store {
     /** A clear message for an error of the network or of the server. */
     static String why(Exception e) {
         if (e instanceof Refused) return e.getMessage();
+        if (e instanceof OAuth.Expired) return T.t("Entre de novo na conta.");
         if (e instanceof Imap.Auth) return T.t("Usuário ou senha recusados pelo servidor. Confira a senha de app.");
         if (e instanceof java.net.UnknownHostException) return T.t("Servidor não encontrado. Confira o endereço e a internet.");
         if (e instanceof java.net.SocketTimeoutException) return T.t("O servidor demorou demais para responder.");

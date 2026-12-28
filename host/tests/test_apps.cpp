@@ -1317,9 +1317,28 @@ int main(int argc, char **argv) {
         call({"win_close", std::to_string(win)});
         usleep(300000);
     }
+    {
+        // the login of Email (Gmail) in Véu: only https, only back to this phone, only Véu
+        check(call({"win_open", "sxweb", "login", "http://accounts.example/", "http://127.0.0.1:5/"}) == -EINVAL, "the login opens only https pages");
+        check(call({"win_open", "sxweb", "login", "https://accounts.example/", "https://outro.example/"}) == -EINVAL, "the login goes back only to this phone");
+        int r = call({"win_open", "sxweb", "login", "https://accounts.example/", "http://127.0.0.1:5/"});
+        win = r == 0 ? strtoll(out.c_str(), nullptr, 10) : 0;
+        seen = 0;
+        check(r == 0 && wait("JavaScript ligado só para entrar na conta"), "the login window says JavaScript is on only for it");
+        appwin::send(win, std::string("1") + '\0' + "value" + '\0' + std::to_string(seen) + ":2" + '\0' + "http://127.0.0.1:5/?code=abc&state=x");
+        appwin::send(win, std::string("2") + '\0' + "submit" + '\0' + std::to_string(seen) + ":2" + '\0' + "");
+        std::string back = "/home/ana/.cache/veu-login-" + std::to_string((long long)win);
+        for (int i = 0; i < 50 && call({"read", back}) != 0; i++) usleep(100000);
+        check(call({"read", back}) == 0 && out.find("code=abc") != std::string::npos, "the way back of the login goes to Email, not opened");
+        call({"read", "/data/user/ana/shield-browser/historico"});
+        check(out.find("accounts.example") == std::string::npos, "the login window writes no history");
+        call({"win_close", std::to_string(win)});
+        usleep(300000);
+    }
     }
     if (!programs) return failures ? 1 : 0;
     check(call({"win_open", "counter", "anon"}) == -EINVAL, "only programs of packages open other kinds of windows");
+    check(call({"win_open", "counter", "login", "https://accounts.example/", "http://127.0.0.1:5/"}) == -EINVAL, "only Véu opens a login");
     call({"write", "/home/ana/nao.run", "#!native ls\n"});
     check(call({"win_open", "/home/ana/nao.run"}) == -ENOEXEC, "other native commands do not get a window");
 

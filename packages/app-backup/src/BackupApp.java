@@ -68,6 +68,12 @@ public final class BackupApp extends ShellApp {
     private final Set<String> off = new LinkedHashSet<>();                    // items left out
     private final Map<String, List<String>> parts = new LinkedHashMap<>();   // item: the paths chosen (none: all of it)
     private final Set<String> expanded = new LinkedHashSet<>();              // items whose parts show below them
+    // "Selecionar items de backup": the list, for the automatic backups (auto.selecao); the choice of "Fazer backup"
+    // waits in these two until Escolher or Voltar
+    private boolean forAuto;
+    private Runnable afterChoose;
+    private final Set<String> manualOff = new LinkedHashSet<>();
+    private final Map<String, List<String>> manualParts = new LinkedHashMap<>();
     private final Map<String, String[][]> found = new LinkedHashMap<>();     // the files an app keeps, read once
     private final Map<String, String[]> foundDetails = new LinkedHashMap<>();
     private int job;                        // the background work now: a newer one makes the older stop reading
@@ -293,6 +299,7 @@ public final class BackupApp extends ShellApp {
     // ---------------- the start ----------------
 
     private void home() {
+        if (forAuto) leaveAuto();  // left "Selecionar items de backup" some other way: nothing changes
         page.title(T.t("Shield Backup"), T.t("Conta: %s", account));
         if (mine()) keepSettings();
         Session.call(r -> {
@@ -402,13 +409,8 @@ public final class BackupApp extends ShellApp {
             box.addView(row, Ui.wide(0));
         }
         g.add(box);
-        if (autoOn()) {
-            g.add(Ui.nextRow(c, R.drawable.ic_upload, T.t("Fazer agora"), null, v -> autoNow()));
-            g.add(Ui.nextRow(c, R.drawable.ic_check, T.t("Escolher o que vai"), null, v -> {
-                if (items == null) scan(this::list);
-                else list();
-            }));
-        }
+        g.add(Ui.nextRow(c, R.drawable.ic_check, T.t("Selecionar items de backup"), null, v -> chooseForAuto(null)));
+        if (autoOn()) g.add(Ui.nextRow(c, R.drawable.ic_upload, T.t("Fazer agora"), null, v -> autoNow()));
         return g;
     }
 
@@ -424,8 +426,59 @@ public final class BackupApp extends ShellApp {
         Session.call(null, "write", dir() + "/auto.conf", "frequencia=" + freq + "\nultimo=" + last + "\n");
     }
 
-    private void saveAutoSelection() {
-        if (items != null) Session.call(null, "write", dir() + "/auto.selecao", selection());
+    /** "Selecionar items de backup": the list of "Fazer backup" with what the automatic backups take (auto.selecao). */
+    private void chooseForAuto(Runnable then) {
+        if (items == null) {
+            scan(() -> chooseForAuto(then));
+            return;
+        }
+        Session.call(r -> {
+            manualOff.clear();
+            manualOff.addAll(off);
+            manualParts.clear();
+            for (Map.Entry<String, List<String>> e : parts.entrySet()) manualParts.put(e.getKey(), new ArrayList<>(e.getValue()));
+            off.clear();
+            parts.clear();
+            off.addAll(ids());  // without auto.selecao: nothing marked
+            if (r.ok()) for (String l : r.text().split("\n")) {
+                String[] f = l.split("\t", 2);
+                if (f[0].isEmpty() || !ids().contains(f[0])) continue;
+                off.remove(f[0]);
+                if (f.length > 1 && !f[1].isEmpty()) parts.computeIfAbsent(f[0], k -> new ArrayList<>()).add(f[1]);
+            }
+            forAuto = true;
+            afterChoose = then;
+            list();
+        }, "read", dir() + "/auto.selecao");
+    }
+
+    /** Leaves "Selecionar items de backup": the choice of "Fazer backup" comes back as it was. */
+    private void leaveAuto() {
+        forAuto = false;
+        afterChoose = null;
+        off.clear();
+        off.addAll(manualOff);
+        parts.clear();
+        parts.putAll(manualParts);
+    }
+
+    /** Escolher: what is marked goes to auto.selecao. */
+    private void chooseAuto() {
+        String sel = selection();
+        if (sel.isEmpty()) {
+            shell.toast(T.t("Escolha pelo menos um item"));
+            return;
+        }
+        Runnable then = afterChoose;
+        Session.call(w -> {
+            leaveAuto();
+            page.onBack = null;
+            if (then != null) then.run();
+            else {
+                syncOpen = true;
+                home();
+            }
+        }, "write", dir() + "/auto.selecao", sel);
     }
 
     /** First a key to write down (the one every automatic backup uses), then the files that make it on. */
@@ -438,11 +491,17 @@ public final class BackupApp extends ShellApp {
             });
             return;
         }
-        if (selection().isEmpty()) {  // nothing chosen yet (everything starts unmarked): first what goes
-            shell.toast(T.t("Escolha pelo menos um item"));
-            list();
-            return;
-        }
+        Session.call(s -> {
+            if (!s.ok() || s.text().trim().isEmpty()) {  // nothing chosen for it yet: first what goes
+                shell.toast(T.t("Escolha pelo menos um item"));
+                chooseForAuto(this::turnOn);
+                return;
+            }
+            askAutoKey();
+        }, "read", dir() + "/auto.selecao");
+    }
+
+    private void askAutoKey() {
         Session.call(r -> {
             String key = r.text().trim();
             if (missing(r)) return;
@@ -454,7 +513,6 @@ public final class BackupApp extends ShellApp {
             showKey(key, k -> {
                 String d = dir();
                 Session.call(w -> Session.call(m -> {
-                    saveAutoSelection();
                     writeAuto(0);  // the first one right away: the system runs it within a minute
                     shell.toast(T.t("Sincronização automática ligada"));
                     drawHome();
@@ -466,7 +524,7 @@ public final class BackupApp extends ShellApp {
     private void turnOff() {
         String d = dir();
         auto.clear();
-        Session.call(r -> drawHome(), "run", "", "rm", "-f", "--", d + "/auto.conf", d + "/auto.chave", d + "/auto.selecao");
+        Session.call(r -> drawHome(), "run", "", "rm", "-f", "--", d + "/auto.conf", d + "/auto.chave");  // what was chosen stays for the next time
     }
 
     private void autoNow() {
@@ -572,10 +630,13 @@ public final class BackupApp extends ShellApp {
     }
 
     private void list() {
-        page.title(T.t("Fazer backup"), T.t("Conta: %s", account));
+        page.title(forAuto ? T.t("Selecionar items de backup") : T.t("Fazer backup"), T.t("Conta: %s", account));
         page.onBack = () -> {
             page.onBack = null;
-            if (autoOn()) saveAutoSelection();
+            if (forAuto) {  // Voltar without Escolher: nothing changes
+                leaveAuto();
+                syncOpen = true;
+            }
             home();
             return true;
         };
@@ -606,8 +667,9 @@ public final class BackupApp extends ShellApp {
             }
         }
         long f = files, b = bytes;
-        TextView go = Ui.button(c, T.t("Fazer backup"), Ui.SUGGESTED, v -> {
-            if (f == 0 && off.containsAll(ids())) shell.toast(T.t("Escolha pelo menos um item"));
+        TextView go = Ui.button(c, forAuto ? T.t("Escolher") : T.t("Fazer backup"), Ui.SUGGESTED, v -> {
+            if (forAuto) chooseAuto();
+            else if (f == 0 && off.containsAll(ids())) shell.toast(T.t("Escolha pelo menos um item"));
             else keyFirst();
         });
         TextView sum = Ui.text(c, T.t("Cerca de %s arquivos  ·  %s", grouped(String.valueOf(f)), Ui.size(b)), 14, Theme.dim());
@@ -1108,23 +1170,8 @@ public final class BackupApp extends ShellApp {
 
     /** A backup made or opened here opens with the key the system kept; otherwise (a reinstall, a reset, another
      * phone) the key is asked for. */
-    private void openBackup(String file) {
-        page.title(T.t("Abrindo o backup…"), null);
-        page.body(Ui.status(c, R.drawable.ic_lock, T.t("Abrindo o backup…"), T.t("Isso leva alguns segundos.")));
-        Session.call(r -> {
-            if (missing(r)) return;
-            if (r.ok()) {
-                contents(file, "", r.text());  // the key stays in the system: "" says to use the kept one
-                return;
-            }
-            if (r.status == 2) {  // no key kept for it, or the kept one does not open it
-                backups();
-                askKey(file);
-                return;
-            }
-            failed(r.text().isEmpty() ? r.error() : last(r.text())[2]);
-        }, "run", "\n", BIN, "info", file);
-    }
+    /** A backup opens only with its key: it is asked every time (nothing keeps it on this phone). */
+    private void openBackup(String file) { askKey(file); }
 
     private void askKey(String file) {
         shell.ask(T.t("Chave de segurança"), T.t("Digite a chave de 20 caracteres que apareceu quando o backup foi feito."), T.t("Chave"), "", false, T.t("Abrir"), key -> {
@@ -1159,7 +1206,8 @@ public final class BackupApp extends ShellApp {
         }
         Set<String> want = new LinkedHashSet<>();
         for (Item x : in) if (!x.id.equals("sistema")) want.add(x.id);
-        String origin = from, made = date;
+        long secs = num(date);  // "data": seconds since 1970
+        String origin = from, made = secs > 0 ? DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, T.locale()).format(new Date(secs * 1000)) : date;
         Runnable[] draw = new Runnable[1];
         draw[0] = () -> {
             page.title(T.t("O que restaurar"), T.t("Backup de %s  ·  %s", origin, made));
@@ -1179,8 +1227,19 @@ public final class BackupApp extends ShellApp {
                     shell.toast(T.t("Escolha pelo menos um item"));
                     return;
                 }
-                shell.dialog(T.t("Restaurar agora?"), T.t("Favoritos, histórico e atalhos do Véu são somados aos de agora. Os outros arquivos com o mesmo nome são substituídos pelos do backup."), null)
-                        .button(T.t("Restaurar"), Ui.SUGGESTED, () -> restore(file, key, want)).button(T.t("Cancelar"), Ui.FLAT, null);
+                // only the title, and the buttons side by side: Cancelar on the left, Restaurar on the right
+                Shell.Dialog[] d = new Shell.Dialog[1];
+                LinearLayout buttons = new LinearLayout(c);
+                TextView no = Ui.button(c, T.t("Cancelar"), Ui.FLAT, b -> d[0].close());
+                TextView yes = Ui.button(c, T.t("Restaurar"), Ui.SUGGESTED, b -> {
+                    d[0].close();
+                    restore(file, key, want);
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1), rp = new LinearLayout.LayoutParams(0, -2, 1);
+                rp.setMarginStart(Ui.dp(8));
+                buttons.addView(no, lp);
+                buttons.addView(yes, rp);
+                d[0] = shell.dialog(T.t("Restaurar agora?"), null, buttons);
             });
             page.body(Ui.page(c, g, go));
         };

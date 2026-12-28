@@ -1331,6 +1331,24 @@ public final class Shell extends FrameLayout implements Desk {
         return out;
     }
 
+    /**
+     * The login of an account in Véu, for an app (Email): a window of its own, with full JavaScript only in it and
+     * nothing kept after it. When the site goes to an address that starts with back (http://127.0.0.1:...), Véu
+     * closes and done gets that address; closed before, done gets null.
+     */
+    public void openLogin(String url, String back, java.util.function.Consumer<String> done) {
+        Entry base = entry("sxweb");
+        if (base == null) {
+            done.accept(null);
+            return;
+        }
+        Entry e = new Entry(base.id + "#login" + (++tabSerial), base.name, base.icon, base.color, s -> new ScriptApp(s, "sxweb", base.name, url, back, done), null, base.order);
+        e.pkg = base.pkg;
+        e.iconName = base.iconName;
+        e.hidden = true;
+        launch(e, null);
+    }
+
     /** A new tab: a window of its own (and a process of its own) for the same program. */
     public void openTab(String program, boolean anon) {
         Entry base = entry(program);

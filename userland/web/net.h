@@ -95,6 +95,7 @@ struct HttpOptions {
     int max_redirects = 10;
     int timeout_ms = 60000;
     bool allow_downgrade = false;  // https page redirecting to http
+    std::string stop_at;           // a redirect to an address that starts with this is not followed: error "stop", url it
     std::function<bool(long done, long total)> progress;  // false cancels
 };
 
