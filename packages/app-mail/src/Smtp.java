@@ -16,6 +16,7 @@ final class Smtp {
     private BufferedReader in;
     private OutputStream out;
     private String ehlo = "";
+    private int last;  // the code of the last answer
 
     static void send(Account a, String from, List<String> rcpt, byte[] msg) throws IOException {
         Smtp s = new Smtp();
@@ -31,8 +32,21 @@ final class Smtp {
                 s.streams();
                 s.hello();
             }
-            String user = a.user(), pass = a.password();
-            if (!pass.isEmpty()) {
+            String user = a.user(), pass = a.oauth.isEmpty() ? a.password() : "";
+            if (!a.oauth.isEmpty()) {  // Outlook, Gmail: the access token of the provider
+                s.write("AUTH XOAUTH2 " + b64(OAuth.xoauth2(user, OAuth.access(a))) + "\r\n");
+                String r = s.read(235, 334);
+                if (s.last == 334) {  // refused: the reason comes in a challenge, answered with an empty line
+                    s.write("\r\n");
+                    try {
+                        s.read(235);
+                    } catch (IOException ignored) {
+                        // the refusal itself
+                    }
+                    OAuth.drop(a);
+                    throw new Imap.Auth(r.trim());
+                }
+            } else if (!pass.isEmpty()) {
                 try {
                     if (s.ehlo.matches("(?s).*AUTH[ =][^\\n]*PLAIN.*")) {
                         s.cmd("AUTH PLAIN " + b64("\0" + user + "\0" + pass), 235);
@@ -114,6 +128,7 @@ final class Smtp {
             all.append(l.length() > 4 ? l.substring(4) : "").append('\n');
             code = l.length() >= 3 ? (int) Imap.num(l.substring(0, 3)) : 0;
         } while (l.length() > 3 && l.charAt(3) == '-');
+        last = code;
         for (int o : ok) if (o == code) return all.toString();
         throw new IOException(l);
     }

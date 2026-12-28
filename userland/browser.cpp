@@ -265,6 +265,10 @@ public:
     bool block_tabs = true, show_defaults = true;
     bool tapping = false;  // a tap of the person is being handled: only then may a page open a tab
     std::function<void(const std::string &)> on_new_tab;  // a tab the page asked for and the person allowed
+    // the login window of Email (--login): the address that starts with login_back is not opened, it goes to on_login
+    std::string login_back;
+    std::function<void(const std::string &)> on_login;
+    bool forgets() const { return anon || !login_back.empty(); }  // nothing of the sites is kept after the tab
     int tab_notice_token = -1;  // the page whose blocked tab was already told
     std::set<std::string> block_allowed;
     Blocklist mine;
@@ -436,6 +440,7 @@ public:
         }
         HttpOptions o;
         o.limit = top ? MAX_PAGE : MAX_IMAGE;
+        if (top) o.stop_at = login_back;
         if (top) load_pct = std::max(load_pct, 5);
         if (progress) progress(u::fmt(u::tr("Conectando a %s..."), u.host.c_str()));
         o.progress = [this, top](long done, long total) {
@@ -469,6 +474,10 @@ public:
     // ----- loading a page -----
     // returns false when it ended on an error page; fallback: an http address tried first as https
     bool load(std::string address, const std::string &method = "GET", const std::string &body = "", bool record = true, bool plain_ok = false) {
+        if (!login_back.empty() && address.compare(0, login_back.size(), login_back) == 0) {  // the login is done
+            if (on_login) on_login(address);
+            return true;
+        }
         if (!page.url.empty() && record) {
             back_list.push_back(page.url);
             if (back_list.size() > 100) back_list.erase(back_list.begin());
@@ -520,6 +529,10 @@ public:
     }
 
     bool finish(Page &next, const Url &u, Response &r) {
+        if (r.error == "stop") {  // a redirect to the way back of the login
+            if (on_login) on_login(r.url.str());
+            return true;
+        }
         if (!r.error.empty()) return fail(next, u.str(), error_message(r, u));
         next.u = r.url;
         next.url = r.url.str();
@@ -1138,7 +1151,7 @@ public:
         if (it != local_storage.end()) return it->second;
         auto &mine = local_storage[site];
         std::string data;
-        if (!anon && store && store->on && u::read_file(local_file(site), data) >= 0)
+        if (!forgets() && store && store->on && u::read_file(local_file(site), data) >= 0)
             for (auto &ln : u::split(data, '\n')) {
                 size_t tab = ln.find('\t');
                 if (tab != std::string::npos) mine[unescape_field(ln.substr(0, tab))] = unescape_field(ln.substr(tab + 1));
@@ -1151,7 +1164,7 @@ public:
         if (local_dirty.empty()) return;
         std::set<std::string> sites;
         sites.swap(local_dirty);
-        if (anon || !store || !store->on) return;
+        if (forgets() || !store || !store->on) return;
         u::mkdir_p(store->dir + "/armazenamento", 0700);
         for (auto &site : sites) {
             std::string data;
@@ -3211,7 +3224,7 @@ struct Window {
         std::vector<Tab> out;
         for (auto &l : u::split(appwin::list(win), '\n')) {
             auto f = u::split(l, '\t', false);
-            if (f.size() < 3 || f[0].empty()) continue;
+            if (f.size() < 3 || f[0].empty() || (f[1] == "login" && atoll(f[0].c_str()) != win)) continue;  // the login of Email is no tab
             out.push_back({atoll(f[0].c_str()), f[1] == "anon", f[2]});
         }
         if (out.empty()) out.push_back({win, b.anon, ""});  // a window of its own (Terminal tests): only this one
@@ -3370,7 +3383,8 @@ struct Window {
         std::string js = js_mode();
         b.all_js = !js.empty();
         b.js_restricted = js == "restrito";
-        b.cookies.enabled = flag("cookies", true);
+        b.cookies.enabled = flag("cookies", true) || !b.login_back.empty();
+        if (!b.login_back.empty()) b.all_js = true, b.js_restricted = false;  // the login: full JavaScript in this window only
         b.net.doh = flag("dns_seguro", true);
         b.https_only = flag("somente_https");
         std::string dir = setting("pasta_download");
@@ -4059,9 +4073,23 @@ struct Window {
         return true;
     }
 
+    bool login_done = false;
+
     int run(const std::string &start) {
         // the window measures its fonts and its width first; the home page does not need the network
-        if (!b.anon) b.on_visit = [this](const Page &p) { visited(p); };
+        if (!b.anon && b.login_back.empty()) b.on_visit = [this](const Page &p) { visited(p); };
+        if (!b.login_back.empty()) {
+            // the login of Email: the address of the way back goes to a file only this account reads, and the window closes
+            b.on_login = [this](const std::string &to) {
+                if (login_done) return;
+                login_done = true;
+                std::string dir = u::home() + "/.cache";
+                u::mkdir_p(dir, 0700);
+                u::write_file(dir + "/veu-login-" + std::to_string((long long)win), to + "\n", false, 0600);
+                actions.push_back("close " + std::to_string((long long)win));
+            };
+            b.notice = u::tr("JavaScript ligado só para entrar na conta");
+        }
         // a tab a page opened (Bloquear anúncios que abrem outra aba off): the new window takes the address from
         // "aba-pendente"; anonymous tabs write nothing, so their page opens in the same tab
         b.on_new_tab = [this](const std::string &to) {
@@ -4091,6 +4119,7 @@ struct Window {
         }
         address = first == HOME ? "" : first;
         b.load(HOME);
+        if (!b.login_back.empty()) post();  // the login says JavaScript is on before the page of the provider loads
         if (first != HOME) navigate(first);
         post();
         for (;;) {
@@ -4643,6 +4672,7 @@ int cmd_sxweb(int argc, char **argv) {
             std::string start = HOME;
             for (int i = 2; i < argc; i++) {
                 if (strcmp(argv[i], "--anon") == 0) w.b.anon = true;
+                else if (strcmp(argv[i], "--login") == 0 && i + 1 < argc) w.b.login_back = argv[++i];
                 else start = argv[i];
             }
             w.store.open();  // anonymous tabs still use the shortcuts and favorites; they only skip the history

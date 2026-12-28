@@ -82,8 +82,39 @@ final class Imap implements Closeable {
         }
     }
 
+    /** Login with an access token of the provider (Outlook, Gmail): AUTHENTICATE XOAUTH2. */
+    void loginOAuth(String user, String token) throws IOException {
+        List<Object> r = command("CAPABILITY");
+        if (caps.isEmpty()) caps.addAll(capsFrom(r));
+        String b = Base64.getEncoder().encodeToString(OAuth.xoauth2(user, token).getBytes(StandardCharsets.UTF_8));
+        String t = "A" + (++tag);
+        if (caps.contains("SASL-IR")) write(t + " AUTHENTICATE XOAUTH2 " + b + "\r\n");
+        else {
+            write(t + " AUTHENTICATE XOAUTH2\r\n");
+            String l = line();
+            if (!l.startsWith("+")) throw new Auth(l);
+            write(b + "\r\n");
+        }
+        while (true) {
+            String l = line();
+            if (l.startsWith("+")) {  // refused: the reason comes in a challenge, answered with an empty line
+                write("\r\n");
+                continue;
+            }
+            if (!l.startsWith(t + " ")) continue;
+            if (!l.substring(t.length() + 1).toUpperCase(Locale.ROOT).startsWith("OK")) throw new Auth(l);
+            if (l.contains("[CAPABILITY ")) {
+                caps.clear();
+                String cs = l.substring(l.indexOf("[CAPABILITY ") + 12);
+                cs = cs.substring(0, Math.max(0, cs.indexOf(']')));
+                for (String w : cs.split(" ")) caps.add(w.toUpperCase(Locale.ROOT));
+            }
+            return;
+        }
+    }
+
     /** Wrong user or password, apart from network problems. */
-    static final class Auth extends IOException {
+    static class Auth extends IOException {
         Auth(String m) { super(m); }
     }
 

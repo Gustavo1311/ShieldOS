@@ -120,8 +120,23 @@ final class ScriptApp extends ShellApp {
         this.anon = anon;
     }
 
+    // the login window of Véu for another app: opens url, and the address that starts with back is handed to done
+    private String loginUrl, loginBack;
+    private java.util.function.Consumer<String> loginDone;
+
+    ScriptApp(Shell s, String program, String name, String url, String back, java.util.function.Consumer<String> done) {
+        this(s, program, name, false);
+        loginUrl = url;
+        loginBack = back;
+        loginDone = done;
+        login = true;
+    }
+
+    private boolean login;
+    private static String loginJs() { return T.t("JavaScript ligado só para entrar na conta"); }  // in the language of now
+
     /** A window of the program, of that kind (normal or anonymous): the tab manager lists them. */
-    boolean isTab(String program, boolean anon) { return this.program.equals(program) && this.anon == anon; }
+    boolean isTab(String program, boolean anon) { return !login && this.program.equals(program) && this.anon == anon; }
 
     @Override
     protected boolean splits() { return false; }
@@ -231,6 +246,13 @@ final class ScriptApp extends ShellApp {
         LinearLayout all = Ui.column(c);
         all.addView(head.box, new LinearLayout.LayoutParams(-1, -2));
         all.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (login) {  // at the bottom while the login is open: JavaScript is on only here
+            TextView note = Ui.text(c, loginJs(), 14, 0xFFFFFFFF);
+            note.setGravity(Gravity.CENTER);
+            note.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(10));
+            note.setBackgroundColor(0xF02E2E32);
+            all.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        }
         all.addView(foot.box, new LinearLayout.LayoutParams(-1, -2));
         push(page.body(all));
         if (shown != null) paint(shown, false);
@@ -251,7 +273,8 @@ final class ScriptApp extends ShellApp {
                 ui();
                 new Thread(this::listen, "window").start();
             }
-        }, anon ? new Object[] {"win_open", program, "anon"} : new Object[] {"win_open", program});
+        }, loginDone != null ? new Object[] {"win_open", program, "login", loginUrl, loginBack}
+                : anon ? new Object[] {"win_open", program, "anon"} : new Object[] {"win_open", program});
     }
 
     private void listen() {
@@ -325,7 +348,7 @@ final class ScriptApp extends ShellApp {
         page.title(f[2], null);
         caption = f[2];
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
-        if (fresh && !f[4].isEmpty()) unskinned(() -> shell.toast(f[4]));
+        if (fresh && !f[4].isEmpty() && !(login && f[4].equals(loginJs()))) unskinned(() -> shell.toast(f[4]));
         Item now = new Item("root");
         List<Item> open = new ArrayList<>();
         open.add(now);
@@ -1573,6 +1596,10 @@ final class ScriptApp extends ShellApp {
 
     @Override
     public boolean back() {
+        if (loginDone != null) {  // Voltar leaves the login: the window closes and the app that asked hears it
+            shell.close(this);
+            return true;
+        }
         if (shown == null || failed || shown[3].equals("1")) return false;
         shell.hideKeyboard();
         send("back", "", "");
@@ -1876,12 +1903,27 @@ final class ScriptApp extends ShellApp {
     }
 
     @Override
-    public void paused() { send("pause", "", ""); }
+    public void paused() {
+        send("pause", "", "");
+        if (loginDone != null && !closed) page.root.post(() -> {  // the login is not left open behind the others
+            if (!closed) shell.close(this);
+        });
+    }
 
     @Override
     public void closed() {
         closed = true;
         unskinned(() -> shell.pin(this, null, null, -1));
         if (win != 0) Session.call(null, "win_close", win);
+        if (loginDone != null) {
+            java.util.function.Consumer<String> done = loginDone;
+            loginDone = null;
+            String file = shell.home() + "/.cache/veu-login-" + win;
+            if (win == 0) done.accept(null);
+            else Session.call(r -> Session.call(x -> {
+                String to = r.ok() ? r.text().trim() : "";
+                done.accept(to.startsWith(loginBack) ? to : null);
+            }, "run", "", "rm", "-f", "--", file), "read", file);
+        }
     }
 }
