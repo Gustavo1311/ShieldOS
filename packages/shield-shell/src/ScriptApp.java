@@ -246,6 +246,13 @@ final class ScriptApp extends ShellApp {
         LinearLayout all = Ui.column(c);
         all.addView(head.box, new LinearLayout.LayoutParams(-1, -2));
         all.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (login) {  // at the bottom while the login is open: JavaScript is on only here
+            TextView note = Ui.text(c, loginJs(), 14, 0xFFFFFFFF);
+            note.setGravity(Gravity.CENTER);
+            note.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(10));
+            note.setBackgroundColor(0xF02E2E32);
+            all.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        }
         all.addView(foot.box, new LinearLayout.LayoutParams(-1, -2));
         push(page.body(all));
         if (shown != null) paint(shown, false);
@@ -263,8 +270,6 @@ final class ScriptApp extends ShellApp {
             win = Long.parseLong(r.text());
             if (closed) Session.call(null, "win_close", win);
             else {
-                // said here, as the window opens: the first frame of Véu, which says it too, is often past by now
-                if (login) shell.toast(loginJs());
                 ui();
                 new Thread(this::listen, "window").start();
             }

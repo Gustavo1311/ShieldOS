@@ -977,7 +977,7 @@ public final class MailApp extends ShellApp {
         shell.openLogin(o.url(back), back, to -> {
             shell.toast(T.t("JavaScript do Véu desligado de novo"));
             if (to == null) {
-                shell.dialog(T.t("Login cancelado"), T.t("Se o Google não deixou entrar pelo Véu, use uma senha de app."), null)
+                shell.dialog(T.t("Login cancelado"), T.t("JavaScript do Véu desligado de novo") + ". " + T.t("Se o Google não deixou entrar pelo Véu, use uma senha de app."), null)
                         .button(T.t("Usar senha de app"), Ui.SUGGESTED, () -> accountForm(null, pr)).button(T.t("Fechar"), Ui.FLAT, null);
                 return;
             }
