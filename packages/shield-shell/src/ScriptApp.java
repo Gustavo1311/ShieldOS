@@ -133,6 +133,7 @@ final class ScriptApp extends ShellApp {
     }
 
     private boolean login;
+    private static String loginJs() { return T.t("JavaScript ligado só para entrar na conta"); }  // in the language of now
 
     /** A window of the program, of that kind (normal or anonymous): the tab manager lists them. */
     boolean isTab(String program, boolean anon) { return !login && this.program.equals(program) && this.anon == anon; }
@@ -262,6 +263,8 @@ final class ScriptApp extends ShellApp {
             win = Long.parseLong(r.text());
             if (closed) Session.call(null, "win_close", win);
             else {
+                // said here, as the window opens: the first frame of Véu, which says it too, is often past by now
+                if (login) shell.toast(loginJs());
                 ui();
                 new Thread(this::listen, "window").start();
             }
@@ -340,7 +343,7 @@ final class ScriptApp extends ShellApp {
         page.title(f[2], null);
         caption = f[2];
         page.back.setVisibility(f[3].equals("1") ? View.GONE : View.VISIBLE);
-        if (fresh && !f[4].isEmpty()) unskinned(() -> shell.toast(f[4]));
+        if (fresh && !f[4].isEmpty() && !(login && f[4].equals(loginJs()))) unskinned(() -> shell.toast(f[4]));
         Item now = new Item("root");
         List<Item> open = new ArrayList<>();
         open.add(now);
