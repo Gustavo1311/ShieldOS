@@ -4119,6 +4119,7 @@ struct Window {
         }
         address = first == HOME ? "" : first;
         b.load(HOME);
+        if (!b.login_back.empty()) post();  // the login says JavaScript is on before the page of the provider loads
         if (first != HOME) navigate(first);
         post();
         for (;;) {
