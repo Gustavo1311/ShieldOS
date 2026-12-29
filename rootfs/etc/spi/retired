@@ -1,0 +1,3 @@
+# packages that left the system: spi preinstall removes them where they are still installed
+# app-video: videos play in the Gallery
+app-video

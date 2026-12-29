@@ -1118,10 +1118,23 @@ static int run_spi(int argc, char **argv) {
             if (!u::trim(was).empty()) history("system", "Shield OS", "build-" + u::trim(was), "build-" + std::to_string(build));
             u::write_file(BUILT, std::to_string(build) + "\n", false, 0644);
         }
+        int st = 0, n = 0;
+        // packages that left the system (the Video app: videos play in the Gallery) go away from where they are
+        std::string gone;
+        u::read_file("/etc/spi/retired", gone);
+        for (auto &line : u::split(gone, '\n')) {
+            std::string name = u::trim(line);
+            if (name.empty() || name[0] == '#' || !spi::valid_pkg_name(name) || !installed(name) || required(name)) continue;
+            if (do_remove(name, true, false) == 0) {
+                u::out("spi: %s saiu do sistema e foi removido\n", name.c_str());
+                n++;
+            } else {
+                st = 1;
+            }
+        }
         u::read_file("/etc/spi/preinstall", list);
         u::read_file(OFFERED, data);
         auto offered = u::split_ws(data);
-        int st = 0, n = 0;
         for (auto &line : u::split(list, '\n')) {
             std::string name = u::trim(line);
             if (name.empty() || name[0] == '#') continue;

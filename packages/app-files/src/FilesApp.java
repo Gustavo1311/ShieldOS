@@ -779,8 +779,7 @@ public final class FilesApp extends ShellApp {
     private void openFile(String p, String n) {
         String e = ext(n);
         if (n.endsWith(".spi")) shell.launch("installer", p);
-        else if (Media.kind(e) == Media.PHOTO) shell.launch("gallery", p);
-        else if (Media.kind(e) == Media.VIDEO) shell.launch("video", p);
+        else if (Media.kind(e) == Media.PHOTO || Media.kind(e) == Media.VIDEO) shell.launch("gallery", p);  // videos play in the Gallery
         else if (Media.kind(e) == Media.AUDIO) shell.launch("music", p);
         else if (n.endsWith(".sbk") && child(n).equals(p)) {  // a backup of Shield Backup: opened there, not as text; here, copy or compress it
             List<String> one = new ArrayList<>(Arrays.asList(n));

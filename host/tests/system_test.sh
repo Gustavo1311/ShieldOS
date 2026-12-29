@@ -52,8 +52,8 @@ cofre-teste-1
 echo "R:vault=$(cat ~/Vault/a.txt)"
 vault lock
 mkdir -p ~/Midia/Album; echo foto-um > ~/Midia/Album/f1.jpg; echo doc-secreto > ~/doc.txt
-mkdir -p ~/.cache /data/System/teste/shield-ui /data/System/teste/system-update; echo registro > ~/.cache/x.log; echo interno > /data/System/teste/shield-ui/a.conf; echo interno > /data/System/teste/system-update/b.conf
-backup scan teste > ~/sc.txt; echo "R:scanskip=$(grep -c shield-ui ~/sc.txt)$(grep -c system-update ~/sc.txt) $(grep -c "$(echo -e '^item\tarquivos')" ~/sc.txt)"
+mkdir -p ~/.cache /data/System/teste/shield-ui /data/System/teste/system-update; echo registro > ~/.cache/x.log; echo interno > /data/System/teste/shield-ui/a.conf; echo interno > /data/System/teste/system-update/b.conf; mkdir -p /data/System/teste/app-gallery; echo "7000	x.mp4" > /data/System/teste/app-gallery/posicoes
+backup scan teste > ~/sc.txt; echo "R:scanskip=$(grep -c shield-ui ~/sc.txt)$(grep -c system-update ~/sc.txt)$(grep -c app-gallery ~/sc.txt) $(grep -c "$(echo -e '^item\tarquivos')" ~/sc.txt)"
 backup key > ~/k.txt; cat ~/k.txt | backup conferir; echo "R:keyform=$?"; echo abcdefghijkmnpqrstuv | backup conferir; echo "R:nosymbols=$?"; echo 'abcdefghijkmnpq!#*+=' | backup conferir; echo "R:nodigits=$?"
 echo galeria > ~/sel.txt; echo arquivos >> ~/sel.txt
 cat ~/k.txt ~/sel.txt | backup create teste ~/Backup/t.sbk | grep -c "^ok"
@@ -214,6 +214,10 @@ teste
 segredo1
 spi info hello-shield > /dev/null; echo "R:gone=$?"
 echo "R:calc=$(spi info app-calculator | grep 1.0.9)"
+echo "R:videoretired=$(grep -c '^app-video$' /etc/spi/retired) $(grep -c '^app-video$' /etc/spi/preinstall)"
+sudo sh -c 'echo app-calculator >> /etc/spi/retired; spi preinstall; spi preinstall'
+segredo1
+spi info app-calculator > /dev/null; echo "R:retired=$?"
 exit
 IN
 run "$WORK/boot1.txt" > "$WORK/out1.txt"
@@ -268,7 +272,7 @@ expect out2.txt "R:vault=dado-secreto" "vault encrypts and decrypts"
 expect out2.txt "R:keyform=0" "backup key: 20 letters, digits and symbols, nothing that looks alike"
 expect out2.txt "R:nosymbols=1" "a key without symbols is not one of them"
 expect out2.txt "R:info=1" "backup info lists what the backup holds"
-expect out2.txt "R:scanskip=00 1" "the data of the system itself (shield-ui, system-update) is not offered in a backup"
+expect out2.txt "R:scanskip=000 1" "the data of the system itself (shield-ui, system-update) and where videos stopped (app-gallery) are not offered in a backup"
 expect out2.txt "R:cache=0 R:progname=[1-9][0-9]* R:checking=[1-9][0-9]*" "~/.cache stays out; while restoring, the item and the file coming back are said"
 expect out2.txt "R:nokeys=0" "no key is kept on this phone after a backup"
 expect out2.txt "R:emptykey=2 0" "without the key typed, the backup does not open"
@@ -389,6 +393,8 @@ expect out2.txt "cat: /nada: arquivo ou diretorio inexistente" "commands in Port
 expect out2.txt "OUTGOING FIREWALL" "manual in English"
 expect out3.txt "R:gone=1" "removed package does not come back on the next boot"
 expect out3.txt "R:calc=.*1.0.9" "base package is updated"
+expect out3.txt "R:videoretired=1 0" "the Video app left the system: it is in /etc/spi/retired, not in preinstall"
+expect out3.txt "R:retired=1" "spi preinstall removes an installed package that left the system, and it does not come back"
 # the drive really has what was written: GPT with both headers and their checksums, FAT32 in the first partition
 python3 - "$WORK/data/private/usb-sda.img" <<'PY' && echo "ok     the pen drive image has a valid GPT and FAT32" || { echo "FAILED the pen drive image has a valid GPT and FAT32"; fail=1; }
 import struct, sys, zlib

@@ -46,7 +46,9 @@ const char PENDING[] = "/var/lib/shield-backup/pendente";
 // other accounts of the phone (name, administrator or not, password)
 const char *const ACCOUNT_PARTS[] = {"conta", "contas"};
 // data folders of the system itself, not of an app of the person: never in a backup (nor put back from an old one)
-const char *const NOT_IN_BACKUP[] = {"app-backup", "system-update", "shield-ui"};
+// app-gallery: only where each video stopped; the photos and videos go in the item "galeria" (~/Midia), and a
+// second "Galeria" in the list would be confusing. app-video: the app left the system (videos play in the Gallery)
+const char *const NOT_IN_BACKUP[] = {"app-backup", "system-update", "shield-ui", "app-gallery", "app-video"};
 // in the home folder, what is not of the person: Shield Backup's own logs, thumbnails
 const char *const HOME_SKIP[] = {"Midia", "Backup", "Vault", ".vault", ".cache"};
 // Véu: lists that are added to what is there when put back (nothing of the phone is lost)

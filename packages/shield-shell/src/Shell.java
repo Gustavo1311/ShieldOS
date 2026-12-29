@@ -932,7 +932,9 @@ public final class Shell extends FrameLayout implements Desk {
             moves.add(new String[] {h + "/.config/calendario/eventos.tsv", dataPath("shield-calendar") + "/eventos.tsv", dataPath("shield-calendar")});
             moves.add(new String[] {h + "/.config/dock", dataPath("shield-ui") + "/dock", dataPath("shield-ui")});
             moves.add(new String[] {h + "/.config/home", dataPath("shield-ui") + "/home", dataPath("shield-ui")});
-            moves.add(new String[] {h + "/.config/video", dataPath("app-video") + "/posicoes", dataPath("app-video")});
+            // the videos play in the Gallery: where each one stopped goes with them (the Video app no longer exists)
+            moves.add(new String[] {h + "/.config/video", dataPath("app-gallery") + "/posicoes", dataPath("app-gallery")});
+            moves.add(new String[] {"/data/System/" + user + "/app-video/posicoes", dataPath("app-gallery") + "/posicoes", dataPath("app-gallery")});
             for (String[] m : moves) {
                 if (!Session.now("exists", m[0]).ok() || Session.now("exists", m[1]).ok()) continue;
                 Session.now("run", "", "mkdir", "-p", "--", m[2] != null ? m[2] : m[1].substring(0, m[1].lastIndexOf('/')));
@@ -940,6 +942,7 @@ public final class Shell extends FrameLayout implements Desk {
             }
             Session.now("run", "", "rmdir", "--", h + "/.appdata");
             Session.now("run", "", "rmdir", "--", h + "/.config/calendario");
+            Session.now("run", "", "rmdir", "--", "/data/System/" + user + "/app-video");  // the Video app left the system
             Media.ui(then);
         });
     }
