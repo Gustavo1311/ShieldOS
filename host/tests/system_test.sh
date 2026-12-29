@@ -215,8 +215,9 @@ segredo1
 spi info hello-shield > /dev/null; echo "R:gone=$?"
 echo "R:calc=$(spi info app-calculator | grep 1.0.9)"
 echo "R:videoretired=$(grep -c '^app-video$' /etc/spi/retired) $(grep -c '^app-video$' /etc/spi/preinstall)"
-sudo sh -c 'echo app-calculator >> /etc/spi/retired; spi preinstall; spi preinstall'
+sudo sh -c 'echo x > /usr/share/applications/video.app; sh /usr/lib/shield-base/postinstall; echo app-calculator >> /etc/spi/retired; spi preinstall; spi preinstall'
 segredo1
+ls /usr/share/applications/video.app > /dev/null 2>&1; echo "R:videoapp=$?"
 spi info app-calculator > /dev/null; echo "R:retired=$?"
 exit
 IN
@@ -394,6 +395,7 @@ expect out2.txt "OUTGOING FIREWALL" "manual in English"
 expect out3.txt "R:gone=1" "removed package does not come back on the next boot"
 expect out3.txt "R:calc=.*1.0.9" "base package is updated"
 expect out3.txt "R:videoretired=1 0" "the Video app left the system: it is in /etc/spi/retired, not in preinstall"
+expect out3.txt "R:videoapp=1" "the script of shield-base takes the shortcut of the Video app out of the menu (the old spi runs it)"
 expect out3.txt "R:retired=1" "spi preinstall removes an installed package that left the system, and it does not come back"
 # the drive really has what was written: GPT with both headers and their checksums, FAT32 in the first partition
 python3 - "$WORK/data/private/usb-sda.img" <<'PY' && echo "ok     the pen drive image has a valid GPT and FAT32" || { echo "FAILED the pen drive image has a valid GPT and FAT32"; fail=1; }
