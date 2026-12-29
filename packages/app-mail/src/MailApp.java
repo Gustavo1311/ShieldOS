@@ -430,8 +430,7 @@ public final class MailApp extends ShellApp {
                 String n = a.name.toLowerCase(Locale.ROOT);
                 int kind = Media.kind(n);
                 if (n.endsWith(".spi")) shell.launch("installer", p);
-                else if (kind == Media.PHOTO) shell.launch("gallery", p);
-                else if (kind == Media.VIDEO) shell.launch("video", p);
+                else if (kind == Media.PHOTO || kind == Media.VIDEO) shell.launch("gallery", p);  // videos play in the Gallery
                 else if (kind == Media.AUDIO) shell.launch("music", p);
                 else if (a.type.startsWith("text/") || n.matches(".*\\.(txt|md|csv|log|json|xml|html?|sh|py|c|cpp|java)$")) shell.launch("editor", p);
                 else shell.dialog(T.t("Nenhum aplicativo abre este arquivo"), T.t("Salve em Download para usar em outro lugar."), null)

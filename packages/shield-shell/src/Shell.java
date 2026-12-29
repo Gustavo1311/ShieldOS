@@ -196,12 +196,16 @@ public final class Shell extends FrameLayout implements Desk {
         // redone here because the language may have changed
         bar.setContentDescription(T.t("Barra superior"));
         handle.setContentDescription(T.t("Visão geral"));
-        loadBase(() -> Session.call(apps -> Session.call(cmds -> Session.call(need -> Session.call(pre -> Session.call(mode -> {
+        loadBase(() -> Session.call(apps -> Session.call(cmds -> Session.call(need -> Session.call(pre -> Session.call(mode -> Session.call(gone -> {
             required.clear();
             for (String l : need.text().split("\n")) if (!l.trim().isEmpty() && !l.trim().startsWith("#")) required.add(l.trim());
             shipped.clear();
             shipped.addAll(required);
             for (String l : pre.text().split("\n")) if (!l.trim().isEmpty() && !l.trim().startsWith("#")) shipped.add(l.trim());
+            // packages that left the system (the Video app): spi preinstall removes them at boot, but the first start
+            // after an update still runs the spi of the kernel that was installed, which does not know the list
+            java.util.Set<String> retired = new java.util.HashSet<>();
+            if (gone.ok()) for (String l : gone.text().split("\n")) if (!l.trim().isEmpty() && !l.trim().startsWith("#")) retired.add(l.trim());
             boolean wasSafe = safeMode;
             safeMode = mode.ok() && mode.text().trim().equals("seguranca");
             if (safeMode && !wasSafe) pinSystem(T.t("Modo de segurança: só o que veio com o sistema. Reinicie para sair."));
@@ -224,6 +228,7 @@ public final class Shell extends FrameLayout implements Desk {
                 a.hidden = "yes".equals(d.get("hidden")) || (a.module != null && !"no".equals(d.get("hidden")));
                 a.opens = d.containsKey("class") || a.make != null;
                 if (safeMode && !shipped.contains(a.pkg)) continue;  // installed by the person: not in safe mode
+                if (retired.contains(a.pkg)) continue;  // left the system: goes away at the next start
                 entries.add(a);
             }
             for (String[] x : cmds.rows(3)) {
@@ -236,7 +241,7 @@ public final class Shell extends FrameLayout implements Desk {
             entries.sort((p, q) -> p.order != q.order ? p.order - q.order : p.name.compareToIgnoreCase(q.name));
             desk.rebuild();
             if (then != null) then.run();
-        }, "read", "/boot/modo"), "read", "/etc/spi/preinstall"), "read", "/etc/spi/required"), "commands"), "apps"));
+        }, "read", "/etc/spi/retired"), "read", "/boot/modo"), "read", "/etc/spi/preinstall"), "read", "/etc/spi/required"), "commands"), "apps"));
     }
 
     /** Opens a program that is still being made ("shield-tools run"), replacing its previous window. */
@@ -932,7 +937,9 @@ public final class Shell extends FrameLayout implements Desk {
             moves.add(new String[] {h + "/.config/calendario/eventos.tsv", dataPath("shield-calendar") + "/eventos.tsv", dataPath("shield-calendar")});
             moves.add(new String[] {h + "/.config/dock", dataPath("shield-ui") + "/dock", dataPath("shield-ui")});
             moves.add(new String[] {h + "/.config/home", dataPath("shield-ui") + "/home", dataPath("shield-ui")});
-            moves.add(new String[] {h + "/.config/video", dataPath("app-video") + "/posicoes", dataPath("app-video")});
+            // the videos play in the Gallery: where each one stopped goes with them (the Video app no longer exists)
+            moves.add(new String[] {h + "/.config/video", dataPath("app-gallery") + "/posicoes", dataPath("app-gallery")});
+            moves.add(new String[] {"/data/System/" + user + "/app-video/posicoes", dataPath("app-gallery") + "/posicoes", dataPath("app-gallery")});
             for (String[] m : moves) {
                 if (!Session.now("exists", m[0]).ok() || Session.now("exists", m[1]).ok()) continue;
                 Session.now("run", "", "mkdir", "-p", "--", m[2] != null ? m[2] : m[1].substring(0, m[1].lastIndexOf('/')));
@@ -940,6 +947,7 @@ public final class Shell extends FrameLayout implements Desk {
             }
             Session.now("run", "", "rmdir", "--", h + "/.appdata");
             Session.now("run", "", "rmdir", "--", h + "/.config/calendario");
+            Session.now("run", "", "rmdir", "--", "/data/System/" + user + "/app-video");  // the Video app left the system
             Media.ui(then);
         });
     }

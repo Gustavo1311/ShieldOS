@@ -2,14 +2,22 @@ package com.shield.app.ui.apps;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.content.Context;
 import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.media.ExifInterface;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
 import android.system.OsConstants;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -17,6 +25,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.shield.app.R;
@@ -29,6 +38,7 @@ import com.shield.app.ui.Trash;
 import com.shield.app.ui.Theme;
 import com.shield.app.ui.Ui;
 
+import java.io.IOException;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -40,7 +50,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Photos and videos of Shield OS. Each album is a folder inside Midia. */
+/** Photos and videos of Shield OS. Each album is a folder inside Midia. Videos play here too. */
 public final class GalleryApp extends ShellApp {
     static final class Item {
         final String path, name;
@@ -89,6 +99,7 @@ public final class GalleryApp extends ShellApp {
         root.action(R.drawable.ic_download, T.t("Importar do Android"), v -> bring(base()));
         root.action(R.drawable.ic_trash, T.t("Lixeira"), v -> Trash.open(this, this::refresh, Media.PHOTO, Media.VIDEO));
         root.onBack = this::unpick;
+        player.reset();
         albumPage = viewer = null;
         album = null;
         grid = null;
@@ -99,9 +110,16 @@ public final class GalleryApp extends ShellApp {
 
     @Override
     public void resumed() {
-        if (viewer != null) shell.fullscreen(true, false);
+        if (player.on()) player.controls(true);
+        else if (viewer != null) shell.fullscreen(true, false);
         refresh();
     }
+
+    @Override
+    public void paused() { player.paused(); }
+
+    @Override
+    public void closed() { player.release(); }
 
     private boolean unpick() {
         if (asked != null && selecting) {  // first out of choosing several, back to what was chosen before
@@ -503,6 +521,7 @@ public final class GalleryApp extends ShellApp {
                 for (int i = 0; i < near.size(); i++) if (near.get(i).path.equals(p)) {
                     view(near, i);
                     external = true;
+                    if (near.get(i).kind == Media.VIDEO) player.play(p);  // a video from another app starts playing
                     return;
                 }
                 shell.toast(T.t("Não encontrado"));
@@ -522,7 +541,7 @@ public final class GalleryApp extends ShellApp {
             bottom.setVisibility(v);
         });
         f.addView(photo, new FrameLayout.LayoutParams(-1, -1));
-        play = Ui.iconButton(c, R.drawable.ic_play, T.t("Reproduzir"), Color.WHITE, v -> shell.launch("video", roll.get(at).path));
+        play = Ui.iconButton(c, R.drawable.ic_play, T.t("Reproduzir"), Color.WHITE, v -> player.play(roll.get(at).path));
         play.setBackground(Ui.round(0x99000000, 40));
         play.setPadding(Theme.dp(20), Theme.dp(20), Theme.dp(20), Theme.dp(20));
         f.addView(play, new FrameLayout.LayoutParams(Theme.dp(80), Theme.dp(80), Gravity.CENTER));
@@ -564,6 +583,7 @@ public final class GalleryApp extends ShellApp {
     private static List<String> one(Item x) { return new ArrayList<>(java.util.Collections.singletonList(x.path)); }
 
     private void closeViewer() {
+        if (player.on()) player.close();
         viewer = null;
         external = false;
         photo.set(null);
@@ -860,5 +880,365 @@ public final class GalleryApp extends ShellApp {
         root.title(T.t("Galeria"), null);
         show();
         shell.returnFrom(this);
+    }
+
+    // ---------------- video ----------------
+
+    private final Player player = new Player();
+
+    /** Plays a video on its own page, over the photo: Back goes back to it. It continues where it stopped. */
+    private final class Player {
+        private final float[] speeds = {0.5f, 1, 1.25f, 1.5f, 2};
+        private final AudioManager audio = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        private final AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+                .setOnAudioFocusChangeListener(f -> {
+                    if (f == AudioManager.AUDIOFOCUS_LOSS || f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pause();
+                }).build();
+        private Page screen;
+        private MediaPlayer media;
+        private Surface surface;
+        private TextureView picture;
+        private String path;
+        private boolean ready, loop, wide, full, dragging;
+        private int speed = 1, request;
+        private View top, bottom, middle;
+        private ImageView playButton, loopButton;
+        private TextView elapsed, total, speedLabel;
+        private SeekBar bar;
+        private final Runnable ticker = this::tick, hider = () -> controls(false);
+
+        boolean on() { return screen != null; }
+
+        void play(String p) {
+            if (screen != null) close();
+            path = p;
+            full = false;
+            FrameLayout f = new FrameLayout(c);
+            f.setBackgroundColor(Color.BLACK);
+            f.setKeepScreenOn(true);
+            picture = new TextureView(c);
+            picture.setContentDescription(T.t("Vídeo"));
+            picture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                @Override
+                public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) {
+                    surface = new Surface(t);
+                    if (media != null) media.setSurface(surface);
+                }
+
+                @Override
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture t) {
+                    if (media != null) media.setSurface(null);
+                    if (surface != null) surface.release();
+                    surface = null;
+                    return true;
+                }
+
+                @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {}
+                @Override public void onSurfaceTextureUpdated(SurfaceTexture t) {}
+            });
+            f.addView(picture, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+            f.setOnClickListener(v -> controls(top.getVisibility() != View.VISIBLE));
+            f.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (r - l != or - ol || b - t != ob - ot) f.post(this::fit);
+            });
+            LinearLayout t = new LinearLayout(c);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setBackgroundColor(0x99000000);
+            t.setPadding(Theme.dp(4), 0, Theme.dp(16), 0);
+            t.addView(Ui.iconButton(c, R.drawable.ic_back, T.t("Voltar"), Color.WHITE, v -> shell.back()));
+            TextView name = Ui.text(c, leaf(p), 15, Color.WHITE);
+            name.setSingleLine(true);
+            t.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            f.addView(top = t, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+            LinearLayout m = new LinearLayout(c);
+            m.setGravity(Gravity.CENTER);
+            m.addView(round(R.drawable.ic_rewind, T.t("Voltar 10 segundos"), v -> jump(-10000)));
+            playButton = round(R.drawable.ic_pause, T.t("Pausar"), v -> toggle());
+            m.addView(playButton);
+            m.addView(round(R.drawable.ic_forward, T.t("Avançar 10 segundos"), v -> jump(10000)));
+            f.addView(middle = m, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+            LinearLayout b = Ui.column(c), times = new LinearLayout(c), tools = new LinearLayout(c);
+            b.setBackgroundColor(0x99000000);
+            b.setPadding(Theme.dp(12), Theme.dp(6), Theme.dp(12), Theme.dp(6));
+            times.setGravity(Gravity.CENTER_VERTICAL);
+            elapsed = Ui.text(c, "0:00", 13, Color.WHITE);
+            total = Ui.text(c, "0:00", 13, Color.WHITE);
+            bar = new SeekBar(c);
+            bar.setContentDescription(T.t("Posição"));
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar s, int v, boolean user) {
+                    if (user) elapsed.setText(Media.time(v));
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar s) {
+                    dragging = true;
+                    s.removeCallbacks(hider);
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar s) {
+                    dragging = false;
+                    if (ready) media.seekTo(s.getProgress(), MediaPlayer.SEEK_CLOSEST);
+                    controls(true);
+                }
+            });
+            times.addView(elapsed);
+            times.addView(bar, new LinearLayout.LayoutParams(0, Theme.dp(44), 1));
+            times.addView(total);
+            b.addView(times);
+            tools.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            speedLabel = Ui.bold(Ui.text(c, "", 14, Color.WHITE));
+            tools.addView(speedLabel);
+            tools.addView(Ui.iconButton(c, R.drawable.ic_speed, T.t("Velocidade"), Color.WHITE, v -> chooseSpeed()));
+            loopButton = Ui.iconButton(c, R.drawable.ic_repeat, T.t("Repetir"), Color.WHITE, v -> {
+                loop = !loop;
+                if (ready) media.setLooping(loop);
+                paint();
+            });
+            tools.addView(loopButton);
+            tools.addView(Ui.iconButton(c, R.drawable.ic_fullscreen, T.t("Tela cheia"), Color.WHITE, v -> {
+                full = !full;
+                shell.fullscreen(full, wide);
+            }));
+            b.addView(tools);
+            f.addView(bottom = b, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            screen = page("").plain(true).body(f);
+            screen.onBack = () -> {
+                if (full) {
+                    full = false;
+                    shell.fullscreen(false, false);
+                    return true;
+                }
+                remember();
+                close();
+                return true;
+            };
+            shell.fullscreen(false, false);  // the photo is in full screen; the video starts with the bar, like before
+            push(screen);
+            paint();
+            load();
+        }
+
+        private ImageView round(int icon, String desc, View.OnClickListener l) {
+            ImageView i = Ui.iconButton(c, icon, desc, Color.WHITE, l);
+            i.setBackground(Ui.press(Ui.round(0x99000000, 32), 32, Color.WHITE));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Theme.dp(60), Theme.dp(60));
+            p.setMargins(Theme.dp(10), 0, Theme.dp(10), 0);
+            i.setLayoutParams(p);
+            i.setPadding(Theme.dp(17), Theme.dp(17), Theme.dp(17), Theme.dp(17));
+            return i;
+        }
+
+        private void load() {
+            int id = ++request;
+            String p = path;
+            Session.call(saved -> Session.call(r -> {
+                if (id != request) {
+                    if (r.ok()) shut(Session.adopt(r));
+                    return;
+                }
+                if (!r.ok()) {
+                    shell.toast(r.error());
+                    return;
+                }
+                Integer from = positions(saved.ok() ? saved.text() : "").get(p);
+                ParcelFileDescriptor fd = Session.adopt(r);
+                MediaPlayer m = media = new MediaPlayer();
+                try {
+                    m.setOnPreparedListener(x -> {
+                        if (id != request) return;
+                        ready = true;
+                        bar.setMax(Math.max(1, m.getDuration()));
+                        total.setText(Media.time(m.getDuration()));
+                        m.setLooping(loop);
+                        if (from != null) m.seekTo(from, MediaPlayer.SEEK_CLOSEST);
+                        resume();
+                        fit();
+                    });
+                    m.setOnVideoSizeChangedListener((x, w, h) -> {
+                        wide = w > h;
+                        fit();
+                    });
+                    m.setOnCompletionListener(x -> {
+                        audio.abandonAudioFocusRequest(focus);
+                        controls(true);
+                    });
+                    m.setOnErrorListener((x, what, extra) -> {
+                        broken(id);
+                        return true;
+                    });
+                    m.setDataSource(fd.getFileDescriptor());
+                    if (surface != null) m.setSurface(surface);
+                    m.prepareAsync();
+                } catch (IOException | RuntimeException e) {
+                    broken(id);
+                } finally {
+                    shut(fd);
+                }
+            }, "fd", p), "read", store());
+        }
+
+        private void shut(ParcelFileDescriptor f) {
+            try {
+                f.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        private void broken(int id) {
+            if (id != request || screen == null) return;
+            release();
+            shell.dialog(T.t("Não foi possível reproduzir"), T.t("O celular não reconhece o formato deste vídeo."), null).button(T.t("Fechar"), Ui.FLAT, null);
+            controls(true);
+        }
+
+        /** Fits the image to the space without distortion. */
+        private void fit() {
+            if (media == null || screen == null || picture.getParent() == null) return;
+            int vw = media.getVideoWidth(), vh = media.getVideoHeight();
+            View box = (View) picture.getParent();
+            if (vw == 0 || vh == 0 || box.getWidth() == 0) return;
+            float s = Math.min((float) box.getWidth() / vw, (float) box.getHeight() / vh);
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round(vw * s), Math.round(vh * s), Gravity.CENTER);
+            if (picture.getLayoutParams().width != p.width || picture.getLayoutParams().height != p.height) picture.setLayoutParams(p);
+        }
+
+        private void resume() {
+            if (!ready || audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
+            media.start();
+            media.setPlaybackParams(media.getPlaybackParams().setSpeed(speeds[speed]));
+            controls(true);
+            tick();
+        }
+
+        private void pause() {
+            if (ready && media.isPlaying()) media.pause();
+            audio.abandonAudioFocusRequest(focus);
+            if (screen != null) controls(true);
+        }
+
+        private void toggle() {
+            if (!ready) return;
+            if (media.isPlaying()) pause();
+            else resume();
+        }
+
+        private void jump(int d) {
+            if (!ready) return;
+            media.seekTo(Math.max(0, Math.min(media.getDuration(), media.getCurrentPosition() + d)), MediaPlayer.SEEK_CLOSEST);
+            controls(true);
+        }
+
+        private void chooseSpeed() {
+            String[] names = new String[speeds.length];
+            int[] icons = new int[speeds.length];
+            Runnable[] acts = new Runnable[speeds.length];
+            for (int i = 0; i < speeds.length; i++) {
+                int n = i;
+                names[i] = rate(i);
+                icons[i] = i == speed ? R.drawable.ic_check : R.drawable.ic_speed;
+                acts[i] = () -> {
+                    speed = n;
+                    if (ready && media.isPlaying()) media.setPlaybackParams(media.getPlaybackParams().setSpeed(speeds[n]));
+                    paint();
+                };
+            }
+            shell.menu(T.t("Velocidade"), names, icons, acts);
+        }
+
+        private String rate(int i) { return (speeds[i] == Math.round(speeds[i]) ? String.valueOf(Math.round(speeds[i])) : String.valueOf(speeds[i])) + "×"; }
+
+        void controls(boolean show) {
+            if (screen == null) return;
+            top.removeCallbacks(hider);
+            for (View v : new View[] {top, middle, bottom}) v.setVisibility(show ? View.VISIBLE : View.GONE);
+            paint();
+            if (show && ready && media.isPlaying()) top.postDelayed(hider, 3500);
+        }
+
+        private void paint() {
+            boolean going = ready && media.isPlaying();
+            playButton.setImageResource(going ? R.drawable.ic_pause : R.drawable.ic_play);
+            playButton.setContentDescription(going ? T.t("Pausar") : T.t("Reproduzir"));
+            loopButton.setImageTintList(android.content.res.ColorStateList.valueOf(loop ? Theme.mix(Theme.accent, 0xFFFFFFFF, 0.35f) : Color.WHITE));
+            speedLabel.setText(speed == 1 ? "" : rate(speed));
+        }
+
+        private void tick() {
+            if (screen == null || !ready) return;
+            bar.removeCallbacks(ticker);
+            if (!dragging) {
+                bar.setProgress(media.getCurrentPosition());
+                elapsed.setText(Media.time(media.getCurrentPosition()));
+            }
+            if (media.isPlaying()) bar.postDelayed(ticker, 400);
+        }
+
+        void paused() {
+            if (screen == null) return;
+            full = false;
+            pause();
+            remember();
+        }
+
+        // continue where it stopped: the last 50 videos, "milliseconds<TAB>path"
+        private String store() { return shell.dataDir("app-gallery") + "/posicoes"; }
+
+        private Map<String, Integer> positions(String s) {
+            Map<String, Integer> m = new LinkedHashMap<>();
+            for (String l : s.split("\n")) {
+                int t = l.indexOf('\t');
+                if (t <= 0) continue;
+                try {
+                    m.put(l.substring(t + 1), Integer.parseInt(l.substring(0, t)));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            return m;
+        }
+
+        private void remember() {
+            if (!ready) return;
+            int now = media.getCurrentPosition(), len = media.getDuration();
+            String p = path, f = store();
+            Session.call(r -> {
+                Map<String, Integer> m = positions(r.ok() ? r.text() : "");
+                m.remove(p);
+                if (now > 5000 && now < len - 5000) m.put(p, now);
+                StringBuilder s = new StringBuilder();
+                int skip = m.size() - 50;
+                for (Map.Entry<String, Integer> e : m.entrySet()) if (skip-- <= 0) s.append(e.getValue()).append('\t').append(e.getKey()).append('\n');
+                Session.call(null, "write", f, s.toString());
+            }, "read", f);
+        }
+
+        void release() {
+            request++;
+            ready = false;
+            if (media != null) media.release();
+            media = null;
+            audio.abandonAudioFocusRequest(focus);
+        }
+
+        /** The Gallery starts again: no video page is left. */
+        void reset() {
+            release();
+            screen = null;
+            full = false;
+        }
+
+        /** Out of the video, back to the photo in full screen. */
+        void close() {
+            release();
+            screen = null;
+            full = false;
+            pop();
+            if (viewer != null) shell.fullscreen(true, false);
+        }
     }
 }

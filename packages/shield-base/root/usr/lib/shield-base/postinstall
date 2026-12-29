@@ -1,0 +1,5 @@
+#!shsh
+# apps that left the system: the first start after an update still runs the spi of the kernel that was installed,
+# which does not know /etc/spi/retired, but it installs this package and runs this script. Their shortcut goes away
+# now (out of the menu); the next start, with the new spi, removes the package.
+rm -f /usr/share/applications/video.app

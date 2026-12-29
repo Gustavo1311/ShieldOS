@@ -362,9 +362,18 @@ public final class CameraApp extends ShellApp {
         pauseButton.setImageResource(held ? R.drawable.ic_play : R.drawable.ic_pause);
         pauseButton.setContentDescription(held ? T.t("Continuar gravação") : T.t("Pausar gravação"));
         shutter.setContentDescription(night ? T.t("Tirar foto noturna") : !video ? T.t("Tirar foto") : recording ? T.t("Parar gravação") : T.t("Gravar vídeo"));
-        android.graphics.drawable.GradientDrawable g = Ui.round(video ? 0xFFE01B24 : Color.WHITE, recording ? 16 : 38);
-        if (!recording) g.setStroke(Theme.dp(5), 0x99FFFFFF);
-        shutter.setBackground(g);
+        if (recording) {  // a ring with a small red square in the middle, not a red square the size of the button
+            android.graphics.drawable.GradientDrawable ring = Ui.round(Color.TRANSPARENT, 38);
+            ring.setStroke(Theme.dp(5), Color.WHITE);
+            android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(
+                    new android.graphics.drawable.Drawable[] {ring, Ui.round(0xFFE01B24, 6)});
+            l.setLayerInset(1, Theme.dp(24), Theme.dp(24), Theme.dp(24), Theme.dp(24));
+            shutter.setBackground(l);
+        } else {
+            android.graphics.drawable.GradientDrawable g = Ui.round(video ? 0xFFE01B24 : Color.WHITE, 38);
+            g.setStroke(Theme.dp(5), 0x99FFFFFF);
+            shutter.setBackground(g);
+        }
         paintLenses();
         modes.removeAllViews();
         modes.setVisibility(recording ? View.INVISIBLE : View.VISIBLE);
