@@ -475,5 +475,42 @@ for y in range(h):
         elif r < 40 and g < 40 and b < 50: dark += 1
 assert red > 3000 and green > 1000 and blue > 1000 and dark > 10000, (red, green, blue, dark)
 PY
-if [ $fail -ne 0 ]; then echo "--- output ---"; tail -80 "$WORK/out2.txt"; fi
+# Ajustes > Restaurar (factory-reset), on a copy so the checks above keep their files: everything of the people goes
+# (accounts, folders, mail, disks, programs and keys they installed), the backups go to the next account
+cp -a --sparse=always "$WORK/data" "$WORK/data4"
+cat > "$WORK/boot4.txt" <<'IN'
+teste
+segredo1
+echo guardado > ~/Backup/guardar.sbk
+factory-reset -y; echo "R:frnoroot=$?"
+sudo factory-reset -y
+segredo1
+exit
+IN
+cat > "$WORK/boot5.txt" <<'IN'
+nova
+segredo2
+segredo2
+nova
+segredo2
+echo "R:frusers=$(grep -c ':x:' /etc/passwd) $(grep -c '^nova:' /etc/passwd) $(ls /home | wc -l) $(ls /home)"
+echo "R:frkept=$(ls ~/Backup | grep -c guardar.sbk)"
+echo "R:frgone=$(ls /var/mail | wc -l) $(ls /var/lib/disks | wc -l) $(ls /data/user | wc -l)"
+echo "R:frtapp=$(spi list | grep -c t-app) $(spi list | grep -c shield-base)"
+echo "R:frtrust=$(ls /etc/spi/trusted.d | wc -l) $(ls /etc/spi/trusted.d)"
+echo "R:frfstab=$(grep -vc '^#' /etc/fstab)"
+exit
+IN
+timeout 300 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data4" < "$WORK/boot4.txt" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' > "$WORK/out4.txt"
+timeout 300 "$HOST" --zip "$WORK/shieldos.zip" --data "$WORK/data4" < "$WORK/boot5.txt" 2>&1 | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' > "$WORK/out5.txt"
+expect out4.txt "R:frnoroot=1" "factory-reset needs root"
+expect out4.txt "sistema restaurado: [1-9][0-9]* programas removidos, [1-9][0-9]* backups guardados" "factory-reset erases what is of the people and keeps the backups"
+expect out5.txt "Conta 'nova' criada" "after factory-reset the system asks for an account again, without being installed again"
+expect out5.txt "R:frusers=3 1 *1 *nova" "only the new account is left"
+expect out5.txt "R:frkept=1" "the kept backups are in the Backup folder of the new account"
+expect out5.txt "R:frgone= *0 *0 *0 *$" "mail, disks and the data of the apps are gone"
+expect out5.txt "R:frtapp=0 1" "programs installed by the people go, the base ones stay"
+expect out5.txt "R:frtrust= *1 *shield-official.pub *$" "only the key of Shield OS is trusted"
+expect out5.txt "R:frfstab=0" "the disks of the people are not mounted any more"
+if [ $fail -ne 0 ]; then echo "--- output ---"; tail -80 "$WORK/out2.txt"; tail -40 "$WORK/out4.txt" "$WORK/out5.txt"; fi
 exit $fail

@@ -64,7 +64,8 @@ final class ScriptApp extends ShellApp {
     // 5: "dock", entries swiped to either side send "remove", icons in a "grid" sit in a circle (":on" colors it)
     // 6: "auth" (the phone confirms who uses it: fingerprint, face or PIN), icons ":on" green and ":off" gray in a circle
     // 7: the program picks the look ("style": colors of the bars, the menu and the circles) and gets "hold" (touch
-    //    and hold an icon); "ui" also says the theme of the phone ("7 dark" or "7 light")
+    //    and hold an icon: "hold=1" every icon, "hold=24,30" only those, so the others do not vibrate when held);
+    //    "ui" also says the theme of the phone ("7 dark" or "7 light")
     // 8: a "title" in the bar at the top (in the color of the bar), pictures ("img:WxH:") as icons of items, and
     //    "choose": a menu in the center of the screen whose options have a name and a line under it
     // 9: the program decides, the app only obeys while its window is in front: every color of the window is a key of
@@ -95,6 +96,7 @@ final class ScriptApp extends ShellApp {
     private boolean wearing;    // Theme.dark holds the theme of this window right now,
     private boolean system;     // and this was the one of the system
     private boolean hold;  // the program wants "hold" when an icon is touched and held
+    private java.util.Set<Integer> holdIds;  // only these icons ("hold=8,12"); null: all of them ("hold=1")
     private boolean capture;  // the program lets the screen be captured while its window is in front
     private FrameLayout sheetCard;
 
@@ -308,8 +310,18 @@ final class ScriptApp extends ShellApp {
             int eq = kv.indexOf('=');
             if (eq <= 0) continue;
             String k = kv.substring(0, eq).trim(), v = kv.substring(eq + 1).trim();
-            if (k.equals("hold")) {
-                hold = v.equals("1");
+            if (k.equals("hold")) {  // "1": every icon; a list of ids: only those (the others do not even vibrate)
+                hold = !v.isEmpty() && !v.equals("0");
+                holdIds = null;
+                if (hold && !v.equals("1")) {
+                    holdIds = new java.util.HashSet<>();
+                    for (String id : v.split(","))
+                        try {
+                            holdIds.add(Integer.parseInt(id.trim()));
+                        } catch (NumberFormatException e) {
+                            // not a number: left out
+                        }
+                }
                 continue;
             }
             if (k.equals("capture")) {
@@ -1067,7 +1079,7 @@ final class ScriptApp extends ShellApp {
 
     /** Touch and hold an icon: "hold" goes to programs that asked for it; the others keep the tap only. */
     private boolean held(Item x) {
-        if (!hold || x.extra.endsWith(":off")) return false;
+        if (!hold || x.extra.endsWith(":off") || holdIds != null && !holdIds.contains(x.id)) return false;
         shell.hideKeyboard();
         send("hold", x.id, "");
         return true;

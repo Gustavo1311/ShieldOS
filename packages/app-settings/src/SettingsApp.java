@@ -416,8 +416,43 @@ public final class SettingsApp extends ShellApp {
                     null, v -> shell.confirmPower()));
             p.body(Ui.page(c, Ui.status(c, R.drawable.ic_shield, "Shield OS", r.text().trim()), kernel, dev,
                     Ui.button(c, T.t("Desligar ou reiniciar"), Ui.FLAT, v -> shell.confirmPower()),
-                    shell.isAdmin() ? Ui.button(c, T.t("Apagar tudo e reinstalar"), Ui.DESTRUCTIVE, v -> shell.confirmReset()) : null));
+                    shell.isAdmin() ? Ui.button(c, T.t("Restaurar"), Ui.DESTRUCTIVE, v -> restore()) : null));
         }, "read", "/sys/kernel/version");
+    }
+
+    /** Sobre > Restaurar: what goes, then a backup first, then the password; the system is not downloaded again. */
+    private void restore() {
+        LinearLayout head = Ui.column(c);
+        head.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(4));
+        head.addView(Ui.bold(Ui.text(c, T.t("Você deseja restaurar todo o sistema?"), 22, Theme.fg())));
+        TextView lead = Ui.text(c, T.t("Você irá perder todos os dados como: conta, fotos e vídeos."), 15, Theme.dim());
+        lead.setPadding(0, Ui.dp(8), 0, 0);
+        head.addView(lead);
+        Ui.Group gone = new Ui.Group(c, T.t("Será apagado"), null);
+        Object[][] what = {{R.drawable.ic_users, T.t("Contas e senhas")}, {R.drawable.ic_camera, T.t("Fotos e vídeos")},
+                {R.drawable.ic_folder, T.t("Arquivos e documentos")}, {R.drawable.ic_mail, T.t("Emails")}, {R.drawable.ic_lock, T.t("Cofre")},
+                {R.drawable.ic_package, T.t("Programas que você instalou")}, {R.drawable.ic_fingerprint, T.t("Digitais cadastradas")},
+                {R.drawable.ic_disk, T.t("Discos virtuais")}, {R.drawable.ic_settings, T.t("Ajustes do sistema")}};
+        for (Object[] w : what) gone.add(Ui.row(c, (Integer) w[0], (String) w[1], null, null, null));
+        push(page(T.t("Restaurar")).body(Ui.page(c, head, gone, Ui.button(c, T.t("Prosseguir"), Ui.SUGGESTED, v -> backupFirst()))));
+    }
+
+    /** Before restoring: a backup can be made (it is kept and goes to the first account created afterwards). */
+    private void backupFirst() {
+        LinearLayout head = Ui.column(c);
+        head.setPadding(Ui.dp(4), Ui.dp(8), Ui.dp(4), Ui.dp(4));
+        head.addView(Ui.bold(Ui.text(c, T.t("Fazer backup?"), 22, Theme.fg())));
+        TextView lead = Ui.text(c, T.t("Faça backup para poder recuperar os seus arquivos após restaurar."), 15, Theme.dim());
+        lead.setPadding(0, Ui.dp(8), 0, 0);
+        head.addView(lead);
+        LinearLayout buttons = new LinearLayout(c);
+        TextView backup = Ui.button(c, T.t("Fazer backup"), Ui.SUGGESTED, v -> shell.launch("backup", null));
+        TextView go = Ui.button(c, T.t("Prosseguir"), Ui.DESTRUCTIVE, v -> shell.restoreSystem());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1), rp = new LinearLayout.LayoutParams(0, -2, 1);
+        rp.setMarginStart(Ui.dp(8));
+        buttons.addView(backup, lp);
+        buttons.addView(go, rp);
+        push(page(T.t("Fazer backup?")).body(Ui.page(c, head, buttons)));
     }
 
     /** Why the copy of the APK runs, from the code the loader gives. */

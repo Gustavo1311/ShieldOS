@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <algorithm>
+#include <set>
 
 static int need_root(const char *prog) {
     if (u::is_root()) return 0;
@@ -317,6 +318,135 @@ int cmd_userdel(int argc, char **argv) {
         return 0;
     }
     u::out("usuario %s removido (a pasta /home/%s foi mantida)\n", name.c_str(), name.c_str());
+    return 0;
+}
+
+// ---------- factory-reset: Ajustes > Sobre > Restaurar, without downloading the system again ----------
+// Everything of the people goes (accounts, their folders, mail, vaults, disks, programs they installed, the
+// settings of the phone); the system and its base programs stay as they are. The backups in ~/Backup are kept in
+// /var/lib/shield-backup/guardados and go to the first account created afterwards (session "setup").
+static const char FACTORY[] = "/usr/share/shield/factory", KEPT[] = "/var/lib/shield-backup/guardados";
+
+static std::vector<std::string> names_in(const std::string &dir) {
+    std::vector<kdirent_t> ents;
+    std::vector<std::string> out;
+    u::list_dir(dir, ents);
+    for (auto &e : ents)
+        if (strcmp(e.name, ".") && strcmp(e.name, "..")) out.push_back(e.name);
+    return out;
+}
+
+static std::vector<std::string> lines_of(const std::string &path) {
+    std::string t;
+    std::vector<std::string> out;
+    u::read_file(path, t);
+    for (auto &l : u::split(t, '\n')) {
+        std::string x = u::trim(l);
+        if (!x.empty() && x[0] != '#') out.push_back(x);
+    }
+    return out;
+}
+
+// the files of the factory, as paths below /: etc/passwd, boot/kernel.cfg...
+static void factory_files(const std::string &rel, std::vector<std::string> &out) {
+    for (auto &n : names_in(std::string(FACTORY) + "/" + rel)) {
+        std::string r = rel.empty() ? n : rel + "/" + n;
+        if (u::is_dir(std::string(FACTORY) + "/" + r)) factory_files(r, out);
+        else out.push_back(r);
+    }
+}
+
+// empties a folder; what is mounted inside it is left alone (a pen drive is not the phone's)
+static void empty_dir(const std::string &dir, const std::vector<std::string> &mounted, const std::set<std::string> &keep = {}) {
+    for (auto &n : names_in(dir)) {
+        std::string p = dir + "/" + n;
+        if (keep.count(n)) continue;
+        bool busy = false;
+        for (auto &m : mounted) busy |= m == p || u::starts_with(m, p + "/");
+        if (busy) continue;
+        u::remove_tree(p);
+    }
+}
+
+int cmd_factory_reset(int argc, char **argv) {
+    if (need_root("factory-reset")) return 1;
+    u::Args a(argc, argv);
+    if (!a.has('y')) {
+        u::err("%s", u::tr("uso: factory-reset -y   (apaga contas, arquivos, cofres e programas instalados; o sistema fica)\n"));
+        return 2;
+    }
+    std::vector<std::string> factory;
+    factory_files("", factory);
+    if (std::find(factory.begin(), factory.end(), "etc/passwd") == factory.end()) {  // nothing to go back to: nothing is erased
+        u::err("factory-reset: %s\n", u::tr("faltam os arquivos de fábrica (pacote shield-base)"));
+        return 1;
+    }
+    // 1. the backups: kept for the next account
+    sys_mkdir("/var/lib/shield-backup", 0700);
+    sys_mkdir(KEPT, 0700);
+    int kept = 0;
+    for (auto &user : names_in("/home"))
+        for (auto &f : names_in("/home/" + user + "/Backup"))
+            if (u::ends_with(f, ".sbk") && sys_rename(("/home/" + user + "/Backup/" + f).c_str(), (std::string(KEPT) + "/" + f).c_str()) == 0) kept++;
+    // 2. the disks of the people are unmounted (their images go); what is not a disk of the phone stays mounted
+    std::string mounts;
+    u::read_file("/proc/mounts", mounts);
+    std::vector<std::string> mounted;
+    for (auto &l : u::split(mounts, '\n')) {
+        auto f = u::split_ws(l);
+        if (f.size() >= 2 && (u::starts_with(f[1], "/mnt/") || u::starts_with(f[1], "/home/"))) mounted.push_back(f[1]);
+    }
+    std::sort(mounted.rbegin(), mounted.rend());  // the deepest first
+    std::vector<std::string> still;
+    for (auto &m : mounted)
+        if (sys_umount(m.c_str()) < 0) still.push_back(m);
+    // 3. the programs they installed (the base ones stay, in the version they have)
+    std::set<std::string> base;
+    for (const char *f : {"/etc/spi/preinstall", "/etc/spi/required"})
+        for (auto &l : lines_of(f)) base.insert(u::split_ws(l)[0]);
+    int removed = 0;
+    for (auto &f : names_in("/var/lib/spi/installed")) {
+        if (!u::ends_with(f, ".manifest")) continue;
+        std::string name = f.substr(0, f.size() - 9);
+        if (base.count(name)) continue;
+        if (u::run({"spi", "remove", name}, -1, -1, -1, -1) == 0) removed++;
+    }
+    // 4. what belongs to the people
+    empty_dir("/home", still);
+    empty_dir("/root", still);
+    empty_dir("/data", still);
+    for (const char *d : {"/data/System", "/data/user"}) sys_mkdir(d, 0755);
+    for (const char *d : {"/var/mail", "/var/lib/disks", "/var/log", "/tmp", "/var/tmp", "/etc/shield", "/etc/veu"}) empty_dir(d, still);
+    empty_dir("/var/lib/shield-backup", still, {"guardados"});
+    u::remove_tree("/var/lib/lastlog");
+    sys_mkdir("/var/lib/lastlog", 0755);
+    for (auto &n : names_in("/mnt")) sys_rmdir(("/mnt/" + n).c_str());  // only the empty ones
+    // only the key of Shield OS is trusted again (keys of authors trusted by the people go)
+    for (auto &n : names_in("/etc/spi/trusted.d"))
+        if (n != "shield-official.pub") sys_unlink(("/etc/spi/trusted.d/" + n).c_str());
+    // the permissions of the programs, as they came
+    std::set<std::string> perms;
+    for (auto &f : factory)
+        if (u::starts_with(f, "etc/spi/perms/")) perms.insert(f.substr(14));
+    for (auto &n : names_in("/etc/spi/perms"))
+        if (!perms.count(n) && n[0] != '.') sys_unlink(("/etc/spi/perms/" + n).c_str());
+    // 5. the files of the factory; the accounts last
+    std::string pw;
+    for (int last = 0; last < 2; last++)
+        for (auto &f : factory) {
+            bool account = f == "etc/passwd" || f == "etc/shadow" || f == "etc/group";
+            if (account != (last == 1)) continue;
+            std::string data;
+            u::read_file(std::string(FACTORY) + "/" + f, data);
+            if (f == "etc/passwd") {
+                pw = data;
+                continue;  // the very last one: until then root is still known as it was
+            }
+            u::write_file("/" + f, data, false, f == "etc/shadow" ? 0600 : 0644);
+        }
+    u::write_file("/etc/passwd", pw, false, 0644);
+    sys_audit("factory-reset", ("programs=" + std::to_string(removed) + " backups=" + std::to_string(kept)).c_str());
+    u::out(u::tr("sistema restaurado: %d programas removidos, %d backups guardados para a próxima conta\n"), removed, kept);
     return 0;
 }
 

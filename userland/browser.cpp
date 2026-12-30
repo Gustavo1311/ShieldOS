@@ -2156,7 +2156,8 @@ struct Window {
     // the circles of the menu a very dark gray. From UI_APP on: while the search bar is typed in, on a light phone,
     // the screen and the status bar white and the suggestions in black; and captures where the Ajustes allow them
     std::string look() const {
-        std::string s = "hold=1;ring=#2C2C30;";
+        // only the ad blocker does something when held: the other icons of the menu do not vibrate when held
+        std::string s = "hold=" + std::to_string(ID_BLOCKED) + ";ring=#2C2C30;";
         if (ui >= UI_APP && capture_allowed()) s += "capture=1;";
         if (ui >= UI_THEME) {  // one theme for everything
             if (dark())
@@ -2912,7 +2913,7 @@ struct Window {
         }
         if (screen == "set-tor") {
             heading(el, u::tr("Rede Tor"));
-            el("text", -1, u::tr("Ativar a rede tor para navegar em segurança."), ui >= UI_PICK ? "lead" : "");
+            el("text", -1, u::tr("Ative a rede tor para navegar em segurança."), ui >= UI_PICK ? "lead" : "");
             if (!b.anon) {  // off, the sites see the address; anonymous tabs always use Tor
                 if (compact) el("list", -1, "", "");
                 el("switch", ID_TOR_ON, u::tr("Ativar tor"), on(!b.direct, ICON_SHIELD));
@@ -2951,7 +2952,6 @@ struct Window {
                    std::string(u::tr("Continuar")) + "\t" + u::tr("Cancelar"));
                 ask_torrent = false;
             }
-            el("text", -1, u::tr("O torrent é sempre direto, sem o Tor: os outros participantes veem o seu IP."), "");
             std::string down = speed_limit(setting("torrent_down", "0")), up = speed_limit(setting("torrent_up", "0")), most = setting("torrent_conexoes", "30");
             card(u::tr("Velocidade"));
             el("item", ID_TORRENT_DOWN, u::fmt(u::tr("Limite de download: %s"), down.c_str()), icon(ICON_DOWNLOAD));
@@ -3151,7 +3151,10 @@ struct Window {
             listed = store.read("historico");
             std::reverse(listed.begin(), listed.end());
             if (listed.size() > MAX_HISTORY) listed.resize(MAX_HISTORY);
-            if (listed.empty()) el("text", -1, u::tr("O histórico está vazio."), "");
+            if (listed.empty()) {
+                empty_state(el, u::tr("Nenhum histórico encontrado"), ICON_HISTORY);
+                return o;
+            }
             std::string day, today = u::time_string(time(nullptr), "%Y%m%d"), yesterday = u::time_string(time(nullptr) - 86400, "%Y%m%d");
             for (size_t i = 0; i < listed.size(); i++) {
                 auto &h = listed[i];
@@ -3173,7 +3176,10 @@ struct Window {
             listed = store.read("historico");
             std::reverse(listed.begin(), listed.end());
             if (listed.size() > MAX_HISTORY) listed.resize(MAX_HISTORY);
-            if (listed.empty()) el("text", -1, u::tr("O histórico está vazio."), "");
+            if (listed.empty()) {
+                empty_state(el, u::tr("Nenhum histórico encontrado"), ICON_HISTORY);
+                return o;
+            }
             for (size_t i = 0; i < listed.size(); i++) {
                 auto &h = listed[i];
                 if (h.size() < 3) continue;

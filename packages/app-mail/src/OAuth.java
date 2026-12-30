@@ -27,13 +27,15 @@ import javax.net.ssl.HttpsURLConnection;
 
 /**
  * Login in the page of the provider, without an app password (OAuth 2 with PKCE): Outlook (Microsoft) and Gmail
- * (Google). The IDs of the app registered with each one are in /etc/shield/email-oauth.conf (microsoft.id,
- * google.id, google.secret: the "secret" of an app for computers goes in every copy of it, so it is not a secret).
+ * (Google). The IDs of the apps registered with each one come in this package (/usr/share/app-mail/oauth.conf:
+ * microsoft.id, google.id, google.secret; the "secret" of an app for computers goes in every copy of it, so it is not
+ * a secret, and the build puts it there). An administrator may change any of them in /etc/shield/email-oauth.conf:
+ * a key there wins, and an empty one turns that login off.
  * The refresh token is kept like a password (Account.password); the access tokens only in memory.
  */
 final class OAuth {
     static final String MICROSOFT = "microsoft", GOOGLE = "google";
-    static final String CONF = "/etc/shield/email-oauth.conf";
+    static final String CONF = "/etc/shield/email-oauth.conf", BUILT_IN = "/usr/share/app-mail/oauth.conf";
     /** Where the page of Microsoft goes back to, caught inside Email (the page never opens). */
     static final String MS_BACK = "https://login.microsoftonline.com/common/oauth2/nativeclient";
     private static final String MS_SCOPE = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email";
@@ -58,18 +60,36 @@ final class OAuth {
         this.secret = secret;
     }
 
-    /** The login of a provider, or null when its ID is not in /etc/shield/email-oauth.conf. */
+    /** The login of a provider, or null when it has no ID (or Google no secret): the one of the package, or of
+     * /etc/shield/email-oauth.conf over it. */
     static OAuth of(String kind) {
         Map<String, String> c = new HashMap<>();
-        for (String l : Session.now("read", CONF).text().split("\n")) {
-            l = l.trim();
-            int eq = l.indexOf('=');
-            if (l.startsWith("#") || eq <= 0) continue;
-            c.put(l.substring(0, eq).trim(), l.substring(eq + 1).trim());
+        for (String file : new String[] {BUILT_IN, CONF}) {
+            for (String l : Session.now("read", file).text().split("\n")) {
+                l = l.trim();
+                int eq = l.indexOf('=');
+                if (l.startsWith("#") || eq <= 0) continue;
+                String v = l.substring(eq + 1).trim();
+                if (v.startsWith("@") && v.endsWith("@")) v = "";  // not filled by the build
+                if (v.startsWith("hex:")) v = unhex(v.substring(4));  // as the build writes it
+                c.put(l.substring(0, eq).trim(), v);
+            }
         }
-        String id = c.getOrDefault(kind + ".id", "");
+        String id = c.getOrDefault(kind + ".id", ""), secret = c.getOrDefault(kind + ".secret", "");
         if (id.isEmpty() || !(kind.equals(MICROSOFT) || kind.equals(GOOGLE))) return null;
-        return new OAuth(kind, id, c.getOrDefault(kind + ".secret", ""));
+        if (kind.equals(GOOGLE) && secret.isEmpty()) return null;  // Google does not give the tokens without it
+        return new OAuth(kind, id, secret);
+    }
+
+    private static String unhex(String h) {
+        if (h.length() % 2 != 0) return "";
+        byte[] b = new byte[h.length() / 2];
+        for (int i = 0; i < b.length; i++) {
+            int hi = Character.digit(h.charAt(2 * i), 16), lo = Character.digit(h.charAt(2 * i + 1), 16);
+            if (hi < 0 || lo < 0) return "";
+            b[i] = (byte) (hi * 16 + lo);
+        }
+        return new String(b, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** The servers of the provider. */

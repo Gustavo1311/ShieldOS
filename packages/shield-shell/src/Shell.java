@@ -1914,6 +1914,27 @@ public final class Shell extends FrameLayout implements Desk {
         platform.factoryReset();
     }
 
+    /** Ajustes > Sobre > Restaurar: the password, then the system erases what is of the people by itself (factory-reset)
+     * and starts again, without downloading the system. A system without the command (older) erases everything. */
+    public void restoreSystem() {
+        if (resetAsked) return;
+        admin(T.t("Para restaurar o sistema."), true, "", r -> {
+            if (r.status == Session.EACCES || r.status == Session.DENIED.status) return;
+            if (r.status == Session.ENOENT) {  // the command came with a newer system: the old way
+                reset();
+                return;
+            }
+            if (!r.ok()) {
+                dialog(T.t("Não foi possível restaurar"), r.text().trim(), null).button(T.t("Fechar"), Ui.FLAT, null);
+                return;
+            }
+            resetAsked = true;
+            com.shield.app.hal.Biometric.forgetAll(getContext());
+            bootProgress(T.t("Restaurando…"), -1);
+            postDelayed(() -> platform.power(2), 800);
+        }, "/sbin/factory-reset", "-y");
+    }
+
     // ---------------- quick settings ----------------
 
     static final String[][] PRIVACY = /* translate */ {{"location", "Localização"}, {"camera", "Câmera"}, {"microphone", "Microfone"}, {"sensors", "Sensores"}, {"net", "Rede"}, {"vibrator", "Vibração"}};
