@@ -1074,7 +1074,7 @@ final class ScriptApp extends ShellApp {
 
     /** Touch and hold an icon: "hold" goes to programs that asked for it; the others keep the tap only. */
     private boolean held(Item x) {
-        if (!hold || x.extra.endsWith(":off") || holdIds != null && !holdIds.contains(x.id)) return false;
+        if (!hold || x.extra.endsWith(":off") || holdIds != null && !holdIds.contains(x.id.substring(x.id.indexOf(':') + 1))) return false;  // "frame:id"
         shell.hideKeyboard();
         send("hold", x.id, "");
         return true;
