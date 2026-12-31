@@ -1768,7 +1768,7 @@ enum {
     ID_IMAGES = 20, ID_JS = 21, ID_IDENTITY = 23, ID_BLOCKED = 24, ID_ABOUT = 25, ID_FAV_TOGGLE = 26, ID_FAVS = 27, ID_HISTORY = 28, ID_DOWNLOADS = 29,
     ID_FAV_EDIT = 32, ID_HIST_CLEAR = 33, ID_SC_NAME = 34, ID_SC_URL = 35, ID_SC_SAVE = 36, ID_SC_CANCEL = 37,
     ID_SC_DONE = 38, ID_FIELD = 40, ID_FIELD_OK = 41, ID_FIELD_CANCEL = 42, ID_ACCOUNT = 43, ID_SETTINGS = 44, ID_DESKTOP = 45, ID_FIND = 46,
-    ID_FIND_PREV = 47, ID_FIND_NEXT = 48, ID_FIND_CLOSE = 49, ID_STOP = 50,
+    ID_FIND_PREV = 47, ID_FIND_NEXT = 48, ID_FIND_CLOSE = 49, ID_STOP = 50, ID_LOGIN_CLOSE = 51,
     // Ajustes
     ID_SET_DESKTOP = 64, ID_SET_IMAGES = 65, ID_SET_FP_VEU = 66, ID_SET_FP_ANON = 67, ID_SET_CLEAR_EXIT = 68, ID_SET_BLOCK = 69, ID_SET_ALLOW_SITE = 70,
     ID_SET_BLOCKED_PAGE = 71, ID_SET_ALLOWED = 72, ID_SET_MINE = 73, ID_SET_COOKIES = 74, ID_TOR_STATE = 75, ID_TOR_COUNTRY = 76, ID_TOR_BRIDGES = 77,
@@ -1846,6 +1846,8 @@ const int UI_PICK = 11;
 const int UI_SCROLL = 12;
 // 13: "head" with "pull:ID" too: pulling the page down at its top and letting go taps ID (reload)
 const int UI_PULL = 13;
+// 14: "empty": a screen with nothing to show, an icon and a line, faint and not touchable
+const int UI_EMPTY = 14;
 const char *const ICON_LOCK = "path:M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z";
 const char *const ICON_DELETE = "path:M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z";
 const char *const ICON_BRIDGE = "path:M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z";
@@ -2226,6 +2228,10 @@ struct Window {
     // a screen with nothing to show: an icon (if any) and a line, in the middle
     template <class El>
     void empty_state(El &el, const std::string &text, const char *ic) {
+        if (ui >= UI_EMPTY) {  // nothing there: faint, and a tap does nothing
+            el("empty", -1, text, ic ? ic : "");
+            return;
+        }
         if (ui < UI_DOCK) {
             el("text", -1, text, "center");
             return;
@@ -2621,15 +2627,21 @@ struct Window {
         // the bar at the top: search or address, and the state of the connection. The search bar is only on the
         // home page and on sites: the other screens have back and their name there
         if (screen.empty()) trail.clear();
-        bool searchbar = screen.empty() || screen == "menu";
+        bool login = !b.login_back.empty();  // the login of Email: no search bar, only X and the site
+        bool searchbar = !login && (screen.empty() || screen == "menu");
         // on a site, the bar hides while the page scrolls down (not while typing, loading or finding)
-        bool hides = ui >= UI_SCROLL && screen.empty() && is_site() && !focused && !editing && !finding && loading.empty();
+        bool hides = ui >= UI_SCROLL && !login && screen.empty() && is_site() && !focused && !editing && !finding && loading.empty();
         // pulling down at the top of a site reloads it (not while typing, finding or already loading)
         std::string headx = hides ? "hide" : "";
         if (hides && ui >= UI_PULL) headx += " pull:" + std::to_string(ID_RELOAD);
         el("head", -1, "", headx);
         std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
-        if (!searchbar) {
+        if (login) {
+            el("row", -1, "", "");
+            el("icon", ID_LOGIN_CLOSE, u::tr("Fechar"), ICON_CLOSE);
+            el(ui >= UI_TITLE ? "title" : "text", -1, b.page.u.host.empty() ? std::string("Véu") : b.page.u.host, "");
+            el("end", -1, "", "");
+        } else if (!searchbar) {
             el("row", -1, "", "");
             el("icon", ID_SCREEN_BACK, u::tr("Voltar"), ICON_BACK);
             el(ui >= UI_TITLE ? "title" : "text", -1, screen_name(), "");  // from UI_TITLE on, big: the title of the screen
@@ -2660,7 +2672,9 @@ struct Window {
             el("input", ID_ADDRESS, hint, address);
             el("end", -1, "", "");
         }
-        if (!loading.empty() && ui >= UI_SCROLL && searchbar && !finding) {
+        if (!loading.empty() && login) {  // the login: only the thin yellow bar at the top, never a line of text
+            el("progress", ID_LOADBAR, std::to_string(std::max(2, std::min(100, b.load_pct))), "thin:FFC107");
+        } else if (!loading.empty() && ui >= UI_SCROLL && searchbar && !finding) {
             // a thin yellow bar under the search bar: how far the page is (no line of text)
             el("progress", ID_LOADBAR, std::to_string(std::max(2, std::min(100, b.load_pct))), "thin:FFC107");
         } else if (!loading.empty()) {
@@ -3541,6 +3555,7 @@ struct Window {
             ack = atoi(f[0].c_str());
             std::string id = f[2].substr(f[2].find(':') + 1);
             if ((f[1] == "tap" && id == std::to_string(ID_STOP)) || f[1] == "back") stop_asked = true;
+            else if (f[1] == "tap" && id == std::to_string(ID_LOGIN_CLOSE)) stop_asked = true, close_login();
             else if (f[1] == "metrics") b.metrics.load(f[3]);
             else if (f[1] == "got") note_got(f[3]);
         }
@@ -4081,6 +4096,43 @@ struct Window {
 
     bool login_done = false;
 
+    // the X of the login: the window closes without an address, so Email gets nothing
+    void close_login() {
+        if (login_done || b.login_back.empty()) return;
+        login_done = true;
+        actions.push_back("close " + std::to_string((long long)win));
+    }
+
+    // a site opened at once (the login of Email, a link of another app): first what the window understands and its
+    // fonts and width, or the page is laid out for an old window (a line "Carregando...", texts out of place)
+    void wait_window() {
+        bool got_ui = ui > 0, got_metrics = false;
+        long until = sys_uptime() + 1500;
+        while (!(got_ui && got_metrics)) {
+            long left = until - sys_uptime();
+            if (left <= 0) break;
+            std::string e;
+            int r = appwin::next(win, (int)left, e);
+            if (r < 0) break;
+            if (r == 0) continue;
+            auto f = u::split(e, '\0', false);
+            f.resize(4);
+            if (f[1] == "ui") {
+                ui = atoi(f[3].c_str());
+                phone_dark = f[3].find("dark") != std::string::npos;
+                apply_theme();
+                lock_if_away();
+                got_ui = true;
+            } else if (f[1] == "metrics") {
+                b.metrics.load(f[3]);
+                got_metrics = true;
+            } else if (f[1] == "size") {
+                float w = (float)atof(f[3].c_str());
+                if (w >= 200 && w <= 2000) view_width = w, apply_width();
+            } else stash.push_back(e);
+        }
+    }
+
     int run(const std::string &start) {
         // the window measures its fonts and its width first; the home page does not need the network
         if (!b.anon && b.login_back.empty()) b.on_visit = [this](const Page &p) { visited(p); };
@@ -4094,7 +4146,7 @@ struct Window {
                 u::write_file(dir + "/veu-login-" + std::to_string((long long)win), to + "\n", false, 0600);
                 actions.push_back("close " + std::to_string((long long)win));
             };
-            b.notice = u::tr("JavaScript ligado só para entrar na conta");
+            b.notice = u::tr("JavaScript ativado");
         }
         // a tab a page opened (Bloquear anúncios que abrem outra aba off): the new window takes the address from
         // "aba-pendente"; anonymous tabs write nothing, so their page opens in the same tab
@@ -4126,7 +4178,11 @@ struct Window {
         address = first == HOME ? "" : first;
         b.load(HOME);
         if (!b.login_back.empty()) post();  // the login says JavaScript is on before the page of the provider loads
-        if (first != HOME) navigate(first);
+        if (first != HOME) {
+            wait_window();
+            post();
+            navigate(first);
+        }
         post();
         for (;;) {
             std::string e;
@@ -4375,6 +4431,11 @@ struct Window {
                     screen = "bloqueador";
                 }
             } else if (kind == "tap") {
+                if (id == ID_LOGIN_CLOSE) {  // X: the login window closes, Email hears nothing came back
+                    close_login();
+                    post();
+                    continue;
+                }
                 if (id == ID_PAGE) {
                     float x = 0, y = 0;
                     sscanf(val.c_str(), "%f %f", &x, &y);

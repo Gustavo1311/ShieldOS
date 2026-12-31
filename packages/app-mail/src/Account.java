@@ -47,6 +47,7 @@ final class Account {
 
     static final class Provider {
         final String name, imap, smtp, help;
+        String site = "";  // the page of the provider where an app password is made, opened in Véu
         final int imapPort, smtpPort;
         final String imapSec, smtpSec;
 
@@ -60,6 +61,11 @@ final class Account {
             smtpSec = ss;
             this.help = help;
         }
+
+        Provider site(String url) {
+            site = url;
+            return this;
+        }
     }
 
     static Provider[] providers() {
@@ -67,9 +73,9 @@ final class Account {
             new Provider("Gmail", "imap.gmail.com", 993, "ssl", "smtp.gmail.com", 465, "ssl",
                     T.t("O Gmail pede uma senha de app: em myaccount.google.com ative a verificação em duas etapas e crie uma em Segurança > Senhas de app. Use essa senha aqui, não a do Google.")),
             new Provider("Yahoo", "imap.mail.yahoo.com", 993, "ssl", "smtp.mail.yahoo.com", 465, "ssl",
-                    T.t("O Yahoo pede uma senha de app: em Segurança da conta, escolha Gerar senha de app.")),
+                    T.t("O Yahoo pede uma senha de app: em Segurança da conta, escolha Gerar senha de app.")).site("https://login.yahoo.com/account/security/app-passwords"),
             new Provider("iCloud", "imap.mail.me.com", 993, "ssl", "smtp.mail.me.com", 587, "starttls",
-                    T.t("O iCloud pede uma senha de app: em account.apple.com, Entrar e segurança > Senhas de app. O usuário é o seu email do iCloud.")),
+                    T.t("O iCloud pede uma senha de app: em account.apple.com, Entrar e segurança > Senhas de app. O usuário é o seu email do iCloud.")).site("https://account.apple.com/account/manage"),
         };
     }
 

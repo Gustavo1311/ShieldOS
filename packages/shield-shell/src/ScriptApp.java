@@ -82,7 +82,8 @@ final class ScriptApp extends ShellApp {
     //    "thin:RRGGBB": a thin bar of that color, edge to edge (under the search bar)
     // 13: "head" with the extra "pull:ID" too: the finger pulling down at the top of the page shows a ring that, let go
     //    far enough, sends a tap on ID (Véu: reload)
-    static final int UI_LEVEL = 13;
+    // 14: "empty": a screen with nothing to show (text the line, extra the icon), faint and not touchable
+    static final int UI_LEVEL = 14;
     /** The element of events that belong to no element: programs made before them ignore it. */
     private static final String NOWHERE = "0:-1";
     private int sent;
@@ -135,7 +136,8 @@ final class ScriptApp extends ShellApp {
     }
 
     private boolean login;
-    private static String loginJs() { return T.t("JavaScript ligado só para entrar na conta"); }  // in the language of now
+    private boolean loginNoted;  // the note "JavaScript ativado" was shown and went away
+    private static String loginJs() { return T.t("JavaScript ativado"); }  // in the language of now
 
     /** A window of the program, of that kind (normal or anonymous): the tab manager lists them. */
     boolean isTab(String program, boolean anon) { return !login && this.program.equals(program) && this.anon == anon; }
@@ -248,12 +250,14 @@ final class ScriptApp extends ShellApp {
         LinearLayout all = Ui.column(c);
         all.addView(head.box, new LinearLayout.LayoutParams(-1, -2));
         all.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (login) {  // at the bottom while the login is open: JavaScript is on only here
+        if (login && !loginNoted) {  // at the bottom for a few seconds when the login opens: JavaScript is on only here
             TextView note = Ui.text(c, loginJs(), 14, 0xFFFFFFFF);
             note.setGravity(Gravity.CENTER);
             note.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(10));
             note.setBackgroundColor(0xF02E2E32);
             all.addView(note, new LinearLayout.LayoutParams(-1, -2));
+            loginNoted = true;  // not again when the window is drawn again
+            note.postDelayed(() -> note.setVisibility(View.GONE), 3000);  // only for a few seconds
         }
         all.addView(foot.box, new LinearLayout.LayoutParams(-1, -2));
         push(page.body(all));
@@ -1153,6 +1157,23 @@ final class ScriptApp extends ShellApp {
                 i.setContentDescription(x.text);
                 return;
             }
+            case "empty": {
+                LinearLayout e = (LinearLayout) x.view;
+                ImageView i = (ImageView) e.getChildAt(0);
+                TextView t = (TextView) e.getChildAt(1);
+                String key = x.extra + "\0" + dim();
+                if (!key.equals(i.getTag())) {
+                    i.setImageDrawable(x.extra.isEmpty() ? null : icon(x.extra, dim()));
+                    i.setTag(key);
+                }
+                i.setVisibility(x.extra.isEmpty() ? View.GONE : View.VISIBLE);
+                i.setAlpha(0.25f);
+                t.setTextColor(dim());
+                t.setAlpha(0.35f);
+                if (!t.getText().toString().equals(x.text)) t.setText(x.text);
+                e.setContentDescription(x.text);
+                return;
+            }
             case "count": {
                 int n = 0;
                 try {
@@ -1360,6 +1381,21 @@ final class ScriptApp extends ShellApp {
                 break;
             }
             case "title": x.view = Ui.bold(Ui.text(c, "", 26, fg())); break;
+            case "empty": {  // nothing there: an icon and a line almost invisible, no touch and no effect
+                LinearLayout e = Ui.column(c);
+                e.setGravity(Gravity.CENTER_HORIZONTAL);
+                e.setPadding(Ui.dp(20), Ui.dp(120), Ui.dp(20), 0);
+                e.setClickable(false);
+                e.setFocusable(false);
+                ImageView i = new ImageView(c);
+                i.setClickable(false);
+                e.addView(i, new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
+                TextView t = Ui.text(c, "", 14, dim());
+                t.setGravity(Gravity.CENTER);
+                e.addView(t, Ui.wide(10));
+                x.view = e;
+                break;
+            }
             case "error": x.view = Ui.text(c, "", 16, Theme.danger()); break;
             default: x.view = Ui.text(c, "", 16, fg());
         }
