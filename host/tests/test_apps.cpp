@@ -1324,7 +1324,8 @@ int main(int argc, char **argv) {
         int r = call({"win_open", "sxweb", "login", "https://accounts.example/", "http://127.0.0.1:5/"});
         win = r == 0 ? strtoll(out.c_str(), nullptr, 10) : 0;
         seen = 0;
-        check(r == 0 && wait("JavaScript ligado só para entrar na conta"), "the login window says JavaScript is on only for it");
+        check(r == 0 && wait("JavaScript ativado"), "the login window says JavaScript is on");
+        check(wait(std::string("icon") + '\0' + "51") && frame.find("Pesquisar ou digitar endereço") == std::string::npos, "the login has X and no search bar");
         appwin::send(win, std::string("1") + '\0' + "value" + '\0' + std::to_string(seen) + ":2" + '\0' + "http://127.0.0.1:5/?code=abc&state=x");
         appwin::send(win, std::string("2") + '\0' + "submit" + '\0' + std::to_string(seen) + ":2" + '\0' + "");
         std::string back = "/home/ana/.cache/veu-login-" + std::to_string((long long)win);

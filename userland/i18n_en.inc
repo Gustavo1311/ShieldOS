@@ -1010,6 +1010,8 @@
 {"Com restrição", "Restricted"},
 {"Ativar javascript", "Enable JavaScript"},
 {"JavaScript ligado só para entrar na conta", "JavaScript on only to sign in to the account"},
+{"JavaScript ativado", "JavaScript on"},
+{"Fechar", "Close"},
 {"Sites", "Sites"},
 {"Permissões de sites", "Site permissions"},
 {"Ativar cookies", "Enable cookies"},

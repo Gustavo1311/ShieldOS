@@ -763,10 +763,8 @@ public final class MailApp extends ShellApp {
         for (int i = 0; i < ps.length; i++) {
             Account.Provider pr = ps[i];
             names[i] = pr.name;
-            if (pr.name.equals("Gmail"))  // in the page of Google (in Véu), or with an app password
-                acts[i] = () -> shell.menu("Gmail", new String[] {T.t("Entrar com o Google"), T.t("Usar senha de app")}, null,
-                        new Runnable[] {() -> googleLogin(null), () -> accountForm(null, pr)});
-            else acts[i] = () -> accountForm(null, pr);
+            if (pr.name.equals("Gmail")) acts[i] = () -> googleLogin(null);  // straight to the page of Google, in Véu
+            else acts[i] = () -> siteLogin(pr);
         }
         names[ps.length] = "Outlook / Hotmail";
         acts[ps.length] = () -> microsoftLogin(null);
@@ -910,7 +908,7 @@ public final class MailApp extends ShellApp {
         return null;
     }
 
-    /** Outlook: the page of Microsoft inside Email (an Android WebView), with JavaScript only in it. */
+    /** Outlook: the page of Microsoft in Véu, with full JavaScript only in that window; it comes back here at the end. */
     private void microsoftLogin(Account old) {
         OAuth o = OAuth.of(OAuth.MICROSOFT);
         if (o == null) {
@@ -918,49 +916,21 @@ public final class MailApp extends ShellApp {
                     .button(T.t("Fechar"), Ui.FLAT, null);
             return;
         }
-        Page p = page(T.t("Entrar com a Microsoft"));
-        android.webkit.WebView w = new android.webkit.WebView(c);
-        android.webkit.WebSettings ws = w.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(false);
-        ws.setAllowContentAccess(false);
-        w.setContentDescription(T.t("Entrar com a Microsoft"));
-        boolean[] gone = {false};
-        Runnable clean = () -> {  // nothing of the page stays: cookies and storage go with it
-            if (gone[0]) return;
-            gone[0] = true;
-            w.stopLoading();
-            android.webkit.CookieManager.getInstance().removeAllCookies(null);
-            android.webkit.WebStorage.getInstance().deleteAllData();
-            w.destroy();
-        };
-        w.setWebViewClient(new android.webkit.WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) { return caught(r.getUrl().toString()); }
-
-            @Override
-            public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) { caught(url); }
-
-            private boolean caught(String url) {
-                if (gone[0] || url == null || !url.startsWith(OAuth.MS_BACK)) return false;
-                pop();
-                clean.run();
-                finishLogin(o, url, old);
-                return true;
-            }
+        shell.openLogin(o.url(OAuth.MS_BACK), OAuth.MS_BACK, to -> {
+            if (to == null) return;  // closed with X or Voltar: nothing to say
+            shell.toast(T.t("JavaScript do Véu desligado de novo"));
+            finishLogin(o, to, old);
         });
-        p.onBack = () -> {
-            if (!gone[0] && w.canGoBack()) {
-                w.goBack();
-                return true;
-            }
-            clean.run();
-            return false;
-        };
-        p.body(w);
-        push(p);
-        w.loadUrl(o.url(OAuth.MS_BACK));
+    }
+
+    /** Yahoo and iCloud: the page of the provider where an app password is made, in Véu; closed, the form for it. */
+    private void siteLogin(Account.Provider pr) {
+        if (pr.site.isEmpty()) {
+            accountForm(null, pr);
+            return;
+        }
+        String back = "http://127.0.0.1:" + (20000 + new java.security.SecureRandom().nextInt(40000)) + "/";  // never reached
+        shell.openLogin(pr.site, back, to -> accountForm(null, pr));
     }
 
     /** Gmail: the page of Google in Véu, with full JavaScript only in that window; it comes back here at the end. */
@@ -974,12 +944,8 @@ public final class MailApp extends ShellApp {
         }
         String back = "http://127.0.0.1:" + (20000 + new java.security.SecureRandom().nextInt(40000)) + "/";
         shell.openLogin(o.url(back), back, to -> {
+            if (to == null) return;  // closed with X or Voltar: nothing to say
             shell.toast(T.t("JavaScript do Véu desligado de novo"));
-            if (to == null) {
-                shell.dialog(T.t("Login cancelado"), T.t("JavaScript do Véu desligado de novo") + ". " + T.t("Se o Google não deixou entrar pelo Véu, use uma senha de app."), null)
-                        .button(T.t("Usar senha de app"), Ui.SUGGESTED, () -> accountForm(null, pr)).button(T.t("Fechar"), Ui.FLAT, null);
-                return;
-            }
             finishLogin(o, to, old);
         });
     }
