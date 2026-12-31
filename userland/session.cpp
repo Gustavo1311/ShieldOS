@@ -523,9 +523,11 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
         bool library = u::starts_with(head, "#!shield-native ");
         if (!library && !u::starts_with(head, "#!native javavm\n")) return -ENOEXEC;
         bool anon = arg(2) == "anon";  // another kind of window of the same program, like an anonymous tab
-        // the login of Email in Véu: opens the address, and the way back (only to this phone) comes back to Email
+        // the login of Email in Véu: opens the address, and the way back (only to this phone) comes back to Email.
+        // Microsoft gives back its own page for apps (nativeclient): Véu stops there and does not open it
         bool login = arg(2) == "login";
-        if (login && (u::trim(head) != "#!shield-native sxweb" || !u::starts_with(arg(3), "https://") || !u::starts_with(arg(4), "http://127.0.0.1:") ||
+        bool back_ok = u::starts_with(arg(4), "http://127.0.0.1:") || arg(4) == "https://login.microsoftonline.com/common/oauth2/nativeclient";
+        if (login && (u::trim(head) != "#!shield-native sxweb" || !u::starts_with(arg(3), "https://") || !back_ok ||
                       arg(3).find_first_of(" \t\r\n") != std::string::npos || arg(4).find_first_of(" \t\r\n") != std::string::npos))
             return -EINVAL;
         if ((anon && !library) || (!anon && !login && !arg(2).empty())) return -EINVAL;

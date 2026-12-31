@@ -1321,6 +1321,11 @@ int main(int argc, char **argv) {
         // the login of Email (Gmail) in Véu: only https, only back to this phone, only Véu
         check(call({"win_open", "sxweb", "login", "http://accounts.example/", "http://127.0.0.1:5/"}) == -EINVAL, "the login opens only https pages");
         check(call({"win_open", "sxweb", "login", "https://accounts.example/", "https://outro.example/"}) == -EINVAL, "the login goes back only to this phone");
+        check(call({"win_open", "sxweb", "login", "https://accounts.example/", "https://login.microsoftonline.com/common/oauth2/nativeclient/x"}) == -EINVAL,
+              "only the exact page of Microsoft for apps is a way back");
+        int ms = call({"win_open", "sxweb", "login", "https://accounts.example/", "https://login.microsoftonline.com/common/oauth2/nativeclient"});
+        check(ms == 0, "the login of Outlook goes back to the page of Microsoft for apps");
+        if (ms == 0) call({"win_close", std::to_string(strtoll(out.c_str(), nullptr, 10))}), usleep(300000);
         int r = call({"win_open", "sxweb", "login", "https://accounts.example/", "http://127.0.0.1:5/"});
         win = r == 0 ? strtoll(out.c_str(), nullptr, 10) : 0;
         seen = 0;
