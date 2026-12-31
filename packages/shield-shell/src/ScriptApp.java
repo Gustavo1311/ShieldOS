@@ -96,7 +96,7 @@ final class ScriptApp extends ShellApp {
     private boolean wearing;    // Theme.dark holds the theme of this window right now,
     private boolean system;     // and this was the one of the system
     private boolean hold;  // the program wants "hold" when an icon is touched and held
-    private java.util.Set<Integer> holdIds;  // only these icons ("hold=8,12"); null: all of them ("hold=1")
+    private java.util.Set<String> holdIds;  // only these icons ("hold=8,12"); null: all of them ("hold=1")
     private boolean capture;  // the program lets the screen be captured while its window is in front
     private FrameLayout sheetCard;
 
@@ -315,12 +315,7 @@ final class ScriptApp extends ShellApp {
                 holdIds = null;
                 if (hold && !v.equals("1")) {
                     holdIds = new java.util.HashSet<>();
-                    for (String id : v.split(","))
-                        try {
-                            holdIds.add(Integer.parseInt(id.trim()));
-                        } catch (NumberFormatException e) {
-                            // not a number: left out
-                        }
+                    for (String id : v.split(",")) holdIds.add(id.trim());  // as the ids of the items come: text
                 }
                 continue;
             }
