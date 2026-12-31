@@ -396,6 +396,22 @@ int remove_tree(const std::string &path) {
     return sys_unlink(path.c_str());
 }
 
+void give_kept_backups(const std::string &user) {
+    kpasswd_t pw;
+    if (sys_getpwnam(user.c_str(), &pw) < 0) return;
+    const std::string kept = "/var/lib/shield-backup/guardados", mine = std::string(pw.home) + "/Backup";
+    std::vector<kdirent_t> ents;
+    if (list_dir(kept, ents) < 0) return;
+    for (auto &e : ents) {
+        std::string n = e.name;
+        if (e.type != KT_REG || !ends_with(n, ".sbk")) continue;
+        if (sys_mkdir(mine.c_str(), 0700) == 0) sys_chown(mine.c_str(), (int)pw.uid, (int)pw.gid);
+        std::string to = mine + "/" + n;
+        if (sys_rename((kept + "/" + n).c_str(), to.c_str()) == 0) sys_chown(to.c_str(), (int)pw.uid, (int)pw.gid);
+    }
+    sys_rmdir(kept.c_str());
+}
+
 int list_dir(const std::string &path, std::vector<kdirent_t> &out, bool sorted) {
     kdirent_t *list = nullptr;
     int n = 0;

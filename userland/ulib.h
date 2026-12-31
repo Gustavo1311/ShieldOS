@@ -72,6 +72,8 @@ bool exists(const std::string &p);
 bool is_dir(const std::string &p);
 int mkdir_p(const std::string &path, uint32_t mode = 0755);
 int remove_tree(const std::string &path);
+// the backups kept by factory-reset (/var/lib/shield-backup/guardados) into ~/Backup of the account, which gets them
+void give_kept_backups(const std::string &user);
 int list_dir(const std::string &path, std::vector<kdirent_t> &out, bool sorted = true);
 
 std::string hex(const uint8_t *b, size_t n);

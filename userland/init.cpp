@@ -180,6 +180,7 @@ static int first_boot_setup() {
             u::err("Erro: %s\n\n", u::strerr(r).c_str());
             continue;
         }
+        u::give_kept_backups(name);  // the backups kept by factory-reset go to this first account
         u::out(C_GREEN "Conta '%s' criada." C_RESET " Use-a para entrar abaixo.\n\n", name.c_str());
         return 0;
     }

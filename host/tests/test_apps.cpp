@@ -833,7 +833,7 @@ int main(int argc, char **argv) {
             wait("Fechar menu");
             std::string st = style_of();
             check(st.find("foot=#E8EAED") != std::string::npos && st.find("sheet=#FFFFFF") != std::string::npos &&
-                      st.find("off=#9AA0A6") != std::string::npos && st.find("hold=1") != std::string::npos,
+                      st.find("off=#9AA0A6") != std::string::npos && st.find("hold=24;") != std::string::npos,
                   "Véu picks its look: the bottom bar gray, the menu white, the darker gray circle");
             check(frame.find("M2,3h20v0.8H2z") == std::string::npos, "with its own colors, the whole icon of Desktop, almost the color of the circle");
             event("hold", 24, "");
@@ -1159,7 +1159,7 @@ int main(int argc, char **argv) {
                 const std::string on_pin = std::string("pin") + '\0' + "-1" + '\0' + "Conectado à rede tor";
                 rede();
                 check(frame.find(on_pin + '\0' + "100") != std::string::npos, "connected: the notification is in every frame (level 11: at 100%)");
-                check(frame.find(std::string("text") + '\0' + "-1" + '\0' + "Ativar a rede tor para navegar em segurança." + '\0' + "lead") != std::string::npos,
+                check(frame.find(std::string("text") + '\0' + "-1" + '\0' + "Ative a rede tor para navegar em segurança." + '\0' + "lead") != std::string::npos,
                       "Rede Tor: the centered line at the top");
                 event("value", 8531, "0");
                 check(wait("Tor desligado: os sites veem o seu endereço IP.") && frame.find(std::string("pin") + '\0') == std::string::npos &&

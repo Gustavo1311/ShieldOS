@@ -313,6 +313,7 @@ int session_call(const std::vector<std::string> &a, std::string &out) {
             u::load_locale();
         }
         int r = sys_useradd(arg(1).c_str(), arg(2).c_str(), 1);
+        if (r >= 0) u::give_kept_backups(arg(1));  // the backups kept by Ajustes > Restaurar (factory-reset)
         ksession_root_end(saved);
         return r < 0 ? r : 0;
     }

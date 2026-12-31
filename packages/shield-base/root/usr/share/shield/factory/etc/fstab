@@ -1,0 +1,3 @@
+# /etc/fstab - partitions of the virtual disks mounted when the system starts (disk boot).
+# <device or UUID=...>   <mount point>   <format>   <options>   <dump>   <check>
+# /dev/vda1   /mnt/dados   ext4   defaults   0   2

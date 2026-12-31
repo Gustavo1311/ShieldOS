@@ -82,6 +82,8 @@ target_link_libraries(test_python Threads::Threads)
 enable_testing()
 add_test(NAME web COMMAND bash -c "javac -encoding UTF-8 -d '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/WebImages.java' && java -cp '${CMAKE_BINARY_DIR}/webimg' WebImages '${CMAKE_BINARY_DIR}/webimg' && $<TARGET_FILE:test_web> '${CMAKE_BINARY_DIR}/webimg' '${CMAKE_CURRENT_LIST_DIR}/tests/webp'")
 set_tests_properties(web PROPERTIES TIMEOUT 300)
+# Ajustes > Restaurar (factory-reset) puts back the copies of shield-base: they must be the files of rootfs/
+add_test(NAME factory_files COMMAND bash -c "cd '${CMAKE_CURRENT_LIST_DIR}/../packages/shield-base/root/usr/share/shield/factory' && find . -type f | while read -r f; do cmp \"$f\" \"${CMAKE_CURRENT_LIST_DIR}/../rootfs/$f\" || exit 1; done && for f in passwd group shadow hostname fstab firewall.rules shield/privacy.conf spi/spi.conf; do cmp etc/$f '${CMAKE_CURRENT_LIST_DIR}/../rootfs/etc/'$f || exit 1; done && ls '${CMAKE_CURRENT_LIST_DIR}/../rootfs/etc/spi/perms' | grep -v '^\\.' | while read -r p; do cmp etc/spi/perms/$p '${CMAKE_CURRENT_LIST_DIR}/../rootfs/etc/spi/perms/'$p || exit 1; done")
 add_test(NAME abi COMMAND python3 ${CMAKE_CURRENT_LIST_DIR}/../tools/gen_abi.py --check)
 add_test(NAME crypto COMMAND test_crypto)
 add_test(NAME kernel_loader COMMAND test_kernel_loader $<TARGET_FILE:shieldkernel> ${CMAKE_BINARY_DIR}/kloader)

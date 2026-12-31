@@ -12,6 +12,8 @@
 #include "hostfs.h"
 #include "zipfile.h"
 #include "../userland/spi_format.h"
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 
@@ -184,7 +186,16 @@ int main(int argc, char **argv) {
             std::vector<hostfs::Item> files;
             hostfs::walk(dir + "/root", "", files);
             std::vector<spi::Entry> entries;
-            for (auto &f : files) entries.push_back({f.dir ? 'd' : 'f', f.dir ? 0755u : (f.exec ? 0755u : 0644u), f.rel, f.data});
+            // values kept out of the code (Secrets of the build): @GOOGLE_OAUTH_SECRET@ in the files of the package
+            // becomes "hex:" and the value in hexadecimal, so the published packages do not carry it as text
+            const char *google = getenv("SHIELD_GOOGLE_OAUTH_SECRET");
+            std::string google_hex = google && *google ? "hex:" + spi::to_hex((const uint8_t *)google, strlen(google)) : "";
+            for (auto &f : files) {
+                std::string data = f.data;
+                if (!google_hex.empty())
+                    for (size_t p; (p = data.find("@GOOGLE_OAUTH_SECRET@")) != std::string::npos;) data.replace(p, 21, google_hex);
+                entries.push_back({f.dir ? 'd' : 'f', f.dir ? 0755u : (f.exec ? 0755u : 0644u), f.rel, data});
+            }
             if (!arch.empty()) {
                 std::string tag = "tor:" + arch;
                 uint8_t msg[64], sig[64];
