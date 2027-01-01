@@ -112,6 +112,7 @@ final class AppLoader {
     }
 
     private static void refuse(Shell shell, String why) {
+        shell.notOpened();
         shell.dialog(T.t("Aplicativo recusado"), why, null).button(T.t("Fechar"), Ui.FLAT, null);
     }
 }

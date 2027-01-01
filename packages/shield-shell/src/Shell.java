@@ -1209,7 +1209,10 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     private void present(Entry e, ShellApp app, Object arg) {
-        if (lock != null) return;  // locked while the app was loading
+        if (lock != null) {  // locked while the app was loading
+            hideSplashNow();
+            return;
+        }
         Window w = find(e.id);
         if (w == null) {
             w = new Window();
@@ -1268,6 +1271,19 @@ public final class Shell extends FrameLayout implements Desk {
         windowHost.setTranslationY(0);
         windowHost.setVisibility(VISIBLE);
         desk.view().setVisibility(GONE);
+        postDelayed(() -> { if (splash == f && find(e.id) == null) notOpened(); }, 30000);  // a load that never answers
+    }
+
+    /** The app did not open (refused, or its code never came): the screen of its icon goes, back to where it was. */
+    void notOpened() {
+        if (splash == null) return;
+        hideSplashNow();
+        if (lock != null || boot != null) return;
+        if (current != null) focus(current);
+        else {
+            windowHost.setVisibility(GONE);
+            desk.view().setVisibility(VISIBLE);
+        }
     }
 
     /** The app drew itself (a program: its first frame): the screen of its icon goes, after it was seen a moment. */
