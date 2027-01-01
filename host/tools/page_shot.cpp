@@ -4,6 +4,8 @@
 // Facebook as Véu sees them. Everything comes by curl (the host version of Shield OS has no TLS); text is drawn as
 // bars of its color, as wide as it measures.
 //   page_shot https://duckduckgo.com/ out.png [width]
+#include <thread>
+#include <chrono>
 #include "../../userland/browser.cpp"
 
 #include <zlib.h>
@@ -201,16 +203,23 @@ int shot(const std::string &address, const std::string &png, int width) {
             fwrite(code.data(), 1, code.size(), o);
             fclose(o);
         }
-        printf("script %d: %s\n", dumped, name.c_str());
+        static auto t0 = std::chrono::steady_clock::now();
+        printf("script %d: %s (%ld ms)\n", dumped, name.c_str(), (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
     };
     b.on_script = [&](js::Engine &e) {
         if (getenv("JS_CAUGHT")) e.trace_caught = atoi(getenv("JS_CAUGHT"));
     };
     bool ok = b.load(address);
-    if (b.page.js) {
-        for (int i = 0; i < 5; i++) b.page.js->run_timers(b.page.js->now() + 1000 * (i + 1));  // a few seconds of timers and answers
-        b.restyle();
+    // a few seconds of timers and answers, as the window does: scripts the page added run, and it may move on
+    int seconds = getenv("SECONDS_RUN") ? atoi(getenv("SECONDS_RUN")) : 10;
+    {  // in real time, as the window does: the frames and the page answer each other within their time-outs
+        auto t0 = std::chrono::steady_clock::now();
+        while (b.page.js && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(seconds)) {
+            long next = b.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(next < 0 ? 50 : std::min(50L, std::max(1L, next))));
+        }
     }
+    if (b.page.js) b.restyle();
     printf("Página: %s\n", b.page.url.c_str());
     if (!ok || !b.page.doc) {
         printf("não abriu: %s\n%s\n", b.error_title.c_str(), b.error_text.c_str());
@@ -264,6 +273,32 @@ int shot(const std::string &address, const std::string &png, int width) {
     printf("scripts: %zu linhas no console, %zu erros\n", b.page.console.size(), errors);
     if (getenv("CONSOLE"))  // the lines themselves
         for (size_t i = 0; i < b.page.console.size() && i < 2000; i++) printf("  console: %s\n", b.page.console[i].substr(0, 300).c_str());
+    if (getenv("EVAL_TOP") && b.page.js) {  // EVAL_TOP=code: what it gives in the page (debugging)
+        try {
+            js::Value v = b.page.js->eval_code(getenv("EVAL_TOP"));
+            printf("eval: %s\n", b.page.js->to_string(v).substr(0, 20000).c_str());
+        } catch (...) {
+            printf("eval: (erro)\n");
+        }
+    }
+    for (auto &kv : b.page.frames) {  // the frames of the page
+        const Browser &f = *kv.second;
+        printf("quadro: %s (%.0f de largura, %zu coisas desenhadas, %zu linhas no console)\n", f.page.url.substr(0, 200).c_str(), f.width, f.page.lay.ops.size(), f.page.console.size());
+        if (getenv("CONSOLE"))
+            for (size_t i = 0; i < f.page.console.size() && i < 2000; i++) printf("    console: %s\n", f.page.console[i].substr(0, 300).c_str());
+        if (getenv("EVAL_FRAME") && f.page.js) {  // EVAL_FRAME=code: what it gives in the frame (debugging)
+            try {
+                js::Value v = f.page.js->eval_code(getenv("EVAL_FRAME"));
+                printf("    eval: %s\n", f.page.js->to_string(v).substr(0, 20000).c_str());
+            } catch (...) {
+                printf("    eval: (erro)\n");
+            }
+        }
+        if (f.page.doc) {
+            std::string t = trim(dump_text(*f.page.doc, 78).text);
+            printf("    texto do quadro: %zu caracteres\n%s\n", t.size(), t.substr(0, 600).c_str());
+        }
+    }
     std::string text = trim(dump_text(*b.page.doc, 78).text);
     printf("texto: %zu caracteres\n%s\n", text.size(), text.substr(0, 800).c_str());
     if (!s.save(png)) {

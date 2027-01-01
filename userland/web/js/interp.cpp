@@ -206,7 +206,18 @@ public:
         return nullptr;
     }
 
+    // with (obj): the scope whose object has the name, before the one that declares it
+    Env *with_scope(Env *env, const std::string &name) {
+        for (Env *e = env; e; e = e->parent) {
+            if (e->with && E.has(Value(e->with), name)) return e;
+            if (e->vars.count(name)) return nullptr;
+        }
+        return nullptr;
+    }
+
     Value get_var(Env *env, const std::string &name) {
+        if (E.any_with)
+            if (Env *w = with_scope(env, name)) return E.get(Value(w->with), name);
         if (Value *v = lookup(env, name)) return *v;
         // the global object holds window, document and everything declared with var at the top
         auto it = E.global->props.find(name);
@@ -221,6 +232,11 @@ public:
     }
 
     void set_var(Env *env, const std::string &name, const Value &v) {
+        if (E.any_with)
+            if (Env *w = with_scope(env, name)) {
+                E.set(Value(w->with), name, v);
+                return;
+            }
         if (Value *p = lookup(env, name)) {
             *p = v;
             return;
@@ -270,6 +286,7 @@ public:
             case Ast::DoWhile:
             case Ast::Try:
             case Ast::Labeled:
+            case Ast::With:
             case Ast::Switch:
             case Ast::Case:
                 for (auto &c : n->k) hoist(c.get(), env, false);
@@ -826,7 +843,8 @@ public:
         }
         if (!fo->arrow) {
             env->has_this = true;
-            env->this_val = self;
+            // not strict: a call without an object (f(), f.call(null)) gets window, as in the browsers
+            env->this_val = !f->strict && (self.t == Value::Undef || self.t == Value::Null) ? Value(E.global) : self;
             if (info_of(f) & ARGUMENTS) {
                 Obj *argo = E.make(Kind::Arguments, E.object_proto);
                 argo->arr = args;
@@ -997,7 +1015,7 @@ public:
                         for (auto &k : E.keys(o)) {
                             if (builtin) {
                                 auto it = o->props.find(k);
-                                if (it != o->props.end() && it->second.obj() && (it->second.o->native || it->second.o->kind == Kind::Accessor)) continue;
+                                if (it != o->props.end() && it->second.obj() && (it->second.o->native || it->second.o->prelude || it->second.o->kind == Kind::Accessor)) continue;
                             }
                             if (std::find(seen.begin(), seen.end(), k) == seen.end()) {
                                 seen.push_back(k);
@@ -1020,6 +1038,14 @@ public:
                     if (stop) break;
                 }
                 return Flow::Normal;
+            }
+            case Ast::With: {
+                Value o = eval(n->k[0].get(), env);
+                if (o.t == Value::Undef || o.t == Value::Null) E.throw_error("TypeError", "with needs an object");
+                Env *w = E.new_env(env);
+                w->with = o.obj() ? o.o : E.to_object(o);
+                E.any_with = true;
+                return exec(n->k[1].get(), w);
             }
             case Ast::Labeled: {
                 Flow f = exec(n->k[0].get(), env, n->s);
@@ -1351,7 +1377,7 @@ public:
             case Ast::Array: {
                 Obj *a = E.make_array();
                 for (auto &c : n->k) {
-                    if (c->type == Ast::Hole) a->arr.push_back(Value());
+                    if (c->type == Ast::Hole) a->arr.push_back(Value::hole());
                     else if (c->type == Ast::Spread)
                         for (auto &v : iterate(eval(c->k[0].get(), env))) a->arr.push_back(v);
                     else a->arr.push_back(eval(c.get(), env));
@@ -1365,7 +1391,7 @@ public:
                     if (c->type == Ast::Spread) {
                         Value src = eval(c->k[0].get(), env);
                         if (src.obj())
-                            for (auto &key : E.keys(src.o)) E.define(o, key, E.get(src, key));
+                            for (auto &key : E.copy_keys(src.o)) E.define(o, key, E.get(src, key));
                         else if (src.t == Value::Str) {
                             size_t i = 0;
                             for (auto &ch : iterate(src)) E.define(o, std::to_string(i++), ch);
@@ -1447,7 +1473,7 @@ public:
                     return st == 1 ? v.o->props["__value"] : Value();
                 }
                 if (op == "typeof") {
-                    if (n->k[0]->type == Ast::Ident && !lookup(env, n->k[0]->s) && !E.global->props.count(n->k[0]->s)) {
+                    if (n->k[0]->type == Ast::Ident && !lookup(env, n->k[0]->s) && !E.global->props.count(n->k[0]->s) && !(E.any_with && with_scope(env, n->k[0]->s))) {
                         const std::string &s = n->k[0]->s;
                         if (s == "undefined") return Value("undefined");
                         if (s != "null" && s != "true" && s != "false" && s != "NaN" && s != "Infinity") return Value("undefined");
@@ -1681,8 +1707,12 @@ public:
         } else {
             fn = eval(callee, env);
             if (n->flag && fn.nullish()) throw Short{};
+            if (E.any_with && callee->type == Ast::Ident)  // with (o) f(): a method of o, called on it
+                if (Env *w = with_scope(env, callee->s)) self = Value(w->with);
         }
-        if (!E.callable(fn)) E.throw_error("TypeError", (callee->type == Ast::Ident ? callee->s : std::string("expression")) + " is not a function");
+        if (!E.callable(fn))
+            E.throw_error("TypeError", (callee->type == Ast::Ident ? callee->s : std::string("expression")) + " is not a function" +
+                                           (E.trace_caught > 0 ? " [a " + E.type_of(fn) + " @" + std::to_string(callee->pos) + "]" : ""));
         std::vector<Value> a = args_of(n, 1, env);
         return E.call(fn, self, a);
     }
@@ -2102,6 +2132,264 @@ Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
     XS.prototype.serializeToString = function (node) { return node.nodeType === 9 ? node.documentElement.outerHTML : node.outerHTML !== undefined ? node.outerHTML : node.textContent; };
     g.XMLSerializer = XS;
   }
+  // MutationObserver: the DOM (mutated in dom.cpp) calls __mo_notify while some observer observes; the records go
+  // to the callbacks in a microtask, as in the browsers (knockout and Vue schedule their work so)
+  (function () {
+    var active = [], queued = false, burst = 0, resetting = false;
+    var on = g.__mo_on;
+    function MutationObserver(cb) {
+      if (typeof cb !== "function") throw new TypeError("MutationObserver needs a function");
+      this._cb = cb; this._targets = []; this._records = [];
+    }
+    MutationObserver.prototype.observe = function (target, opts) {
+      if (!target || typeof target !== "object") throw new TypeError("observe needs a node");
+      var o = {};
+      opts = opts || {};
+      for (var k in opts) o[k] = opts[k];
+      if ((o.attributeFilter || o.attributeOldValue) && o.attributes === undefined) o.attributes = true;
+      if (o.characterDataOldValue && o.characterData === undefined) o.characterData = true;
+      for (var i = 0; i < this._targets.length; i++) if (this._targets[i].t === target) { this._targets[i].o = o; return; }
+      this._targets.push({t: target, o: o});
+      if (active.indexOf(this) < 0) active.push(this);
+      on(true);
+    };
+    MutationObserver.prototype.disconnect = function () {
+      this._targets = []; this._records = [];
+      var i = active.indexOf(this);
+      if (i >= 0) active.splice(i, 1);
+      if (!active.length) on(false);
+    };
+    MutationObserver.prototype.takeRecords = function () { return this._records.splice(0, this._records.length); };
+    function deliver() {
+      queued = false;
+      if (++burst > 500) return;  // an observer that changes what it observes, without end
+      if (!resetting) { resetting = true; setTimeout(function () { burst = 0; resetting = false; }, 0); }
+      var list = active.slice();
+      for (var i = 0; i < list.length; i++) {
+        var mo = list[i];
+        if (!mo._records.length) continue;
+        var r = mo.takeRecords();
+        try { mo._cb.call(mo, r, mo); } catch (e) { if (g.console) console.error(e && e.message ? e.message : String(e)); }
+      }
+    }
+    Object.defineProperty(g, "__mo_notify", {configurable: true, writable: true, enumerable: false, value: function (type, target, name, added, removed) {
+      var any = false;
+      for (var i = 0; i < active.length; i++) {
+        var mo = active[i];
+        for (var j = 0; j < mo._targets.length; j++) {
+          var t = mo._targets[j].t, o = mo._targets[j].o;
+          if (t !== target && !(o.subtree && t.contains && t.contains(target))) continue;
+          if (type === "attributes" && (!o.attributes || (o.attributeFilter && o.attributeFilter.indexOf(name) < 0))) continue;
+          if (type === "childList" && !o.childList) continue;
+          if (type === "characterData" && !o.characterData) continue;
+          mo._records.push({type: type, target: target, attributeName: name, attributeNamespace: null, oldValue: null,
+            addedNodes: added ? [added] : [], removedNodes: removed ? [removed] : [], previousSibling: null, nextSibling: null});
+          any = true;
+          break;
+        }
+      }
+      if (any && !queued) { queued = true; queueMicrotask(deliver); }
+    }});
+    g.MutationObserver = MutationObserver;
+    if (!g.Image) {  // new Image(w, h): an <img> (pictures that preload or check a background)
+      g.Image = function Image(w, h) {
+        var i = document.createElement("img");
+        if (w !== undefined) i.width = w;
+        if (h !== undefined) i.height = h;
+        return i;
+      };
+    }
+    // postMessage between this page, the page around it (a frame) and its frames: the data goes as JSON (what
+    // structuredClone keeps of plain data), the browser checks the target origin
+    (function () {
+      var post = g.__post, wins = new Map(), up = null;
+      function pack(d) {
+        try { var t = JSON.stringify({d: d}); return t === undefined ? '{"d":null}' : t; } catch (e) { return '{"d":null}'; }
+      }
+      function target(t) { if (t && typeof t === "object") t = t.targetOrigin; return t === undefined ? "/" : String(t); }
+      function remote(kind, node) {
+        var w = {
+          postMessage: function (d, t) { post(kind, node, pack(d), target(t)); },
+          closed: false, length: 0, opener: null,
+          focus: function () {}, blur: function () {}, close: function () {},
+          addEventListener: function () {}, removeEventListener: function () {}
+        };
+        w.self = w.window = w.frames = w;
+        return w;
+      }
+      g.__frame_window = function (node) {
+        if (!node || !node.isConnected) return null;
+        var w = wins.get(node);
+        if (!w) { w = remote(2, node); wins.set(node, w); }
+        return w;
+      };
+      if (g.__in_frame) {
+        up = remote(1, null);
+        up.parent = up.top = up;
+        for (var k of ["parent", "top"]) Object.defineProperty(g, k, {configurable: true, enumerable: true, get: function () { return up; }, set: function () {}});
+      }
+      g.postMessage = function (d, t) { post(0, null, pack(d), target(t)); };
+      Object.defineProperty(g, "__hashchange", {configurable: true, writable: true, enumerable: false, value: function (from, to) {
+        setTimeout(function () {
+          var ev = new Event("hashchange");
+          ev.oldURL = from;
+          ev.newURL = to;
+          g.dispatchEvent(ev);
+        }, 0);
+      }});
+      // now: no script of this page is running (the message comes from a frame or the page around it, which run
+      // apart in the browsers): it is a task of its own, delivered at once; otherwise after the script
+      Object.defineProperty(g, "__receive", {configurable: true, writable: true, enumerable: false, value: function (json, origin, from, node, now) {
+        function deliver() {
+          var data = null;
+          try { data = JSON.parse(json).d; } catch (e) {}
+          var source = from === 0 ? g : from === 1 ? up : g.__frame_window(node);
+          var ev = new MessageEvent("message", {data: data, origin: origin, source: source, ports: [], lastEventId: ""});
+          ev.isTrusted = true;
+          g.dispatchEvent(ev);
+        }
+        if (now) deliver();
+        else setTimeout(deliver, 0);
+      }});
+      if (!g.MessageChannel) {  // two ports in the same page: what one posts, the other gets after the script
+        var Port = function MessagePort() { this.onmessage = null; this._other = null; this._l = []; this._closed = false; };
+        Port.prototype.postMessage = function (d) {
+          var o = this._other, t = pack(d);
+          if (!o || this._closed) return;
+          setTimeout(function () {
+            if (o._closed) return;
+            var ev = {type: "message", data: JSON.parse(t).d, origin: "", source: null, ports: [], target: o, currentTarget: o};
+            if (typeof o.onmessage === "function") o.onmessage(ev);
+            o._l.slice().forEach(function (f) { f.call(o, ev); });
+          }, 0);
+        };
+        Port.prototype.addEventListener = function (type, f) { if (type === "message" && typeof f === "function") this._l.push(f); };
+        Port.prototype.removeEventListener = function (type, f) { var i = this._l.indexOf(f); if (i >= 0) this._l.splice(i, 1); };
+        Port.prototype.start = function () {};
+        Port.prototype.close = function () { this._closed = true; };
+        g.MessagePort = Port;
+        g.MessageChannel = function MessageChannel() {
+          this.port1 = new Port(); this.port2 = new Port();
+          this.port1._other = this.port2; this.port2._other = this.port1;
+        };
+      }
+    })();
+    // what newer pages (and core-js, which Apple and Microsoft bring) look for
+    if (!Object.isExtensible) Object.isExtensible = function (o) { return (typeof o === "object" && o !== null || typeof o === "function") && !Object.isFrozen(o); };
+    if (!Object.prototype.__defineGetter__) {  // the old ways to make getters and setters
+      var hid = function (k, f) { Object.defineProperty(Object.prototype, k, {value: f, writable: true, configurable: true, enumerable: false}); };
+      hid("__defineGetter__", function (k, f) { Object.defineProperty(this, k, {get: f, enumerable: true, configurable: true}); });
+      hid("__defineSetter__", function (k, f) { Object.defineProperty(this, k, {set: f, enumerable: true, configurable: true}); });
+      var look = function (which) {
+        return function (k) {
+          for (var o = this; o; o = Object.getPrototypeOf(o)) {
+            var d = Object.getOwnPropertyDescriptor(o, k);
+            if (d) return d[which];
+          }
+        };
+      };
+      hid("__lookupGetter__", look("get"));
+      hid("__lookupSetter__", look("set"));
+    }
+    if (!Object.getOwnPropertyDescriptors) Object.getOwnPropertyDescriptors = function (o) {
+      var r = {};
+      Reflect.ownKeys(Object(o)).forEach(function (k) { var d = Object.getOwnPropertyDescriptor(o, k); if (d) r[k] = d; });
+      return r;
+    };
+    if (!Object.isSealed) Object.isSealed = function (o) { return Object.isFrozen(o); };
+    if (!Object.groupBy) Object.groupBy = function (items, f) {
+      var r = Object.create(null), i = 0;
+      for (var x of items) { var k = f(x, i++); (r[k] || (r[k] = [])).push(x); }
+      return r;
+    };
+    if (!Map.groupBy) Map.groupBy = function (items, f) {
+      var r = new Map(), i = 0;
+      for (var x of items) { var k = f(x, i++); if (!r.has(k)) r.set(k, []); r.get(k).push(x); }
+      return r;
+    };
+    var AP = Array.prototype;
+    var def = function (o, k, v) { if (!o[k]) Object.defineProperty(o, k, {configurable: true, writable: true, enumerable: false, value: v}); };
+    def(AP, "toSorted", function (f) { return this.slice().sort(f); });
+    def(AP, "toReversed", function () { return this.slice().reverse(); });
+    def(AP, "toSpliced", function () { var c = this.slice(); c.splice.apply(c, arguments); return c; });
+    def(AP, "with", function (i, v) {
+      var c = this.slice(), n = c.length;
+      i = Math.trunc(i) || 0;
+      if (i < 0) i += n;
+      if (i < 0 || i >= n) throw new RangeError("Invalid index");
+      c[i] = v;
+      return c;
+    });
+    def(AP, "findLast", function (f, t) { for (var i = this.length - 1; i >= 0; i--) if (f.call(t, this[i], i, this)) return this[i]; return undefined; });
+    def(AP, "findLastIndex", function (f, t) { for (var i = this.length - 1; i >= 0; i--) if (f.call(t, this[i], i, this)) return i; return -1; });
+    if (!g.WeakRef) {
+      g.WeakRef = function WeakRef(o) { if (o === null || typeof o !== "object" && typeof o !== "function") throw new TypeError("WeakRef needs an object"); this._o = o; };
+      g.WeakRef.prototype.deref = function () { return this._o; };
+    }
+    if (!g.FinalizationRegistry) {
+      g.FinalizationRegistry = function FinalizationRegistry() {};
+      g.FinalizationRegistry.prototype.register = function () {};
+      g.FinalizationRegistry.prototype.unregister = function () { return false; };
+    }
+    // the position of one node to another (DOCUMENT_POSITION_*)
+    var NC = {ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8, DOCUMENT_NODE: 9,
+      DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11, DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2,
+      DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32};
+    if (g.Node) for (var nk in NC) { if (g.Node[nk] === undefined) g.Node[nk] = NC[nk]; if (g.Node.prototype[nk] === undefined) def(g.Node.prototype, nk, NC[nk]); }
+    if (g.Node && !g.Node.prototype.compareDocumentPosition) def(g.Node.prototype, "compareDocumentPosition", function (other) {
+      if (other === this) return 0;
+      var up = function (n) { var p = []; for (; n; n = n.parentNode) p.unshift(n); return p; };
+      var a = up(this), b = up(other);
+      if (a[0] !== b[0]) return 1 | 32 | 4;
+      var i = 0;
+      while (i < a.length && i < b.length && a[i] === b[i]) i++;
+      if (i === a.length) return 16 | 4;  // other is inside this
+      if (i === b.length) return 8 | 2;   // this is inside other
+      var kids = a[i - 1].childNodes;
+      for (var k = 0; k < kids.length; k++) {
+        if (kids[k] === a[i]) return 4;
+        if (kids[k] === b[i]) return 2;
+      }
+      return 1 | 32;
+    });
+    if (!g.FontFace) {  // fonts of the page: Véu draws its own, so they are "loaded" at once
+      g.FontFace = function FontFace(family, source) { this.family = family; this.status = "loaded"; this.loaded = Promise.resolve(this); };
+      g.FontFace.prototype.load = function () { return Promise.resolve(this); };
+    }
+    if (!document.fonts) {
+      var fonts = new Set();
+      document.fonts = {
+        add: function (f) { fonts.add(f); return this; }, delete: function (f) { return fonts.delete(f); }, has: function (f) { return fonts.has(f); },
+        clear: function () { fonts.clear(); }, check: function () { return true; }, load: function () { return Promise.resolve([]); },
+        forEach: function (f, t) { fonts.forEach(f, t); }, get size() { return fonts.size; }, status: "loaded", ready: Promise.resolve(),
+        addEventListener: function () {}, removeEventListener: function () {}, onloadingdone: null
+      };
+      document.fonts.ready = Promise.resolve(document.fonts);
+    }
+    if (!g.CSS) g.CSS = {
+      supports: function () { return false; },
+      escape: function (v) { return String(v).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, function (c) { return "\\" + c; }); }
+    };
+    if (!g.customElements) {  // known, but the elements themselves are not built (no shadow drawing in Véu)
+      var defined = new Map(), waiting = new Map();
+      g.customElements = {
+        define: function (name, cls) {
+          if (defined.has(name)) throw new DOMException("the name " + name + " is already defined", "NotSupportedError");
+          defined.set(name, cls);
+          if (waiting.has(name)) { waiting.get(name)(cls); waiting.delete(name); }
+        },
+        get: function (name) { return defined.get(name); },
+        getName: function (cls) { for (var e of defined) if (e[1] === cls) return e[0]; return null; },
+        whenDefined: function (name) {
+          if (defined.has(name)) return Promise.resolve(defined.get(name));
+          return new Promise(function (r) { waiting.set(name, r); });
+        },
+        upgrade: function () {}
+      };
+    }
+    if (!g.Audio) g.Audio = function Audio(src) { var a = document.createElement("audio"); if (src !== undefined) a.src = src; return a; };
+    if (!g.WebKitMutationObserver) g.WebKitMutationObserver = MutationObserver;
+  })();
 })(this);
 )JS";
     try {
@@ -2404,6 +2692,12 @@ Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
         run(streams_extra, "veu:streams");
     } catch (...) {
     }
+    // what the JavaScript of the engine put on the built-in prototypes is built in too
+    for (Obj *p : {object_proto, function_proto, array_proto, string_proto, number_proto, boolean_proto, error_proto, regexp_proto, date_proto,
+                   map_proto, set_proto, list_iter_proto, symbol_proto, generator_proto})
+        if (p)
+            for (auto &kv : p->props)
+                if (kv.second.obj() && (kv.second.o->kind == Kind::Function || kv.second.o->kind == Kind::Accessor)) kv.second.o->prelude = true;
 }
 
 Engine::~Engine() {
@@ -2708,7 +3002,7 @@ Value Engine::get(const Value &v, const std::string &key) {
     if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
         if (key == "length") return Value((double)o->arr.size());
         size_t idx;
-        if (index_key(key, idx)) return idx < o->arr.size() ? o->arr[idx] : Value();
+        if (index_key(key, idx)) return idx < o->arr.size() && !o->arr[idx].is_hole() ? o->arr[idx] : Value();
     }
     if (o->kind == Kind::Typed || o->kind == Kind::Buffer || o->kind == Kind::DataView) {
         Value out;
@@ -2768,15 +3062,16 @@ void Engine::set(const Value &v, const std::string &key, const Value &val) {
             if (idx > 10000000) throw_error("RangeError", "array too large");
             if (idx >= o->arr.size()) {
                 account((idx + 1 - o->arr.size()) * 24);
-                o->arr.resize(idx + 1);
+                o->arr.resize(idx + 1, Value::hole());
             }
             o->arr[idx] = val;
+            if (val.t == Value::Undef) o->arr[idx].b = false;  // a value, not a hole
             return;
         }
         if (key == "length") {
             double n = to_number(val);
             if (n < 0 || n > 10000000 || std::floor(n) != n) throw_error("RangeError", "invalid array length");
-            o->arr.resize((size_t)n);
+            o->arr.resize((size_t)n, Value::hole());
             return;
         }
     }
@@ -2814,7 +3109,7 @@ bool Engine::has(const Value &v, const std::string &key) {
     if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
         size_t idx;
         if (key == "length") return true;
-        if (index_key(key, idx)) return idx < o->arr.size();
+        if (index_key(key, idx)) return idx < o->arr.size() && !o->arr[idx].is_hole();
     }
     if (o->kind == Kind::Typed) {
         size_t idx;
@@ -2840,12 +3135,21 @@ bool Engine::remove(Obj *o, const std::string &key) {
     if (o->kind == Kind::Array) {
         size_t idx;
         if (index_key(key, idx) && idx < o->arr.size()) {
-            o->arr[idx] = Value();
+            o->arr[idx] = Value::hole();
             return true;
         }
     }
     if (o->props.erase(key)) o->order.erase(std::find(o->order.begin(), o->order.end(), key));
+    o->hide(key, false);
     return true;
+}
+
+std::vector<std::string> Engine::copy_keys(Obj *o) {
+    std::vector<std::string> k = keys(o);
+    if (o->handler) return k;
+    for (auto &key : o->order)
+        if (key.compare(0, 3, SYM_MARK) == 0 && !o->is_hidden(key)) k.push_back(key);
+    return k;
 }
 
 std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
@@ -2860,7 +3164,8 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
         return k;
     }
     if (o->kind == Kind::Array || o->kind == Kind::Arguments)
-        for (size_t i = 0; i < o->arr.size(); i++) k.push_back(std::to_string(i));
+        for (size_t i = 0; i < o->arr.size(); i++)
+            if (!o->arr[i].is_hole()) k.push_back(std::to_string(i));
     if (o->kind == Kind::Typed)
         for (size_t i = 0; i < o->length; i++) k.push_back(std::to_string(i));
     // integer keys first in ascending order, then the rest in insertion order
@@ -2879,6 +3184,7 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
             continue;
         if (only_enumerable && key.compare(0, 2, "__") == 0 && key == "__value") continue;
         if (only_enumerable && key.compare(0, 3, SYM_MARK) == 0) continue;  // symbols: never listed by Object.keys or for...in
+        if (only_enumerable && o->is_hidden(key)) continue;
         k.push_back(key);
     }
     // methods and constructors of classes are not enumerable
@@ -2988,6 +3294,35 @@ Value Engine::eval_program(const Ast *program) {
         in.exec(s.get(), top);
     }
     return Value();
+}
+
+// eval and new Function (only with the full JavaScript): the same interpreter, in the global scope. Gives the value
+// of the last expression statement, as eval does.
+Value Engine::eval_code(const std::string &source) {
+    std::unique_ptr<Ast> prog;
+    try {
+        prog = parse(source);
+    } catch (const SyntaxError &e) {
+        throw_error("SyntaxError", e.message);
+    }
+    const Ast *program = prog.get();
+    programs.push_back(std::move(prog));
+    Interp in(*this);
+    Env *decl = new_env(top);
+    in.hoist(program, decl, true);
+    for (auto &kv : decl->vars)
+        if (kv.second.obj() || !global->props.count(kv.first)) define(global, kv.first, kv.second);
+    decl->vars.clear();
+    Value last;
+    for (auto &s : program->k) {
+        if (s->type == Ast::FuncDecl) continue;
+        if (s->type == Ast::ExprStmt && !s->k.empty()) last = in.eval(s->k[0].get(), top);
+        else {
+            in.exec(s.get(), top);
+            last = Value();
+        }
+    }
+    return last;
 }
 
 bool Engine::run_module(const std::string &source, const std::string &url, Obj *ns, std::string *error) {
@@ -3145,6 +3480,7 @@ void Engine::mark(Obj *o) {
             if (e->this_val.obj()) todo.push_back(e->this_val.o);
             if (e->new_target.obj()) todo.push_back(e->new_target.o);
             if (e->func) todo.push_back(e->func);
+            if (e->with) todo.push_back(e->with);
             envs_todo.push_back(e->parent);
             continue;
         }

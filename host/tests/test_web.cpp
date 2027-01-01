@@ -693,6 +693,20 @@ static void test_js_restricted() {
         if (restricted) CHECK(out == " texto true true true\n", "restricted: the password reads empty and the clock is in seconds");
         else CHECK(out.compare(0, 14, "segredo texto ") == 0, "unrestricted: the password reads as typed");
     }
+    for (bool restricted : {false, true}) {  // eval and new Function: only with the full JavaScript
+        js::Page pg;
+        pg.doc = d.get();
+        pg.url = "https://example.com/";
+        pg.restricted = restricted;
+        std::string out, err;
+        pg.log = [&](const std::string &s) { out += s + "\n"; };
+        js::Engine e(pg);
+        e.run("var f = new Function('a', 'b', 'return a * b + k'); var k = 1; eval('var g = 5; g + 2');"
+              "console.log(eval('({n: 3}).n + 1'), f(2, 3), g, Function('return 7')(), eval(42), typeof eval('function q(){}; q'));"
+              "try { eval('1 +'); } catch (x) { console.log(x.name); }", "t.js", &err);
+        if (restricted) CHECK(has(err, "EvalError"), "restricted: eval refused");
+        else CHECK(out == "4 7 5 7 42 function\nSyntaxError\n", ("eval and new Function: " + out + err).c_str());
+    }
 }
 
 // full JavaScript: async/await, fetch and XMLHttpRequest through the browser, storage, cookies and modules
@@ -1043,11 +1057,9 @@ static void test_js() {
         CHECK(has(o, w), (std::string("URLSearchParams: ") + w + "\n--- got:\n" + o).c_str());
     o = run_js("", "console.log(typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof localStorage, typeof indexedDB, navigator.sendBeacon('x'))");
     CHECK(has(o, "undefined undefined undefined undefined undefined false"), "no network or storage for scripts");
-    std::string err;
-    run_js("", "eval('1+1')", &err);
-    CHECK(has(err, "EvalError"), "eval refused");
 
     // limits
+    std::string err;
     js::Limits lim;
     lim.steps = 2000000;
     run_js("", "while (true) {}", &err, lim);
@@ -1204,6 +1216,78 @@ static void test_js_sites() {
     CHECK(has(o, "forin 0,1,extra,mine a false true false true true"), ("for...in on arrays: " + o + err).c_str());
 }
 
+// what the login pages of the Email needed (Outlook, the iCloud frame of Apple), one check each
+static void test_js_logins() {
+    std::string err, o;
+    // a function called without an object: window in sloppy code, undefined in strict code (knockout: this.ko)
+    o = run_js("", "var who = function () { return this === window }; var st = function () { 'use strict'; return this }; console.log('this', who(), st() === undefined);", &err);
+    CHECK(has(o, "this true true"), ("sloppy this: " + o + err).c_str());
+    o = run_js("", "var o = {a: 1, f: function () { return this.a }}; with (o) { a = 2; var r = f(); } console.log('with', o.a, r, typeof a);", &err);
+    CHECK(has(o, "with 2 2 undefined"), ("with: " + o + err).c_str());
+    o = run_js("", "var p = {k: 7}, o = {}; o.__proto__ = p; var q = Object.create(null); console.log('proto', o.k, Object.getPrototypeOf(o) === p, o.__proto__ === p, q.__proto__);", &err);
+    CHECK(has(o, "proto 7 true true undefined"), ("__proto__: " + o + err).c_str());
+    o = run_js("", "var a = []; Object.defineProperty(a, 0, {value: 'x', writable: true, enumerable: true, configurable: true}); console.log('defidx', a.length, a[0], [].concat(a).join());", &err);
+    CHECK(has(o, "defidx 1 x x"), ("defineProperty on an index: " + o + err).c_str());
+    o = run_js("", "var h = Array(3); h[1] = 5; var k = []; for (var i in h) k.push(i); var c = Array(2).concat([7]); console.log('holes', h.length, 0 in h, 1 in h, k.join(), c.length, c[2], c.hasOwnProperty(0), [, 1].length);", &err);
+    CHECK(has(o, "holes 3 false true 1 3 7 false 2"), ("holes: " + o + err).c_str());
+    // properties made not enumerable, and the old getters (core-js, Closure of Apple)
+    o = run_js("", "Object.defineProperty(Object.prototype, 'zz', {value: 1, writable: true, configurable: true}); var k = []; for (var i in {a: 1}) k.push(i); delete Object.prototype.zz;"
+               "var x = {}; Object.defineProperty(x, 'h', {value: 2}); x.__defineGetter__('g', function () { return 3 }); var c = Object.create({}, {n: {value: 4}, e: {value: 5, enumerable: true}});"
+               "console.log('enum', k.join(), Object.keys(x).join(), x.h, x.g, typeof x.__lookupGetter__('g'), Object.keys(c).join(), c.n, JSON.stringify(c), x.propertyIsEnumerable('h'), ({a: 1}).propertyIsEnumerable('a'));", &err);
+    CHECK(has(o, "enum a g 2 3 function e 4 {\"e\":5} false true"), ("not enumerable: " + o + err).c_str());
+    // the methods of arrays work on array-likes (arguments, {length}), as in the browsers
+    o = run_js("", "var al = {length: 2, 0: 'a', 1: 'b'}; function f() { return Array.prototype.slice.call(arguments, 1) } var pushed = {length: 0}; Array.prototype.push.call(pushed, 9);"
+               "console.log('alike', Array.prototype.join.call(al, '-'), f(1, 2, 3).join(), Array.prototype.map.call(al, function (x) { return x + x }).join(), pushed.length, pushed[0]);"
+               "try { Array.prototype.slice.call(null) } catch (e) { console.log('nullthis', e.name) }", &err);
+    CHECK(has(o, "alike a-b 2,3 aa,bb 1 9") && has(o, "nullthis TypeError"), ("array-likes: " + o + err).c_str());
+    o = run_js("", "console.log('exp', (123456).toExponential(2), (0.00015).toExponential(), (5).toExponential(0), [3, 1, 2].toSorted().join(), [1, 2].with(0, 9).join(), [1, 2, 3].findLast(function (x) { return x < 3 }));", &err);
+    CHECK(has(o, "exp 1.23e+5 1.5e-4 5e+0 1,2,3 9,2 2"), ("toExponential and the new Array methods: " + o + err).c_str());
+    // split of the standard (limit as ToUint32, empty matches): core-js replaces it otherwise, and breaks can.js
+    o = run_js("", "console.log('split', JSON.stringify(' change'.split(/\\s+/g)), 'test'.split(/(?:)/, -1).length, JSON.stringify('abbc'.split(/(b)*/)), JSON.stringify('a1b2'.split(/(\\d)/, 3)), ''.split(/.?/).length, 'ab'.split(/(?:ab)*/).length);", &err);
+    CHECK(has(o, "split [\"\",\"change\"] 4 [\"a\",\"b\",\"c\"] [\"a\",\"1\",\"b\"] 0 2"), ("split: " + o + err).c_str());
+    // the parts of a link, comparing nodes, the value of a button, no animations to wait for
+    o = run_js("<a id=a href='https://x.example.com:8080/p/q?s=1#h'>l</a><div id=d><i id=i></i></div><input id=b type=button>", R"(
+        var a = document.getElementById('a'), d = document.getElementById('d'), i = document.getElementById('i'), b = document.getElementById('b');
+        b.value = 'Next';
+        console.log('parts', a.protocol, a.host, a.hostname, a.port, a.pathname, a.search, a.hash, a.origin,
+                    d.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_CONTAINED_BY ? 'in' : 'out', b.getAttribute('value'),
+                    typeof d.style.animationName, typeof d.style.transition, typeof d.style.color);
+    )", &err);
+    CHECK(has(o, "parts https: x.example.com:8080 x.example.com 8080 /p/q ?s=1 #h https://x.example.com:8080 in Next undefined undefined string"), ("links, nodes, buttons: " + o + err).c_str());
+    // MutationObserver: what changes in the page, after the script
+    o = run_js("<div id=r></div>", R"(
+        var seen = [], r = document.getElementById('r');
+        var mo = new MutationObserver(function (list) { list.forEach(function (m) { seen.push(m.type + ':' + (m.attributeName || m.addedNodes.length)) }) });
+        mo.observe(r, {childList: true, attributes: true, subtree: true});
+        r.appendChild(document.createElement('p')); r.setAttribute('data-x', '1');
+        console.log('mo now', seen.length);
+        setTimeout(function () { console.log('mo later', seen.join()); mo.disconnect(); r.appendChild(document.createElement('b')); setTimeout(function () { console.log('mo off', seen.length) }, 0) }, 0);
+    )", &err);
+    CHECK(has(o, "mo now 0") && has(o, "mo later childList:1,attributes:data-x") && has(o, "mo off 2"), ("MutationObserver: " + o + err).c_str());
+    // postMessage to the window itself, and MessageChannel
+    o = run_js("", R"(
+        window.addEventListener('message', function (e) { console.log('msg', JSON.stringify(e.data), e.origin, e.source === window) });
+        window.postMessage({k: [1, 2]}, '*');
+        var ch = new MessageChannel(); ch.port2.onmessage = function (e) { console.log('port', e.data) }; ch.port1.postMessage('oi');
+        console.log('sync first');
+    )", &err);
+    CHECK(has(o, "sync first\n") && has(o, "msg {\"k\":[1,2]} https://example.com true") && has(o, "port oi"), ("postMessage: " + o + err).c_str());
+    // the fragment changes the address without loading, then hashchange; pushState changes it too
+    o = run_js("", R"(
+        window.addEventListener('hashchange', function (e) { console.log('hc', location.hash, e.newURL.slice(-3)) });
+        location.hash = '!signin'; console.log('hash', location.hash);
+        history.pushState({}, '', '/a/b?x=1'); console.log('push', location.pathname, location.search);
+    )", &err);
+    CHECK(has(o, "hash #!signin") && has(o, "push /a/b ?x=1") && has(o, "hc  "), ("location.hash and pushState: " + o + err).c_str());
+    // the symbols of an object go with Object.assign, {...o} and defineProperties (Fluent UI keeps the element
+    // of a slot under a symbol: without it login.live.com is React error #130)
+    o = run_js("", "var s = Symbol.for('fui.slotElementType'), a = {x: 1}; a[s] = 'div'; var d = Object.defineProperties({}, Object.getOwnPropertyDescriptors(a));"
+               "console.log('syms', Object.assign({}, a)[s], ({...a})[s], d[s], d.x, ({...a}).hasOwnProperty(s));", &err);
+    CHECK(has(o, "syms div div div 1 true"), ("symbols copied: " + o + err).c_str());
+    o = run_js("", "console.log('ready', document.readyState);", &err);
+    CHECK(has(o, "ready complete"), ("readyState after the load: " + o + err).c_str());
+}
+
 static void test_fuzz() {
     std::mt19937 rng(12345);
     const char *seeds[] = {"<html><body><table><tr><td><p>a<b>b<i>c</table><form><input><select><option>x</select></form>",
@@ -1268,6 +1352,7 @@ int main(int argc, char **argv) {
     test_http();
     test_js();
     test_js_sites();
+    test_js_logins();
     stage = "fuzz";
     test_fuzz();
     printf("web: %d checks, %d failures\n", checks, failures);

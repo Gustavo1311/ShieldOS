@@ -22,6 +22,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <chrono>
 #include <set>
 
 using namespace web;
@@ -218,6 +219,8 @@ struct Picture {
     Image img;                  // scaled for the screen
 };
 
+class Browser;
+
 struct Page {
     bool dark = false;          // an internal page drawn in the dark theme: its paper is dark too
     std::string url;  // as shown
@@ -241,6 +244,9 @@ struct Page {
     size_t script_count = 0;
     float scroll_to = 0;
     int token = 0;
+    // each <iframe> of a site: a page of its own, loaded by a Browser of its own (the same code), drawn in its box
+    std::map<Node *, std::shared_ptr<Browser>> frames;
+    std::map<Node *, std::string> frame_src;  // the address each one was loaded from
 };
 
 struct Field {
@@ -316,8 +322,22 @@ public:
         block.load();
     }
 
+    // a frame of the page of parent: it asks the network, the cookies and the blocker of the parent
+    Browser *frame_parent = nullptr;
+    Node *frame_node = nullptr;  // its <iframe> in the page of the parent
+    explicit Browser(Browser *parent, Node *iframe) : frame_parent(parent), frame_node(iframe) {
+        http.reset(new HttpClient(net, cookies));
+        direct = parent->direct, anon = parent->anon, all_js = parent->all_js, images_all = parent->images_all;
+        js_restricted = parent->js_restricted, https_only = parent->https_only, login_back = parent->login_back;
+        on_script = parent->on_script, on_code = parent->on_code;
+    }
+    Browser &root() { return frame_parent ? frame_parent->root() : *this; }
+    CookieJar &jar() { return root().cookies; }
+    int new_image_id() { return frame_parent ? frame_parent->new_image_id() : next_image++; }
+
     // a tracker or ad of the list (or of the person's list), from another site than the page, on a site not allowed
     bool should_block(const std::string &host, const std::string &site, const Page &p) const {
+        if (frame_parent) return frame_parent->should_block(host, site, p);
         if (!block_on || block_allowed.count(p.first_party) || site == p.u.site()) return false;
         return block.blocked(host) || mine.blocked(host);
     }
@@ -325,7 +345,7 @@ public:
     // the blocker of tabs works on this page (the blocker is on, and the site is not one of the allowed)
     bool tabs_blocked() const { return block_on && block_tabs && !block_allowed.count(page.first_party); }
     // an address of the list of ads (or of the person's), from another site
-    bool ad_address(const Url &to) const { return to.valid && !to.host.empty() && to.site() != page.u.site() && (block.blocked(to.host) || mine.blocked(to.host)); }
+    bool ad_address(const Url &to) const { return !frame_parent && to.valid && !to.host.empty() && to.site() != page.u.site() && (block.blocked(to.host) || mine.blocked(to.host)); }
     // a tab an ad tried to open: kept in what was blocked on the page, and said once per page
     void tab_blocked(const std::string &to) {
         if (page.blocked.size() < 2000) page.blocked.push_back(u::tr("aba de anúncio: ") + to.substr(0, 500));
@@ -392,6 +412,7 @@ public:
 
     // ----- fetching -----
     Response get(const Url &u, bool top, const std::string &method = "GET", const std::string &body = "", const std::string &ctype = "") {
+        if (frame_parent && u.scheme != "data") return frame_parent->frame_get(*this, u, top, method, body, ctype);
         if (transport && u.scheme != "data") return transport(u, top, method, body, ctype);
         Response r;
         if (u.scheme == "data") {
@@ -454,6 +475,36 @@ public:
             return !(cancelled && cancelled());
         };
         return http->fetch(q, top ? std::string() : page.first_party, o);
+    }
+
+    // what a frame asks (its document: top; its scripts, pictures, fetch): the same way and cookies as the page
+    Response frame_get(Browser &f, const Url &u, bool top, const std::string &method, const std::string &body, const std::string &ctype) {
+        if (frame_parent) return frame_parent->frame_get(f, u, top, method, body, ctype);
+        Response r;
+        r.url = u;
+        if (!u.http()) {  // no files nor other schemes inside a frame
+            r.error = "address";
+            return r;
+        }
+        if (transport) return transport(u, top, method, body, ctype);
+        std::string why;
+        if ((u.onion() && direct && !anon) || !ensure_net(why)) {
+            r.error = "tor";
+            r.body = why;
+            return r;
+        }
+        Request q;
+        q.url = u;
+        q.method = method;
+        q.body = body;
+        q.content_type = ctype;
+        q.top_level = top;
+        q.referrer = (top ? page.u : f.page.u).str(false);
+        if (!top) q.accept = "*/*";
+        HttpOptions o;
+        o.limit = top ? MAX_PAGE : MAX_IMAGE;
+        o.progress = [this](long, long) { return !(cancelled && cancelled()); };
+        return http->fetch(q, top ? std::string() : f.page.first_party, o);
     }
 
     std::string error_message(const Response &r, const Url &u) {
@@ -556,7 +607,7 @@ public:
                 p.loaded = true;
                 p.w = (int)std::lround(p.img.w / p.img.density);
                 p.h = (int)std::lround(p.img.h / p.img.density);
-                p.id = next_image++;
+                p.id = new_image_id();
                 p.img = downscale(p.img, (int)(width * 2), 4096);
                 next.pictures[next.url] = std::move(p);
             }
@@ -599,6 +650,7 @@ public:
             fallbacks--;
             return ok;
         }
+        sync_frames();
         scroll_to_fragment();
         if (images_all && !page.image_src.empty()) {  // Carregar imagens sempre
             load_all_images();
@@ -612,6 +664,9 @@ public:
     // <noscript><meta http-equiv="refresh" content="0; url=..."> of a page whose scripts left it empty: that address
     std::string noscript_fallback() {
         if (!page.scripts || !page.doc) return "";
+        // the scripts work on the page (they changed it): it is drawing itself, maybe slowly (Apple loads its
+        // modules one after another), as in the browsers, where JavaScript on means <noscript> is never followed
+        if (page.js && page.js->changes > 0) return "";
         std::string target;
         walk(page.doc->root, [&](Node *n) {
             if (!target.empty()) return false;
@@ -868,7 +923,7 @@ public:
                 pic.loaded = any;
                 pic.failed = !any;
                 pic.w = (int)std::lround(w), pic.h = (int)std::lround(h);
-                if (any) pic.id = next_image++;
+                if (any) pic.id = new_image_id();
                 page.bg_bytes += pic.img.rgba.size();
                 if (!any) pic.img.rgba.clear();
             } else pic.failed = true;
@@ -909,7 +964,7 @@ public:
         pic.loaded = true;
         pic.w = (int)std::lround(pic.img.w / pic.img.density);  // the CSS size (an SVG is drawn sharper)
         pic.h = (int)std::lround(pic.img.h / pic.img.density);
-        pic.id = next_image++;
+        pic.id = new_image_id();
         pic.img = downscale(pic.img, (int)(width * 2), 4096);
         return true;
     }
@@ -995,7 +1050,7 @@ public:
             out.loaded = any;
             out.failed = !any;  // nothing of the picture falls in the box
             out.w = W, out.h = H;
-            if (any) out.id = next_image++;
+            if (any) out.id = new_image_id();
             page.bg_bytes += out.img.rgba.size();
             if (!any) out.img.rgba.clear();
             have = page.pictures.emplace(k, std::move(out)).first;
@@ -1005,6 +1060,144 @@ public:
         none.width = have->second.w, none.height = have->second.h;
         none.id = have->second.id;
         return none;
+    }
+
+    // ----- frames -----
+    static std::string origin_of(const Page &p) { return p.u.http() ? p.u.origin() : "null"; }
+    // the target origin of postMessage: "*", "/" (the same as the sender) or the origin the receiver must have
+    static bool origin_ok(const std::string &target, const std::string &from, const std::string &to) {
+        if (target == "*") return true;
+        if (target == "/") return from == to;
+        Url t = parse_url(target);
+        return t.valid && t.http() && t.origin() == to;
+    }
+
+    void message_from_frame(Browser &f, const std::string &json, const std::string &target) {
+        if (!page.js || !origin_ok(target, origin_of(f.page), origin_of(page))) return;
+        page.js->deliver_message(json, origin_of(f.page), 2, f.frame_node);
+    }
+
+    static bool connected(Node *n, Node *root) {
+        while (n && n != root) n = n->parent;
+        return n == root;
+    }
+
+    // loads the frames of the page (after its scripts ran): the <iframe> of http(s) addresses, not trackers, up to
+    // 6; those removed or moved to another address go away. Frames of frames stay blocked, and with JavaScript com
+    // restrição there are none (as before)
+    void sync_frames() {
+        if (frame_parent || !page.doc || !page.js || js_restricted) return;
+        // only frames that show (in the layout, larger than 2x2: hidden ones are trackers and helpers like a
+        // logout, heavy and never seen), and one of each address
+        std::map<Node *, const Hit *> shown;
+        for (auto &h : page.lay.hits)
+            if (h.node && h.node->is("iframe") && h.w > 2 && h.h > 2) shown[h.node] = &h;
+        std::map<Node *, std::string> want;
+        std::set<std::string> seen;
+        walk(page.doc->root, [&](Node *n) {
+            if (n->is("iframe") && n->has("src") && want.size() < 6 && shown.count(n)) {
+                Url u = parse_url(trim(n->get("src")), &page.u);
+                if (u.valid && u.http() && !should_block(u.host, u.site(), page) && seen.insert(u.str()).second) want[n] = u.str();
+            }
+            return true;
+        });
+        bool any = false;
+        for (auto it = page.frames.begin(); it != page.frames.end();) {
+            auto w = want.find(it->first);
+            if (w == want.end() || w->second != page.frame_src[it->first]) {
+                page.frame_src.erase(it->first);
+                it = page.frames.erase(it);
+                any = true;
+            } else ++it;
+        }
+        for (auto &kv : want) {
+            if (page.frames.count(kv.first)) continue;
+            Node *n = kv.first;
+            auto f = std::make_shared<Browser>(this, n);
+            f->width = 300;
+            for (auto &h : page.lay.hits)
+                if (h.node == n) f->width = std::max(40.f, h.w);
+            page.frames[n] = f;
+            page.frame_src[n] = kv.second;
+            int token = page.token;
+            auto t0 = std::chrono::steady_clock::now();
+            f->load(kv.second, "GET", "", false);
+            others_wait(f.get(), ms_since(t0));  // the page did not wait for the frame: its time-outs neither
+            if (page.token != token || !page.js) return;  // the page itself moved on meanwhile
+            page.js->dispatch(n, "load", false);
+            any = true;
+        }
+        if (any) {
+            page.js->collect();
+            restyle();
+            relayout();
+        }
+    }
+
+    // the Browser of the document of n: this one, or one of its frames
+    Browser &owner(Node *n) {
+        Node *r = n;
+        while (r && r->parent) r = r->parent;
+        for (auto &kv : page.frames)
+            if (kv.second->page.doc && kv.second->page.doc->root == r) return *kv.second;
+        return *this;
+    }
+
+    // the timers of this page (not of its frames) wait ms more: the time another page ran. The browsers run a
+    // frame apart from the page around it; here one runs at a time, and a time-out of one (Apple: the widget
+    // that must answer in some seconds) does not count the time the other took
+    void wait_timers(long ms) {
+        if (ms <= 0 || !page.js) return;
+        for (auto &t : page.js->timers) t.at += ms;
+    }
+
+    void others_wait(Browser *busy, long ms) {
+        Browser &top = root();
+        if (&top != busy) top.wait_timers(ms);
+        for (auto &kv : top.page.frames)
+            if (kv.second.get() != busy) kv.second->wait_timers(ms);
+    }
+
+    static long ms_since(std::chrono::steady_clock::time_point t0) {
+        return (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    }
+
+    // timers of the page and of its frames, then what they changed; when the next one is due (-1: none)
+    long tick(long ahead = 0) {
+        long next = -1;
+        auto soonest = [&](long t) {
+            if (t >= 0) next = next < 0 ? t : std::min(next, t);
+        };
+        bool framed = !page.frames.empty() || frame_parent;
+        if (page.js && !page.js->timers.empty()) {
+            auto t0 = std::chrono::steady_clock::now();
+            soonest(page.js->run_timers(page.js->now() + ahead));
+            after_scripts();
+            if (framed) others_wait(this, ms_since(t0));
+        }
+        bool moved = false;
+        std::vector<std::shared_ptr<Browser>> fs;
+        for (auto &kv : page.frames) fs.push_back(kv.second);
+        for (auto &f : fs) {
+            f->changed = false;
+            soonest(f->tick(ahead));
+            if (f->changed) moved = true;
+        }
+        if (moved) relayout();
+        return next;
+    }
+
+    bool has_timers() const {
+        if (page.js && !page.js->timers.empty()) return true;
+        for (auto &kv : page.frames)
+            if (kv.second->has_timers()) return true;
+        return false;
+    }
+
+    // the pictures of the page and of its frames
+    void each_picture(const std::function<void(Picture &)> &fn) {
+        for (auto &kv : page.pictures) fn(kv.second);
+        for (auto &kv : page.frames) kv.second->each_picture(fn);
     }
 
     // ----- scripts -----
@@ -1038,6 +1231,18 @@ public:
             if (tabs_blocked()) tab_blocked(s);
             else if (tapping && on_new_tab && parse_url(s).valid && parse_url(s).http()) on_new_tab(s);
         };
+        // postMessage between this page and its frames (or the page around this frame)
+        jp.framed = frame_parent != nullptr;
+        jp.post_parent = [this](const std::string &json, const std::string &target) {
+            if (frame_parent) frame_parent->message_from_frame(*this, json, target);
+        };
+        jp.post_frame = [this](Node *n, const std::string &json, const std::string &target) {
+            auto it = page.frames.find(n);
+            if (it == page.frames.end() || !it->second->page.js) return;  // not loaded (yet): lost, as with a blank frame
+            Browser &f = *it->second;
+            if (!origin_ok(target, origin_of(page), origin_of(f.page))) return;
+            f.page.js->deliver_message(json, origin_of(page), 1);
+        };
         // modules (import): from the network like the scripts; with restriction only those of the site itself
         jp.load_module = [this](const std::string &url, std::string &code) {
             Url mu = parse_url(url, &page.u);
@@ -1069,9 +1274,9 @@ public:
                 }
                 return get(q.url, false, q.method, q.body, q.content_type);
             };
-            jp.cookie_get = [this] { return cookies.header(page.first_party, page.u); };
+            jp.cookie_get = [this] { return jar().header(page.first_party, page.u); };
             jp.cookie_set = [this](const std::string &c) {
-                if (page.u.http()) cookies.store(page.first_party, page.u, c);
+                if (page.u.http()) jar().store(page.first_party, page.u, c);
             };
             const std::string site = page.first_party;
             if (!site.empty()) {
@@ -1094,7 +1299,9 @@ public:
         }
         js::Limits lim;
         if (js_restricted) lim.steps = 10000000, lim.timers = 50;
+        else lim.memory = 160u << 20;  // the full JavaScript: apps as big as Apple's (its login is a frame with its own)
         page.js.reset(new js::Engine(jp, lim));
+        page.js->ready_state = "loading";  // until DOMContentLoaded (jQuery and others wait for it)
         if (on_script) on_script(*page.js);
         std::vector<Node *> scripts, modules;
         walk(page.doc->root, [&](Node *n) {
@@ -1110,8 +1317,28 @@ public:
             if (n->is("script")) page.ran.insert(n);
             return true;
         });
-        for (Node *n : scripts) run_script(n);
+        // in the browsers the parser puts the rest of the page in while the scripts run: what comes after a
+        // script reaches the MutationObservers it made (Apple reads its data so), then their callbacks run
+        std::vector<Node *> order;
+        std::map<Node *, size_t> at;
+        walk(page.doc->root, [&](Node *n) {
+            at[n] = order.size();
+            order.push_back(n);
+            return true;
+        });
+        size_t classic = scripts.size() - modules.size();
+        for (size_t i = 0; i < scripts.size(); i++) {
+            run_script(scripts[i]);
+            if (i >= classic || !page.js || !page.js->observing) continue;
+            size_t from = at[scripts[i]] + 1, to = i + 1 < classic ? at[scripts[i + 1]] : order.size();
+            for (size_t k = from; k < to && k < order.size(); k++) page.js->node_parsed(order[k]);
+            page.js->run_timers(page.js->now());
+        }
+        page.js->ready_state = "interactive";
+        page.js->dispatch(page.doc->root, "readystatechange", false);
         page.js->dispatch(page.doc->root, "DOMContentLoaded");
+        page.js->ready_state = "complete";
+        page.js->dispatch(page.doc->root, "readystatechange", false);
         page.js->dispatch(nullptr, "load", false);
         page.js->collect();
         run_added_scripts();
@@ -1144,8 +1371,19 @@ public:
         } else code = n->text_content();
         if (on_code) on_code(name, code);
         page.js->current_script = module ? nullptr : n;  // document.currentScript (null in modules, like the standard)
-        if (module) page.js->run_module(code, name == "inline" ? page.u.str(false) : name, page.js->make());
-        else page.js->run(code, name);
+        if (module) {
+            // a module runs once: the one of a <script src> goes in the list of import, so an import of the same
+            // address later (Vite: a chunk imports the entry) gets its exports and does not run it again
+            std::string mu = name == "inline" ? page.u.str(false) : parse_url(name).str(false);
+            js::Value mods = page.js->get(js::Value(page.js->global), "__modules");
+            if (name != "inline" && mods.obj() && mods.o->props.count(mu)) {
+                page.js->current_script = nullptr;
+                return true;
+            }
+            js::Obj *ns = page.js->make(js::Kind::Plain, nullptr);
+            if (name != "inline" && mods.obj()) page.js->define(mods.o, mu, js::Value(ns));
+            page.js->run_module(code, mu, ns);
+        } else page.js->run(code, name);
         page.js->current_script = nullptr;
         page.js->collect();
         return true;
@@ -1292,7 +1530,21 @@ public:
         c.background = [this](Node *n, float w, float h) { return background(n, w, h); };
         c.image_label = u::tr("Imagem (toque para carregar)");
         c.frame_label = u::tr("Bloqueado: %s");
+        c.frame = [this](Node *n) -> const LayoutResult * {
+            auto it = page.frames.find(n);
+            return it != page.frames.end() && it->second->page.doc ? &it->second->page.lay : nullptr;
+        };
         page.lay = layout(*page.doc, c);
+        // a frame drawn wider or narrower than its page was laid out for: laid out again to its box
+        bool again = false;
+        for (auto &h : page.lay.hits) {
+            auto it = page.frames.find(h.node);
+            if (it == page.frames.end() || std::fabs(it->second->width - h.w) < 1 || h.w < 40) continue;
+            it->second->width = h.w;
+            it->second->relayout();
+            again = true;
+        }
+        if (again) page.lay = layout(*page.doc, c);
         if (!find_q.empty()) {  // the drawing changed: the matches move with it
             int at = found_at;
             find(find_q);
@@ -1470,7 +1722,7 @@ public:
             pic.loaded = true;
             pic.w = pic.img.w;
             pic.h = pic.img.h;
-            pic.id = next_image++;
+            pic.id = new_image_id();
             pic.img = downscale(pic.img, 192, 192);
             any = true;
         }
@@ -1541,6 +1793,23 @@ public:
     std::vector<std::string> blocked_of_last, console_of_last;
 
     // ----- forms -----
+    // Enter in a field sends its form, like in other browsers (in the page or frame of the field)
+    void enter(Node *n) {
+        Browser &o = owner(n);
+        if (&o != this) {
+            o.enter(n);
+            relayout();
+            return;
+        }
+        if (!n->is("input")) return;
+        Node *form = n;
+        while (form && !form->is("form")) form = form->parent;
+        if (!form) return;
+        bool go_on = !page.js || page.js->dispatch(form, "submit");
+        after_scripts();
+        if (go_on) submit(form, nullptr);
+    }
+
     void submit(Node *form, Node *button) {
         if (!form) return;
         std::string action = form->has("action") ? form->get("action") : "";
@@ -1629,14 +1898,23 @@ public:
     // what a tap on the page does; returns the field to edit, if any
     Node *tap(float x, float y) {
         Node *hit = nullptr;
+        const Hit *box = nullptr;
         float area = 1e30f;
         for (auto &h : page.lay.hits) {
             if (x >= h.x - 4 && x <= h.x + h.w + 4 && y >= h.y - 4 && y <= h.y + h.h + 4 && h.w * h.h < area) {
                 hit = h.node;
+                box = &h;
                 area = h.w * h.h;
             }
         }
         if (!hit) return nullptr;
+        auto fr = page.frames.find(hit);
+        if (fr != page.frames.end()) {  // inside a frame: its page gets the tap
+            std::shared_ptr<Browser> f = fr->second;
+            Node *field = f->tap(x - box->x, y - box->y);
+            relayout();
+            return field;
+        }
         tapping = true;
         struct Done {
             bool &t;
@@ -1741,6 +2019,12 @@ public:
     }
 
     void set_field(Node *n, const std::string &value) {
+        Browser &o = owner(n);
+        if (&o != this) {  // a field of a frame
+            o.set_field(n, value);
+            relayout();
+            return;
+        }
         n->value = value;
         if (page.js) {
             page.js->dispatch(n, "input");
@@ -1777,6 +2061,7 @@ public:
             restyle();
             relayout();
         }
+        sync_frames();
     }
 
     void history(int d) {
@@ -3295,13 +3580,12 @@ struct Window {
         el("page", ID_PAGE, num(b.width) + " " + num(std::max(b.page.lay.height, 10.f)) + " " + std::to_string(b.page.token) + " " + num(b.page.scroll_to), b.ops());
         // pictures the window does not have yet (RGBA in base64), sent until it says it got them
         size_t budget = 6u << 20;
-        for (auto &kv : b.page.pictures) {
-            Picture &p = kv.second;
-            if (!p.loaded || p.source || acked.count(p.id) || budget < p.img.rgba.size()) continue;
+        b.each_picture([&](Picture &p) {  // the frames' too
+            if (!p.loaded || p.source || acked.count(p.id) || budget < p.img.rgba.size()) return;
             budget -= p.img.rgba.size();
             std::string raw(p.img.rgba.begin(), p.img.rgba.end());
             el("pageimg", p.id, std::to_string(p.img.w) + "x" + std::to_string(p.img.h), base64_encode(raw));
-        }
+        });
         if (screen == "menu") {  // over the page, right above the bottom bar
             el("sheet", ID_SHEET, u::tr("Menu"), "");
             menu();
@@ -4258,10 +4542,10 @@ struct Window {
         for (;;) {
             std::string e;
             long wait = 500;
-            if (b.page.js && !b.page.js->timers.empty()) {
+            if (b.has_timers()) {
                 b.changed = false;
-                long next = b.page.js->run_timers(b.page.js->now());
-                busy([&] { b.after_scripts(); });
+                long next = -1;
+                busy([&] { next = b.tick(); });
                 if (next >= 0) wait = std::max(10L, std::min(wait, next));
                 if (b.changed && screen.empty()) post();
             }
@@ -4657,16 +4941,7 @@ struct Window {
                     Node *n = editing;
                     editing = nullptr;
                     b.set_field(n, edit_value);
-                    if (n->is("input")) {
-                        // Enter in a field sends its form, like in other browsers
-                        Node *form = n;
-                        while (form && !form->is("form")) form = form->parent;
-                        if (form) busy([&] {
-                                bool go_on = !b.page.js || b.page.js->dispatch(form, "submit");
-                                b.after_scripts();
-                                if (go_on) b.submit(form, nullptr);
-                            });
-                    }
+                    if (n->is("input")) busy([&] { b.enter(n); });
                 } else if (id == ID_FIELD_CANCEL) editing = nullptr;
                 else if (id >= ID_OPTION && id < ID_SC_DEL && editing && editing->is("select")) {
                     Node *n = editing;

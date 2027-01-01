@@ -1,7 +1,13 @@
 package com.shield.app.ui.apps;
 
+import android.content.ClipData;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Point;
 import android.text.TextUtils;
+import android.view.DragEvent;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -24,9 +30,11 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Shield Transfer: copies files and folders between the internal storage of Android, Shield OS (the home) and
- * external drives (pen drives and hard drives, through Android or mounted by Shield OS). Two columns side by side:
- * each one opens a storage and its folders; what is checked in one goes to the folder open in the other.
+ * Shield Transfer (Transferência on the screen): copies files and folders between the internal storage of Android,
+ * Shield OS (the home) and external drives (pen drives and hard drives, through Android or mounted by Shield OS).
+ * Two columns side by side, with a handle between them that changes their widths: each one opens a storage and its
+ * folders; a file or folder dragged from one column (with the others checked there) is copied to the folder open in
+ * the other, or into the folder it is dropped on.
  */
 public final class TransferApp extends ShellApp {
     private static final String PKG = "app-transfer";
@@ -36,14 +44,22 @@ public final class TransferApp extends ShellApp {
     private static final class Place {
         final int kind;
         final String name, sub, start;  // start: a path (Android, Shield OS), or the id of the drive (USB)
-        final int icon;
+        final int icon, color;
+        long total, free;               // bytes, when known: the bar of the space used
 
-        Place(int kind, String name, String sub, String start, int icon) {
+        Place(int kind, String name, String sub, String start, int icon, int color) {
             this.kind = kind;
             this.name = name;
             this.sub = sub;
             this.start = start;
             this.icon = icon;
+            this.color = color;
+        }
+
+        Place space(long total, long free) {
+            this.total = total;
+            this.free = free;
+            return this;
         }
     }
 
@@ -56,6 +72,7 @@ public final class TransferApp extends ShellApp {
         final Set<String> checked = new LinkedHashSet<>();
         final LinearLayout box = Ui.column(c);
         String wanted;                                    // to check when the folder shows (the file of Shield Backup)
+        View list;                                        // the rows, lit while something dragged is over the column
 
         String folder() { return way.isEmpty() ? null : way.get(way.size() - 1)[0]; }
 
@@ -81,7 +98,7 @@ public final class TransferApp extends ShellApp {
 
     @Override
     public void start() {
-        page = page(T.t("Shield Transfer"));
+        page = page(T.t("Transferência"));
         push(page);
         page.onBack = () -> {
             if (copying) return true;  // Cancelar stops it; Back does not leave it half done
@@ -156,12 +173,15 @@ public final class TransferApp extends ShellApp {
             root = null;
         }
         long[] space = androidSpace();
-        all.add(new Place(ANDROID, T.t("Android"), space[0] > 0 ? T.t("Armazenamento interno  ·  %s livres", Ui.size(space[1])) : T.t("Armazenamento interno"),
-                root == null ? "" : root, R.drawable.ic_portrait));
-        all.add(new Place(SHIELD, "Shield OS", T.t("Pasta pessoal"), shell.home(), R.drawable.ic_shield));
-        if (shell.isAdmin()) all.add(new Place(SHIELD, T.t("Sistema"), T.t("Todo o Shield OS (administrador)"), "/", R.drawable.ic_gears));
-        for (String[] u : shell.platform.usbVolumes())
-            all.add(new Place(USB, u[1], Long.parseLong(u[2]) > 0 ? T.t("Externo  ·  %s livres", Ui.size(Long.parseLong(u[3]))) : T.t("Armazenamento externo"), u[0], R.drawable.ic_usb));
+        all.add(new Place(ANDROID, T.t("Android"), space[0] > 0 ? T.t("%s livres de %s", Ui.size(space[1]), Ui.size(space[0])) : T.t("Armazenamento interno"),
+                root == null ? "" : root, R.drawable.ic_portrait, 0xFF34A853).space(space[0], space[1]));
+        all.add(new Place(SHIELD, "Shield OS", T.t("Pasta pessoal"), shell.home(), R.drawable.ic_shield, 0xFF3478F6));
+        if (shell.isAdmin()) all.add(new Place(SHIELD, T.t("Sistema"), T.t("Todo o Shield OS (administrador)"), "/", R.drawable.ic_gears, 0xFF7A7F87));
+        for (String[] u : shell.platform.usbVolumes()) {
+            long total = Long.parseLong(u[2]), free = Long.parseLong(u[3]);
+            all.add(new Place(USB, u[1], total > 0 ? T.t("%s livres de %s", Ui.size(free), Ui.size(total)) : T.t("Armazenamento externo"), u[0], R.drawable.ic_usb, 0xFFF29900)
+                    .space(total, free));
+        }
         // partitions Shield OS mounted by itself (Disks): pen drives and hard drives read with its own drivers
         Session.call(m -> {
             if (m.ok()) for (String l : m.text().split("\n")) {
@@ -169,7 +189,7 @@ public final class TransferApp extends ShellApp {
                 if (!dev.find()) continue;
                 String name = dev.group(1), mp = dev.group(2);
                 if (!name.startsWith("sd")) continue;  // the virtual disks are not external
-                all.add(new Place(SHIELD, mp.substring(mp.lastIndexOf('/') + 1), T.t("Externo  ·  %s", name), mp, R.drawable.ic_disk));
+                all.add(new Place(SHIELD, mp.substring(mp.lastIndexOf('/') + 1), T.t("Externo  ·  %s", name), mp, R.drawable.ic_disk, 0xFFF29900));
             }
             places = all;
             then.run();
@@ -238,22 +258,23 @@ public final class TransferApp extends ShellApp {
 
     // ---------------- the screen ----------------
 
+    private float split = 0.5f;  // the width of the left column, from 0.25 to 0.75 (the handle in the middle)
+    private LinearLayout cols;
+    private long handleTapped;
+
     private void draw() {
         for (Pane p : new Pane[] {left, right})  // the columns keep their views: out of the screen drawn before
             if (p.box.getParent() != null) ((android.view.ViewGroup) p.box.getParent()).removeView(p.box);
         LinearLayout all = Ui.column(c);
-        LinearLayout cols = new LinearLayout(c);
-        cols.addView(left.box, new LinearLayout.LayoutParams(0, -1, 1));
-        LinearLayout mid = Ui.column(c);
-        mid.setGravity(Gravity.CENTER);
-        mid.setPadding(Ui.dp(2), 0, Ui.dp(2), 0);
-        View toRight = Ui.iconButton(c, R.drawable.ic_next, T.t("Copiar para a direita"), Theme.accentText(), v -> copy(left, right));
-        View toLeft = Ui.iconButton(c, R.drawable.ic_back, T.t("Copiar para a esquerda"), Theme.accentText(), v -> copy(right, left));
-        mid.addView(toRight, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(48)));
-        mid.addView(toLeft, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(48)));
-        mid.setBackgroundColor(Theme.sidebar());
-        cols.addView(mid, new LinearLayout.LayoutParams(-2, -1));
-        cols.addView(right.box, new LinearLayout.LayoutParams(0, -1, 1));
+        cols = new LinearLayout(c);
+        cols.setBackgroundColor(Theme.window());
+        for (Pane p : new Pane[] {left, right}) {
+            p.box.setBackgroundColor(Theme.window());
+            p.box.setOnDragListener((v, e) -> dragged(p, null, v, e));
+        }
+        cols.addView(left.box, new LinearLayout.LayoutParams(0, -1, split));
+        cols.addView(handle(), new LinearLayout.LayoutParams(Ui.dp(18), -1));
+        cols.addView(right.box, new LinearLayout.LayoutParams(0, -1, 1 - split));
         all.addView(cols, new LinearLayout.LayoutParams(-1, 0, 1));
         bottom = Ui.column(c);
         bottom.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(10));
@@ -269,10 +290,55 @@ public final class TransferApp extends ShellApp {
         bottom.addView(bar, Ui.wide(6));
         bottom.setVisibility(copying ? View.VISIBLE : View.GONE);
         all.addView(bottom, new LinearLayout.LayoutParams(-1, -2));
-        page.title(T.t("Shield Transfer"), null);
+        page.title(T.t("Transferência"), null);
         page.body(all);
         fill(left);
         fill(right);
+    }
+
+    /** The bar between the columns: dragged sideways it changes their widths; two taps put them back even. */
+    private View handle() {
+        View h = new View(c) {
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(Canvas g) {
+                paint.setColor(Theme.line());
+                g.drawRect(getWidth() / 2f - Ui.dp(0.5f), 0, getWidth() / 2f + Ui.dp(0.5f), getHeight(), paint);
+                paint.setColor(Theme.button());
+                float w = Ui.dp(6), hh = Ui.dp(44), x = getWidth() / 2f, y = getHeight() / 2f;
+                g.drawRoundRect(x - w / 2, y - hh / 2, x + w / 2, y + hh / 2, w / 2, w / 2, paint);
+                paint.setColor(Theme.dim());
+                for (int i = -1; i <= 1; i++) g.drawCircle(x, y + i * Ui.dp(9), Ui.dp(1.5f), paint);
+            }
+        };
+        h.setContentDescription(T.t("Ajustar a largura das colunas"));
+        h.setClickable(true);
+        h.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - handleTapped < 300) setSplit(0.5f);  // two taps: even again
+                handleTapped = now;
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_MOVE && cols != null && cols.getWidth() > 0) {
+                int[] at = new int[2];
+                cols.getLocationOnScreen(at);
+                setSplit((e.getRawX() - at[0]) / cols.getWidth());
+                return true;
+            }
+            return e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL;
+        });
+        return h;
+    }
+
+    private void setSplit(float f) {
+        split = Math.max(0.25f, Math.min(0.75f, f));
+        if (cols == null) return;
+        ((LinearLayout.LayoutParams) left.box.getLayoutParams()).weight = split;
+        ((LinearLayout.LayoutParams) right.box.getLayoutParams()).weight = 1 - split;
+        cols.requestLayout();
     }
 
     /** A column: the storages, or the folder open with its files. */
@@ -280,19 +346,22 @@ public final class TransferApp extends ShellApp {
         p.box.removeAllViews();
         if (p.place == null) {
             TextView head = Ui.bold(Ui.text(c, T.t("Armazenamentos"), 13, Theme.dim()));
-            head.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(4));
+            head.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(6));
             p.box.addView(head);
             LinearLayout l = Ui.column(c);
-            for (Place x : places) l.addView(entry(x.icon, x.name, x.sub, null, v -> choose(p, x)));
+            l.setPadding(Ui.dp(8), 0, Ui.dp(8), Ui.dp(8));
+            for (Place x : places) l.addView(card(p, x), Ui.wide(8));
             ScrollView sc = new ScrollView(c);
             sc.addView(l);
+            p.list = sc;
             p.box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
             return;
         }
-        // the top: up (or back to the storages), where it is, and how many are checked
+        // the top: up (or back to the storages), the folder, and the way to it (or how many are checked)
         LinearLayout top = new LinearLayout(c);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setBackgroundColor(Theme.sidebar());
+        top.setPadding(0, Ui.dp(4), Ui.dp(8), Ui.dp(4));
         top.addView(Ui.iconButton(c, R.drawable.ic_back, p.way.size() > 1 ? T.t("Pasta acima") : T.t("Armazenamentos"), Theme.fg(), v -> {
             focused = p;
             up(p);
@@ -302,9 +371,11 @@ public final class TransferApp extends ShellApp {
         where.setSingleLine(true);
         where.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         names.addView(where);
-        TextView sub = Ui.text(c, p.checked.isEmpty() ? p.place.name : T.t("%s marcados", p.checked.size()), 11, p.checked.isEmpty() ? Theme.dim() : Theme.accentText());
+        StringBuilder trail = new StringBuilder();
+        for (String[] w : p.way) trail.append(trail.length() > 0 ? " › " : "").append(w[1]);
+        TextView sub = Ui.text(c, p.checked.isEmpty() ? trail.toString() : T.t("%s marcados", p.checked.size()), 11, p.checked.isEmpty() ? Theme.dim() : Theme.accentText());
         sub.setSingleLine(true);
-        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setEllipsize(TextUtils.TruncateAt.START);
         names.addView(sub);
         top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         p.box.addView(top, new LinearLayout.LayoutParams(-1, -2));
@@ -314,33 +385,91 @@ public final class TransferApp extends ShellApp {
             View box = Ui.checkBox(c, on, false);
             box.setOnClickListener(v -> toggle(p, x[0]));
             box.setContentDescription(on ? T.t("Desmarcar %s", x[3]) : T.t("Marcar %s", x[3]));
-            l.addView(entry(d ? R.drawable.ic_folder : R.drawable.ic_file, x[3], d ? null : Ui.size(Long.parseLong(x[2])), box, v -> {
+            View row = entry(d ? R.drawable.ic_folder : kindIcon(x[3]), x[3], d ? null : Ui.size(Long.parseLong(x[2])), box, v -> {
                 focused = p;
                 if (d) down(p, x);
                 else toggle(p, x[0]);
-            }));
+            });
+            if (on) row.setBackground(Ui.press(new android.graphics.drawable.ColorDrawable((Theme.accent & 0xFFFFFF) | 0x1F000000), 0, Theme.fg()));
+            row.setOnLongClickListener(v -> lift(p, x, v));
+            if (d) row.setOnDragListener((v, e) -> dragged(p, x, v, e));  // dropped on a folder: into it
+            l.addView(row);
         }
         if (p.rows.isEmpty()) {
-            TextView none = Ui.text(c, T.t("Pasta vazia"), 13, Theme.dim());
-            none.setGravity(Gravity.CENTER);
-            none.setPadding(0, Ui.dp(40), 0, 0);
+            LinearLayout none = Ui.column(c);
+            none.setGravity(Gravity.CENTER_HORIZONTAL);
+            none.setPadding(0, Ui.dp(48), 0, Ui.dp(24));
+            none.addView(Ui.icon(c, R.drawable.ic_folder, Theme.dim(), 48), new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
+            TextView t = Ui.text(c, T.t("Pasta vazia"), 14, Theme.dim());
+            t.setGravity(Gravity.CENTER);
+            none.addView(t, Ui.wide(8));
             l.addView(none);
         }
         ScrollView sc = new ScrollView(c);
+        sc.setFillViewport(true);
         sc.addView(l);
+        p.list = sc;
         p.box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    /** A storage at the start of a column: its icon in a colored circle, name, and the space used. */
+    private View card(Pane p, Place x) {
+        LinearLayout r = new LinearLayout(c);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        r.setBackground(Ui.press(Ui.round(Theme.card(), 14), 14, Theme.fg()));
+        r.setElevation(Ui.dp(1));
+        android.widget.FrameLayout circle = new android.widget.FrameLayout(c);
+        circle.setBackground(Ui.round(x.color, 20));
+        circle.addView(Ui.icon(c, x.icon, 0xFFFFFFFF, 20), new android.widget.FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
+        r.addView(circle, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        LinearLayout t = Ui.column(c);
+        t.setPadding(Ui.dp(12), 0, 0, 0);
+        TextView n = Ui.bold(Ui.text(c, x.name, 15, Theme.fg()));
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        t.addView(n);
+        TextView s = Ui.text(c, x.sub, 12, Theme.dim());
+        s.setSingleLine(true);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        t.addView(s);
+        if (x.total > 0) {  // a thin bar of the space used
+            ProgressBar used = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
+            used.setMax(1000);
+            used.setProgress((int) ((x.total - x.free) * 1000 / x.total));
+            used.setProgressTintList(android.content.res.ColorStateList.valueOf(x.color));
+            t.addView(used, new LinearLayout.LayoutParams(-1, Ui.dp(4)) {{ topMargin = Ui.dp(6); }});
+        }
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        r.setContentDescription(x.name);
+        r.setOnClickListener(v -> choose(p, x));
+        return r;
+    }
+
+    /** The icon of a file by its kind. */
+    private static int kindIcon(String name) {
+        String n = name.toLowerCase(java.util.Locale.ROOT), e = n.contains(".") ? n.substring(n.lastIndexOf('.') + 1) : "";
+        switch (e) {
+            case "jpg": case "jpeg": case "png": case "gif": case "webp": case "heic": case "bmp": case "svg": return R.drawable.ic_media;
+            case "mp3": case "ogg": case "oga": case "wav": case "flac": case "m4a": case "aac": case "opus": return R.drawable.ic_music;
+            case "mp4": case "mkv": case "webm": case "mov": case "avi": case "3gp": return R.drawable.ic_video;
+            case "txt": case "md": case "log": case "csv": case "json": case "xml": case "html": case "pdf": return R.drawable.ic_text;
+            case "zip": case "tar": case "gz": case "xz": case "7z": case "rar": case "sxb": return R.drawable.ic_archive;
+            case "apk": case "spk": return R.drawable.ic_package;
+            default: return R.drawable.ic_file;
+        }
     }
 
     /** A row of a column: icon, name (cut with "…"), a line under it and the check box. */
     private View entry(int icon, String name, String sub, View box, View.OnClickListener tap) {
         LinearLayout r = new LinearLayout(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(6), Ui.dp(8));
+        r.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(6), Ui.dp(8));
         r.setBackground(Ui.press(null, 0, Theme.fg()));
         r.setOnClickListener(tap);
-        r.addView(Ui.icon(c, icon, Theme.dim(), 20), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+        r.addView(Ui.icon(c, icon, icon == R.drawable.ic_folder ? Theme.accentText() : Theme.dim(), 22), new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
         LinearLayout t = Ui.column(c);
-        t.setPadding(Ui.dp(8), 0, Ui.dp(4), 0);
+        t.setPadding(Ui.dp(10), 0, Ui.dp(4), 0);
         TextView n = Ui.text(c, name, 14, Theme.fg());
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -355,6 +484,79 @@ public final class TransferApp extends ShellApp {
         if (box != null) r.addView(box);
         r.setContentDescription(name);
         return r;
+    }
+
+    // ---------------- dragging to copy ----------------
+
+    /** What is being dragged: from which column, and the ids of the rows. */
+    private static final class Lift {
+        final Pane from;
+        final List<String> ids;
+
+        Lift(Pane from, List<String> ids) {
+            this.from = from;
+            this.ids = ids;
+        }
+    }
+
+    /** A long press on a row lifts it (and the others checked, if it is checked too). */
+    private boolean lift(Pane p, String[] x, View row) {
+        if (copying) return true;
+        focused = p;
+        List<String> ids = new ArrayList<>();
+        if (p.checked.contains(x[0])) ids.addAll(p.checked);
+        else ids.add(x[0]);
+        String label = ids.size() == 1 ? x[3] : T.t("%s itens", String.valueOf(ids.size()));
+        TextView shadowView = Ui.bold(Ui.text(c, label, 14, 0xFFFFFFFF));
+        shadowView.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
+        shadowView.setBackground(Ui.round(Theme.accent, 16));
+        shadowView.measure(View.MeasureSpec.makeMeasureSpec(Ui.dp(260), View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        shadowView.layout(0, 0, shadowView.getMeasuredWidth(), shadowView.getMeasuredHeight());
+        View.DragShadowBuilder shadow = new View.DragShadowBuilder(shadowView) {
+            @Override
+            public void onProvideShadowMetrics(Point size, Point touch) {
+                size.set(Math.max(1, shadowView.getWidth()), Math.max(1, shadowView.getHeight()));
+                touch.set(size.x / 2, size.y + Ui.dp(8));
+            }
+
+            @Override
+            public void onDrawShadow(Canvas g) { shadowView.draw(g); }
+        };
+        row.startDragAndDrop(ClipData.newPlainText("transferencia", label), shadow, new Lift(p, ids), 0);
+        return true;
+    }
+
+    /** A drag over a column (folder null) or over a folder row of it. */
+    private boolean dragged(Pane to, String[] folder, View v, DragEvent e) {
+        if (!(e.getLocalState() instanceof Lift)) return false;
+        Lift l = (Lift) e.getLocalState();
+        boolean target = l.from != to && to.place != null;
+        switch (e.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED: return true;
+            case DragEvent.ACTION_DRAG_ENTERED:
+                if (target) light(folder == null ? to.list : v, true);
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+                light(folder == null ? to.list : v, false);
+                return true;
+            case DragEvent.ACTION_DROP:
+                light(folder == null ? to.list : v, false);
+                if (!target) {
+                    if (l.from != to || folder == null) shell.toast(T.t("Solte na outra coluna, numa pasta aberta"));
+                    return true;
+                }
+                copy(l.from, to, l.ids, folder);
+                return true;
+            case DragEvent.ACTION_DRAG_ENDED:
+                light(folder == null ? to.list : v, false);
+                return true;
+            default: return true;
+        }
+    }
+
+    private void light(View v, boolean on) {
+        if (v == null) return;
+        v.setForeground(on ? Ui.round((Theme.accent & 0xFFFFFF) | 0x26000000, 0) : null);
     }
 
     private void toggle(Pane p, String id) {
@@ -424,22 +626,18 @@ public final class TransferApp extends ShellApp {
 
     // ---------------- copying ----------------
 
-    private void copy(Pane from, Pane to) {
-        if (copying) return;
-        if (from.place == null || from.checked.isEmpty()) {
-            shell.toast(T.t("Marque arquivos ou pastas na coluna de onde eles saem"));
-            return;
-        }
+    /** Copies the rows ids of a column to the folder open in the other one (or into the folder row dropped on). */
+    private void copy(Pane from, Pane to, List<String> ids, String[] into) {
+        if (copying || from.place == null || ids.isEmpty()) return;
         if (to.place == null) {
             shell.toast(T.t("Abra na outra coluna a pasta para onde eles vão"));
             return;
         }
-        List<String> ids = new ArrayList<>(from.checked);
         int a = from.place.kind, b = to.place.kind;
-        String dest = to.folder();
+        String dest = into == null ? to.folder() : b == USB ? into[0] : to.child(into[0]);
         java.util.function.Consumer<String> done = err -> finished(err, from, to);
         if (a == SHIELD && b == SHIELD) {
-            if (same(from, to)) {
+            if (from.folder().equals(dest)) {
                 shell.toast(T.t("A origem e o destino são a mesma pasta"));
                 return;
             }
@@ -461,7 +659,7 @@ public final class TransferApp extends ShellApp {
         } else if (a == USB && b == SHIELD) {
             begin(0);
             List<String[]> chosen = new ArrayList<>();
-            for (String[] r : from.rows) if (from.checked.contains(r[0])) chosen.add(r);
+            for (String[] r : from.rows) if (ids.contains(r[0])) chosen.add(r);
             Media.async(() -> {
                 String err = null;
                 int[] count = {0};
@@ -478,7 +676,7 @@ public final class TransferApp extends ShellApp {
             });
         } else if (a == SHIELD && b == USB) {
             begin(0);
-            String tree = to.tree, doc = to.folder();
+            String tree = to.tree, doc = dest;
             Media.async(() -> {
                 String err = null;
                 int[] count = {0};
@@ -495,8 +693,6 @@ public final class TransferApp extends ShellApp {
             });
         } else shell.toast(T.t("Passe pelo Shield OS: copie primeiro para ele e depois para o outro lado"));
     }
-
-    private static boolean same(Pane a, Pane b) { return a.folder().equals(b.folder()); }
 
     /** Waits for an answer of Android in a thread that is not the one of the screen. */
     private static <R> R await(java.util.function.Consumer<java.util.function.Consumer<R>> ask) throws InterruptedException {
@@ -564,7 +760,7 @@ public final class TransferApp extends ShellApp {
             bar.setIndeterminate(false);
             bar.setProgress(done * 100 / Math.max(1, total));
         }
-        shell.pin(this, PKG, T.t("Shield Transfer") + ": " + text, total > 0 ? done * 100 / Math.max(1, total) : -1);
+        shell.pin(this, PKG, T.t("Transferência") + ": " + text, total > 0 ? done * 100 / Math.max(1, total) : -1);
     }
 
     private void finished(String err, Pane from, Pane to) {

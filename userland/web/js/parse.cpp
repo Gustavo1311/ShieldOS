@@ -361,6 +361,7 @@ public:
 
     std::unique_ptr<Ast> program() {
         std::unique_ptr<Ast> p(new Ast(Ast::Program));
+        strict = module || (cur().t == Tok::Str && cur().s == "use strict");
         while (!at_end()) p->add(statement());
         // the getters of the exports first: an import of this module may need them before the end
         for (size_t i = 0; i < exports.size(); i++) p->k.insert(p->k.begin() + (long)i, std::move(exports[i]));
@@ -369,6 +370,7 @@ public:
 
 private:
     bool module = false;
+    bool strict = false;                        // the code being read is in strict mode
     bool async_next = false;                    // "async" was read: the next function is async
     bool generator_next = false;                // "*" was read: the next function is a generator
     std::vector<std::unique_ptr<Ast>> exports;  // module: Object.defineProperty(__exports, ...) for each name
@@ -740,7 +742,15 @@ private:
                 if (!module) error("export outside a module", t.line);
                 return export_declaration();
             }
-            if (w == "with") error("with is not supported", t.line);
+            if (w == "with" && !strict && peek().s == "(") {
+                p++;
+                Ast *a = node(Ast::With);
+                expect("(");
+                a->add(expression());
+                expect(")");
+                a->add(statement());
+                return a;
+            }
             if (peek().t == Tok::Punct && peek().s == ":" && w != "default") {
                 p += 2;
                 Ast *a = node(Ast::Labeled);
@@ -927,14 +937,25 @@ private:
         f->generator = generator_next;
         async_next = generator_next = false;
         f->add(params());
-        bool saved = no_in;
+        bool saved = no_in, was_strict = strict;
         no_in = false;
+        if (is_punct("{") && peek().t == Tok::Str && peek().s == "use strict") strict = true;
+        f->strict = strict;
         f->add(block());
         no_in = saved;
+        strict = was_strict;
         return f;
     }
 
     Ast *class_rest(Ast::Type t) {
+        bool was_strict = strict;
+        strict = true;  // the body of a class
+        Ast *c = class_body(t);
+        strict = was_strict;
+        return c;
+    }
+
+    Ast *class_body(Ast::Type t) {
         Ast *c = node(t);
         if (cur().t == Tok::Ident && !is("extends")) c->s = ident();
         if (accept("extends")) c->add(unary_or_higher());
@@ -950,6 +971,7 @@ private:
                     m->kind = 20;
                     m->add(node(Ast::Str));
                     Ast *fn = m->add(node(Ast::Func));
+                    fn->strict = true;
                     fn->add(node(Ast::ArrayPat));
                     fn->add(block());
                     continue;

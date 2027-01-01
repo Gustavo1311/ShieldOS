@@ -46,6 +46,8 @@ struct ImageInfo {
     int id = -1;
 };
 
+struct LayoutResult;
+
 struct LayoutConfig {
     float width = 400;  // viewport, CSS pixels
     const Metrics *metrics = nullptr;
@@ -53,6 +55,7 @@ struct LayoutConfig {
     // the background-image of a box w x h (CSS pixels, the padding box): the browser paints it to that size
     std::function<ImageInfo(Node *, float, float)> background;
     std::string image_label = "Image", frame_label = "Blocked: %s";  // %s is the tag (iframe, video...)
+    std::function<const LayoutResult *(Node *)> frame;              // the page loaded in an <iframe> (null: blocked)
 };
 
 struct LayoutResult {
