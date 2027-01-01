@@ -101,6 +101,7 @@ int main(int argc, char **argv) {
     pg.cookie_set = [&](const std::string &c) { jar += (jar.empty() ? "" : "; ") + c.substr(0, c.find(';')); };
     pg.storage = true;
     js::Engine e(pg);
+    if (getenv("JS_CAUGHT")) e.trace_caught = atoi(getenv("JS_CAUGHT"));  // also what the scripts caught (try/catch)
     auto count_nodes = [&] {
         size_t n = 0;
         walk(doc->root, [&](Node *) {
@@ -157,6 +158,7 @@ int main(int argc, char **argv) {
     printf("nós da página: %zu antes dos scripts, %zu depois (%+ld criados pelos scripts); maior script: %zu KB; funções paradas em await/yield: %zu\n",
            nodes_before, nodes_after, (long)nodes_after - (long)nodes_before, biggest / 1024, e.coroutines());
     std::map<std::string, int> errors, missing;
+    std::map<std::string, std::string> where;
     for (auto &line : console) {
         size_t at = std::string::npos;
         for (const char *kind : {"SyntaxError: ", "ReferenceError: ", "TypeError: ", "RangeError: ", "Error: ", "Uncaught ", "stopped ("}) {
@@ -165,6 +167,7 @@ int main(int argc, char **argv) {
         }
         if (at == std::string::npos) continue;
         std::string what = line.substr(at);
+        if (!errors.count(what)) where[what] = line.substr(0, at);  // the script and the line of the first time
         errors[what]++;
         size_t nd = what.find(" is not defined");
         if (what.compare(0, 16, "ReferenceError: ") == 0 && nd != std::string::npos) missing[what.substr(16, nd - 16)]++;
@@ -178,7 +181,10 @@ int main(int argc, char **argv) {
         return v;
     };
     printf("\nerros: %zu\n", errors.size());
-    for (auto &x : sorted(errors)) printf("  %3d×  %s\n", x.first, x.second.substr(0, 200).c_str());
+    for (auto &x : sorted(errors)) {
+        printf("  %3d×  %s\n", x.first, x.second.substr(0, 200).c_str());
+        if (!where[x.second].empty()) printf("        em %s\n", where[x.second].substr(0, 200).c_str());
+    }
     if (!missing.empty()) {
         printf("\no que falta (nomes):\n");
         for (auto &m : sorted(missing)) printf("  %3d×  %s\n", m.first, m.second.c_str());

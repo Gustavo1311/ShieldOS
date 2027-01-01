@@ -237,6 +237,8 @@ struct Page {
     std::vector<std::string> console;
     std::string first_party;
     bool scripts = false;
+    std::set<Node *> ran;  // the <script> elements already run (or left out): the others were added by scripts
+    size_t script_count = 0;
     float scroll_to = 0;
     int token = 0;
 };
@@ -296,6 +298,8 @@ public:
     std::string pending_nav;  // from scripts: done after they return
     int pending_hist = 0;
     std::function<void(const std::string &)> progress;  // what to show while loading
+    std::function<void(js::Engine &)> on_script;  // page_shot: each new engine of a page (to trace it)
+    std::function<void(const std::string &, std::string &)> on_code;  // page_shot: each script run (name, code it may change)
     int load_pct = 0;  // how far the page is, 0 to 100: the thin yellow bar under the search bar
     std::function<bool()> cancelled;
     // Find in page: what is looked for, where it is in the drawing, and the one on the screen
@@ -573,7 +577,22 @@ public:
         page = std::move(next);
         start_scripts();
         relayout();
-        if (std::string plain = noscript_fallback(); !plain.empty() && fallbacks < 2) {
+        std::string plain = noscript_fallback();
+        // the page may draw itself a little later (timers, answers of XMLHttpRequest: Microsoft, Yahoo): a few
+        // moments of its timers before deciding it drew nothing
+        for (int round = 0; !plain.empty() && page.js && round < 6; round++) {
+            page.js->run_timers(page.js->now() + 500);
+            page.js->collect();
+            run_added_scripts();
+            if (page.js->dirty) {
+                page.js->dirty = false;
+                restyle();
+                relayout();
+            }
+            if (!pending_nav.empty()) break;  // the script goes to another page by itself: that decides
+            plain = noscript_fallback();
+        }
+        if (!plain.empty() && fallbacks < 2) {
             // the scripts made nothing to see and the page itself points to its version without scripts: that one
             fallbacks++;
             bool ok = load(plain, "GET", "", false);
@@ -995,7 +1014,10 @@ public:
         jp.doc = page.doc.get();
         jp.url = page.url;
         jp.log = [this](const std::string &s) {
-            if (page.console.size() < 200) page.console.push_back(s);
+            // a line repeated many times would push the rest out: keep it once
+            if (page.console.size() < 200 &&
+                std::find(page.console.begin(), page.console.end(), s) == page.console.end())
+                page.console.push_back(s);
         };
         jp.alert = [this](const std::string &s) { notice = s.substr(0, 300); };
         // restricted: a page moves (or goes back) only right after a tap of the person
@@ -1073,6 +1095,7 @@ public:
         js::Limits lim;
         if (js_restricted) lim.steps = 10000000, lim.timers = 50;
         page.js.reset(new js::Engine(jp, lim));
+        if (on_script) on_script(*page.js);
         std::vector<Node *> scripts, modules;
         walk(page.doc->root, [&](Node *n) {
             if (n->is("script")) {
@@ -1083,40 +1106,87 @@ public:
             return true;
         });
         scripts.insert(scripts.end(), modules.begin(), modules.end());
-        size_t count = 0;
-        for (Node *n : scripts) {
-            if (count++ >= MAX_SCRIPTS) break;
-            bool module = lower(n->get("type")) == "module";
-            std::string code, name = "inline";
-            if (n->has("src")) {
-                Url su = parse_url(n->get("src"), &page.u);
-                if (!su.valid) continue;
-                if (should_block(su.host, su.site(), page)) {
-                    page.blocked.push_back(u::tr("rastreador: ") + su.str());
-                    continue;
-                }
-                if (js_restricted && su.site() != page.first_party) {  // restricted: only the scripts of the site itself
-                    page.blocked.push_back(u::tr("script de outro site: ") + su.str());
-                    continue;
-                }
-                if (su.scheme == "file" && page.u.scheme != "file") continue;
-                load_pct = std::max(load_pct, 60);  // the scripts: 60 to 75%
-                if (progress) progress(u::tr("Carregando scripts..."));
-                Response r = get(su, false);
-                if (!r.error.empty() || r.status != 200 || r.body.size() > MAX_SCRIPT) continue;
-                code = to_utf8(r.body, "utf-8");
-                name = su.str();
-            } else code = n->text_content();
-            page.js->current_script = module ? nullptr : n;  // document.currentScript (null in modules, like the standard)
-            if (module) page.js->run_module(code, name == "inline" ? page.u.str(false) : name, page.js->make());
-            else page.js->run(code, name);
-            page.js->current_script = nullptr;
-            page.js->collect();
-        }
+        walk(page.doc->root, [&](Node *n) {  // every script of the page counts as seen, even those of other kinds
+            if (n->is("script")) page.ran.insert(n);
+            return true;
+        });
+        for (Node *n : scripts) run_script(n);
         page.js->dispatch(page.doc->root, "DOMContentLoaded");
         page.js->dispatch(nullptr, "load", false);
         page.js->collect();
+        run_added_scripts();
         save_local();
+    }
+
+    /** Runs one <script> (its file, or its text); false when it was not run (blocked, not downloaded, too many). */
+    bool run_script(Node *n) {
+        if (!page.js || page.script_count++ >= MAX_SCRIPTS) return false;
+        bool module = lower(n->get("type")) == "module";
+        std::string code, name = "inline";
+        if (n->has("src")) {
+            Url su = parse_url(n->get("src"), &page.u);
+            if (!su.valid) return false;
+            if (should_block(su.host, su.site(), page)) {
+                page.blocked.push_back(u::tr("rastreador: ") + su.str());
+                return false;
+            }
+            if (js_restricted && su.site() != page.first_party) {  // restricted: only the scripts of the site itself
+                page.blocked.push_back(u::tr("script de outro site: ") + su.str());
+                return false;
+            }
+            if (su.scheme == "file" && page.u.scheme != "file") return false;
+            load_pct = std::max(load_pct, 60);  // the scripts: 60 to 75%
+            if (progress) progress(u::tr("Carregando scripts..."));
+            Response r = get(su, false);
+            if (!r.error.empty() || r.status != 200 || r.body.size() > MAX_SCRIPT) return false;
+            code = to_utf8(r.body, "utf-8");
+            name = su.str();
+        } else code = n->text_content();
+        if (on_code) on_code(name, code);
+        page.js->current_script = module ? nullptr : n;  // document.currentScript (null in modules, like the standard)
+        if (module) page.js->run_module(code, name == "inline" ? page.u.str(false) : name, page.js->make());
+        else page.js->run(code, name);
+        page.js->current_script = nullptr;
+        page.js->collect();
+        return true;
+    }
+
+    /** The <script> elements scripts put in the page (loaders of the main code: Microsoft, Yahoo, most sites built
+     * with webpack): run in order, then their onload (or onerror), until no new one shows up. <link> elements get
+     * their load event here too. */
+    void run_added_scripts() {
+        for (int round = 0; page.js && page.doc && round < 20; round++) {
+            std::vector<Node *> fresh, links;
+            walk(page.doc->root, [&](Node *n) {
+                if (n->is("script") && !page.ran.count(n)) fresh.push_back(n);
+                if (n->is("link") && !page.ran.count(n) && n->has("href")) links.push_back(n);
+                return true;
+            });
+            if (fresh.empty() && links.empty()) return;
+            bool any = false;
+            // <link> (style sheets, preloads): their load event, which loaders wait for (Vite's import() of a page
+            // part, onload="this.rel='stylesheet'"); the sheet itself is fetched at the next layout
+            for (Node *n : links) {
+                page.ran.insert(n);
+                std::string rel = lower(n->get("rel"));
+                if (rel.find("stylesheet") == std::string::npos && rel.find("preload") == std::string::npos) continue;
+                any = true;
+                page.js->dispatch(n, "load", false);
+                page.js->collect();
+            }
+            for (Node *n : fresh) {
+                if (!n->has("src") && trim(n->text_content()).empty()) continue;  // its text may still come: looked at again later
+                page.ran.insert(n);
+                any = true;
+                std::string t = lower(n->get("type"));
+                bool js = t.empty() || t == "module" || t.find("javascript") != std::string::npos;
+                if (!js) continue;  // data (JSON), templates
+                bool ok = run_script(n);
+                if (n->has("src")) page.js->dispatch(n, ok ? "load" : "error", false);
+                page.js->collect();
+            }
+            if (!any) return;
+        }
     }
 
     // ----- localStorage of the sites -----
@@ -1684,6 +1754,7 @@ public:
     void after_scripts() {
         if (!page.js) return;
         page.js->collect();
+        run_added_scripts();
         save_local();
         if (!pending_nav.empty()) {
             std::string to = pending_nav;
@@ -2638,8 +2709,8 @@ struct Window {
         std::string hint = b.anon ? u::tr("Aba anônima: pesquisar ou digitar endereço") : u::tr("Pesquisar ou digitar endereço");
         if (login) {
             el("row", -1, "", "");
-            el("icon", ID_LOGIN_CLOSE, u::tr("Fechar"), ICON_CLOSE);
             el(ui >= UI_TITLE ? "title" : "text", -1, b.page.u.host.empty() ? std::string("Véu") : b.page.u.host, "");
+            el("icon", ID_LOGIN_CLOSE, u::tr("Fechar"), ICON_CLOSE);  // on the right
             el("end", -1, "", "");
         } else if (!searchbar) {
             el("row", -1, "", "");
@@ -2690,8 +2761,8 @@ struct Window {
         }
         el("end", -1, "", "");
 
-        // the bar at the bottom: back, forward, menu and the tabs (not while the search bar is typed in)
-        if (!focused) {
+        // the bar at the bottom: back, forward, menu and the tabs (not while the search bar is typed in, nor in the login)
+        if (!focused && !login) {
             el("foot", -1, "", "");
             el("icon", ID_BACK, u::tr("Voltar"), std::string(ICON_BACK) + (b.back_list.empty() ? ":off" : ""));
             el("icon", ID_FORWARD, u::tr("Avançar"), std::string(ICON_NEXT) + (b.forward_list.empty() ? ":off" : ""));

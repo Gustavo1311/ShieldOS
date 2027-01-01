@@ -230,7 +230,7 @@ private:
                                 i += 6;
                             }
                         }
-                        append_utf8(o, v);
+                        js_utf8(o, v);
                         break;
                     }
                     default: o += e;
@@ -485,11 +485,11 @@ void Engine::setup_builtins() {
     fn(Object, "fromEntries", 1, [](Engine &E, Value, std::vector<Value> &a) {
         Obj *o = E.make();
         if (!a.empty() && a[0].obj()) {
-            std::vector<Value> items = a[0].o->arr;
-            if (a[0].o->kind == Kind::Map)
+            if (a[0].o->kind == Kind::Map) {
+                std::vector<Value> items = a[0].o->arr;
                 for (size_t i = 0; i + 1 < items.size(); i += 2) E.define(o, E.to_string(items[i]), items[i + 1]);
-            else
-                for (auto &e : items) E.define(o, E.to_string(E.get(e, "0")), E.get(e, "1"));
+            } else
+                for (auto &e : E.iterate(a[0])) E.define(o, E.to_string(E.get(e, "0")), E.get(e, "1"));
         }
         return Value(o);
     });
@@ -514,6 +514,47 @@ void Engine::setup_builtins() {
         if (!a[0].obj()) return Value::null();
         return a[0].o->proto ? Value(a[0].o->proto) : Value::null();
     });
+    {  // Proxy: an object (or function) whose reads, writes, calls... go through the traps of a handler
+        auto make_proxy = [](Engine &E, std::vector<Value> &a) -> Obj * {
+            if (a.size() < 2 || !a[0].obj() || !a[1].obj()) E.throw_error("TypeError", "Cannot create proxy with a non-object as target or handler");
+            Obj *t = a[0].o;
+            Obj *p = E.make(t->kind == Kind::Function ? Kind::Function : Kind::Plain, t->proto);
+            p->target = t;
+            p->handler = a[1].o;
+            p->name = t->name;
+            return p;
+        };
+        Obj *Proxy = make_function("Proxy", [make_proxy](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            if (!s.undef()) E.throw_error("TypeError", "Constructor Proxy requires 'new'");
+            return Value(make_proxy(E, a));
+        }, 2);
+        define(global, "Proxy", Value(Proxy));
+        fn(Proxy, "revocable", 2, [make_proxy](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Obj *p = make_proxy(E, a), *r = E.make();
+            E.define(r, "proxy", Value(p));
+            Obj *revoke = E.make_function("revoke", [](Engine &, Value, std::vector<Value> &) -> Value {
+                return Value();
+            }, 0);
+            revoke->keep.push_back(Value(p));
+            E.define(r, "revoke", Value(revoke));
+            return Value(r);
+        });
+    }
+    {  // Reflect.construct here (new.target); the rest of Reflect in JavaScript (Engine::Engine, veu:dom)
+        Obj *Reflect = make();
+        define(global, "Reflect", Value(Reflect));
+        fn(Reflect, "construct", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Value f = arg(a, 0), nt = a.size() > 2 ? a[2] : f;
+            if (!E.callable(f) || !E.callable(nt)) E.throw_error("TypeError", "Reflect.construct needs constructors");
+            std::vector<Value> args;
+            Value list = arg(a, 1);
+            if (list.obj()) {
+                double n = E.to_number(E.get(list, "length"));
+                for (long i = 0; i < to_long(n) && i < 100000; i++) args.push_back(E.get(list, std::to_string(i)));
+            }
+            return E.construct(f, args, nt);
+        });
+    }
     fn(Object, "setPrototypeOf", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         if (a.size() > 1 && a[0].obj()) a[0].o->proto = a[1].obj() ? a[1].o : nullptr;
         return arg(a, 0);
@@ -529,7 +570,15 @@ void Engine::setup_builtins() {
     };
     fn(Object, "defineProperty", 3, [define_property](Engine &E, Value, std::vector<Value> &a) -> Value {
         if (a.size() < 3 || !a[0].obj()) E.throw_error("TypeError", "Object.defineProperty called on non-object");
-        define_property(E, a[0].o, E.to_string(a[1]), a[2]);
+        Obj *o = a[0].o;
+        for (; o->handler; o = o->target) {  // Proxy
+            Value trap = E.get(Value(o->handler), "defineProperty");
+            if (E.callable(trap)) {
+                E.call(trap, Value(o->handler), {Value(o->target), Value(E.to_string(a[1])), a[2]});
+                return a[0];
+            }
+        }
+        define_property(E, o, E.to_string(a[1]), a[2]);
         return a[0];
     });
     fn(Object, "defineProperties", 2, [define_property](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -540,12 +589,27 @@ void Engine::setup_builtins() {
     fn(Object, "getOwnPropertyNames", 1, [](Engine &E, Value, std::vector<Value> &a) {
         std::vector<Value> r;
         if (!a.empty() && a[0].obj())
-            for (auto &k : E.keys(a[0].o, false)) r.push_back(Value(k));
+            for (auto &k : E.keys(a[0].o, false))
+                if (k.compare(0, 3, SYM_MARK) != 0) r.push_back(Value(k));
+        return Value(E.make_array(r));
+    });
+    fn(Object, "getOwnPropertySymbols", 1, [](Engine &E, Value, std::vector<Value> &a) {  // the keys of symbols (SYM_MARK "...")
+        std::vector<Value> r;
+        if (!a.empty() && a[0].obj())
+            for (auto &k : a[0].o->order)
+                if (k.compare(0, 3, SYM_MARK) == 0) r.push_back(Value(k));
         return Value(E.make_array(r));
     });
     fn(Object, "getOwnPropertyDescriptor", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         if (a.size() < 2 || !a[0].obj()) return Value();
         std::string k = E.to_string(a[1]);
+        if (a[0].o->handler) {  // Proxy: its trap, or the target's own
+            Obj *p = a[0].o;
+            Value trap = E.get(Value(p->handler), "getOwnPropertyDescriptor");
+            if (E.callable(trap)) return E.call(trap, Value(p->handler), {Value(p->target), Value(k)});
+            std::vector<Value> b{Value(p->target), Value(k)};
+            return E.call(E.get(E.get(Value(E.global), "Object"), "getOwnPropertyDescriptor"), Value(), b);
+        }
         if (!a[0].o->props.count(k) && !(a[0].o->kind == Kind::Array && E.has(a[0], k))) return Value();
         Obj *d = E.make();
         Value v = a[0].o->props.count(k) ? a[0].o->props[k] : E.get(a[0], k);
@@ -578,15 +642,21 @@ void Engine::setup_builtins() {
     fn(object_proto, "hasOwnProperty", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
         if (!s.obj()) return Value(false);
         std::string k = E.to_string(arg(a, 0));
-        if (s.o->kind == Kind::Array || s.o->kind == Kind::Dom) {
-            if (E.has(s, k) && (s.o->kind == Kind::Array || s.o->props.count(k))) return Value(true);
+        if (s.o->handler) {  // Proxy: getOwnPropertyDescriptor says
+            std::vector<Value> b{s, Value(k)};
+            return Value(!E.call(E.get(E.get(Value(E.global), "Object"), "getOwnPropertyDescriptor"), Value(), b).undef());
+        }
+        if (s.o->kind == Kind::Array || s.o->kind == Kind::Arguments) {  // its items and length, not what it inherits
+            size_t idx;
+            if (k == "length" || (index_key(k, idx) && idx < s.o->arr.size())) return Value(true);
         }
         return Value(s.o->props.count(k) > 0);
     });
     fn(Object, "hasOwn", 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         if (a.empty() || !a[0].obj()) return Value(false);
         std::string k = E.to_string(arg(a, 1));
-        return Value(a[0].o->props.count(k) > 0 || (a[0].o->kind == Kind::Array && E.has(a[0], k)));
+        std::vector<Value> b{arg(a, 1)};
+        return E.call(E.get(Value(E.object_proto), "hasOwnProperty"), a[0], b);
     });
     fn(object_proto, "isPrototypeOf", 1, [](Engine &, Value s, std::vector<Value> &a) -> Value {
         if (!s.obj() || a.empty() || !a[0].obj()) return Value(false);
@@ -609,7 +679,7 @@ void Engine::setup_builtins() {
                 default: break;
             }
             if (s.o == E.global) return Value("[object Window]");
-            Value tag = E.get(s, "@@toStringTag");  // Symbol.toStringTag (typed arrays, generators, classes of the page)
+            Value tag = E.get(s, SYM_MARK "toStringTag");  // Symbol.toStringTag (typed arrays, generators, classes of the page)
             if (tag.t == Value::Str) return Value("[object " + tag.str() + "]");
         }
         if (s.t == Value::Str) return Value("[object String]");
@@ -669,7 +739,15 @@ void Engine::setup_builtins() {
         define(proto, "message", Value(""));
         return c;
     };
-    error_ctor("Error", error_proto);
+    Obj *ErrorC = error_ctor("Error", error_proto);
+    fn(ErrorC, "captureStackTrace", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {  // V8's: gives any object a stack
+        if (!a.empty() && a[0].obj()) {
+            std::string m = E.to_string(E.get(a[0], "message")), n = E.to_string(E.get(a[0], "name"));
+            E.define(a[0].o, "stack", Value((n == "undefined" ? "Error" : n) + (m == "undefined" || m.empty() ? "" : ": " + m) + "\n    at <anonymous>"));
+        }
+        return Value();
+    });
+    define(ErrorC, "stackTraceLimit", Value(10.0));
     fn(error_proto, "toString", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
         std::string n = E.to_string(E.get(s, "name")), m = E.to_string(E.get(s, "message"));
         return Value(m.empty() ? n : n + ": " + m);
@@ -678,6 +756,28 @@ void Engine::setup_builtins() {
         Obj *p = make(Kind::Plain, error_proto);
         Obj *c = error_ctor(n, p);
         c->proto = get(Value(global), "Error").o;
+    }
+    {  // DOMException(message, name): what the DOM throws; polyfills (core-js) extend it
+        Obj *p = make(Kind::Plain, error_proto);
+        ctor("DOMException", p, 0, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+            std::string name = a.size() > 1 && !a[1].undef() ? E.to_string(a[1]) : "Error";
+            Value e = E.make_error(name, a.empty() || a[0].undef() ? "" : E.to_string(a[0]));
+            static const char *codes[] = {"", "IndexSizeError", "", "HierarchyRequestError", "WrongDocumentError", "InvalidCharacterError", "",
+                                          "NoModificationAllowedError", "NotFoundError", "NotSupportedError", "", "InvalidStateError", "SyntaxError",
+                                          "InvalidModificationError", "NamespaceError", "InvalidAccessError", "", "TypeMismatchError", "SecurityError",
+                                          "NetworkError", "AbortError", "URLMismatchError", "QuotaExceededError", "TimeoutError", "InvalidNodeTypeError",
+                                          "DataCloneError"};
+            double code = 0;
+            for (int i = 1; i < 26; i++)
+                if (name == codes[i]) code = i;
+            E.define(e.o, "name", Value(name));
+            E.define(e.o, "code", Value(code));
+            if (Value proto = E.get(E.get(Value(E.global), "DOMException"), "prototype"); proto.obj()) e.o->proto = proto.o;
+            return e;
+        });
+        define(p, "name", Value("Error"));
+        define(p, "message", Value(""));
+        define(p, "code", Value(0.0));
     }
 
     // ----- Array -----
@@ -708,6 +808,7 @@ void Engine::setup_builtins() {
             if (o->kind == Kind::Array || o->kind == Kind::Arguments || o->kind == Kind::Set) items = o->arr;
             else if (o->kind == Kind::Map)
                 for (size_t i = 0; i + 1 < o->arr.size(); i += 2) items.push_back(Value(E.make_array({o->arr[i], o->arr[i + 1]})));
+            else if (E.callable(E.get(src, SYM_MARK "iterator"))) items = E.iterate(src);  // generators, Headers, iterators
             else {
                 long n = to_long(E.to_number(E.get(src, "length")));
                 if (n > 10000000) E.throw_error("RangeError", "too long");
@@ -936,21 +1037,44 @@ void Engine::setup_builtins() {
         if (i < 0) i += n;
         return i >= 0 && i < n ? o->arr[(size_t)i] : Value();
     });
+    // the iterators of keys(), values() and entries(): the items, taken once (for...of and spread read them at
+    // once), with next() for the pages that step through them; num: the next one
+    list_iter_proto = make();
+    fn(list_iter_proto, "next", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        Obj *r = E.make();
+        if (s.obj() && s.o->kind == Kind::Array && s.o->num < (double)s.o->arr.size()) {
+            E.define(r, "value", s.o->arr[(size_t)s.o->num]);
+            s.o->num += 1;
+            E.define(r, "done", Value(false));
+        } else {
+            E.define(r, "value", Value());
+            E.define(r, "done", Value(true));
+        }
+        return Value(r);
+    });
+    fn(list_iter_proto, SYM_MARK "iterator", 0, [](Engine &, Value s, std::vector<Value> &) -> Value { return s; });
+    define(list_iter_proto, SYM_MARK "toStringTag", Value("Array Iterator"));
     auto list_iter = [arr_of](int what) {
         return [=](Engine &E, Value s, std::vector<Value> &) -> Value {
             Obj *o = arr_of(E, s);
             std::vector<Value> r;
             for (size_t i = 0; i < o->arr.size(); i++)
                 r.push_back(what == 0 ? Value((double)i) : what == 1 ? o->arr[i] : Value(E.make_array({Value((double)i), o->arr[i]})));
-            return Value(E.make_array(r));
+            Obj *it = E.make_array(r);
+            it->proto = E.list_iter_proto;
+            return Value(it);
         };
     };
     fn(array_proto, "keys", 0, list_iter(0));
     fn(array_proto, "values", 0, list_iter(1));
     fn(array_proto, "entries", 0, list_iter(2));
+    fn(array_proto, SYM_MARK "iterator", 0, list_iter(1));
 
     // ----- String -----
-    Obj *String = ctor("String", string_proto, 1, [](Engine &E, Value, std::vector<Value> &a) -> Value { return Value(a.empty() ? std::string() : E.to_string(a[0])); });
+    Obj *String = ctor("String", string_proto, 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        if (!a.empty() && is_symbol(a[0])) return Value("Symbol(" + symbol_description(a[0].str()) + ")");
+        return Value(a.empty() ? std::string() : E.to_string(a[0]));
+    });
     fn(String, "fromCharCode", 1, [](Engine &E, Value, std::vector<Value> &a) {
         std::string s;
         for (size_t i = 0; i < a.size(); i++) {
@@ -958,18 +1082,18 @@ void Engine::setup_builtins() {
             if (c >= 0xD800 && c < 0xDC00 && i + 1 < a.size()) {
                 uint32_t lo = to_u32(E.to_number(a[i + 1])) & 0xFFFF;
                 if (lo >= 0xDC00 && lo < 0xE000) {
-                    append_utf8(s, 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00));
+                    js_utf8(s, 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00));
                     i++;
                     continue;
                 }
             }
-            append_utf8(s, c);
+            js_utf8(s, c);
         }
         return Value(s);
     });
     fn(String, "fromCodePoint", 1, [](Engine &E, Value, std::vector<Value> &a) {
         std::string s;
-        for (auto &v : a) append_utf8(s, to_u32(E.to_number(v)));
+        for (auto &v : a) js_utf8(s, to_u32(E.to_number(v)));
         return Value(s);
     });
     auto sv = [prim](Engine &E, const Value &s) {
@@ -979,6 +1103,18 @@ void Engine::setup_builtins() {
     };
     fn(string_proto, "toString", 0, [sv](Engine &E, Value s, std::vector<Value> &) { return Value(sv(E, s)); });
     fn(string_proto, "valueOf", 0, [sv](Engine &E, Value s, std::vector<Value> &) { return Value(sv(E, s)); });
+    fn(string_proto, SYM_MARK "iterator", 0, [sv](Engine &E, Value s, std::vector<Value> &) -> Value {  // by code point
+        std::string str = sv(E, s);
+        std::vector<Value> r;
+        for (size_t i = 0; i < str.size();) {
+            size_t b = i;
+            next_utf8(str, i);
+            r.push_back(Value(str.substr(b, i - b)));
+        }
+        Obj *it = E.make_array(r);
+        it->proto = E.list_iter_proto;
+        return Value(it);
+    });
     fn(string_proto, "charAt", 1, [sv](Engine &E, Value s, std::vector<Value> &a) {
         std::string x = sv(E, s);
         double i = arg_num(E, a, 0, 0);
@@ -1051,7 +1187,7 @@ void Engine::setup_builtins() {
             uint32_t c = next_utf8(x, i);
             if (c >= 'a' && c <= 'z') c -= 32;
             else if (c >= 0xE0 && c <= 0xFE && c != 0xF7) c -= 32;
-            append_utf8(o, c);
+            js_utf8(o, c);
         }
         return Value(o);
     });
@@ -1061,7 +1197,7 @@ void Engine::setup_builtins() {
             uint32_t c = next_utf8(x, i);
             if (c >= 'A' && c <= 'Z') c += 32;
             else if (c >= 0xC0 && c <= 0xDE && c != 0xD7) c += 32;
-            append_utf8(o, c);
+            js_utf8(o, c);
         }
         return Value(o);
     });
@@ -1501,7 +1637,7 @@ void Engine::setup_builtins() {
     });
     fn(global, "atob", 1, [](Engine &E, Value, std::vector<Value> &a) {
         std::string raw = base64_decode(E.to_string(arg(a, 0))), o;
-        for (unsigned char c : raw) append_utf8(o, c);
+        for (unsigned char c : raw) js_utf8(o, c);
         return Value(o);
     });
     fn(global, "eval", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -1759,12 +1895,15 @@ void Engine::setup_builtins() {
         o->re = re;
         return Value(o);
     });
-    (void)RegExp;
+    // legacy RegExp.$1 … $9 and lastMatch: the groups of the last successful exec (old libraries read them)
+    for (int k = 1; k <= 9; k++) define(RegExp, "$" + std::to_string(k), Value(std::string()));
+    define(RegExp, "lastMatch", Value(std::string()));
+    define(RegExp, "input", Value(std::string()));
     auto re_of = [](Engine &E, const Value &s) -> Obj * {
         if (!s.obj() || s.o->kind != Kind::RegExp) E.throw_error("TypeError", "not a RegExp");
         return s.o;
     };
-    fn(regexp_proto, "exec", 1, [re_of](Engine &E, Value s, std::vector<Value> &a) -> Value {
+    fn(regexp_proto, "exec", 1, [re_of, RegExp](Engine &E, Value s, std::vector<Value> &a) -> Value {
         Obj *o = re_of(E, s);
         std::string x = E.to_string(arg(a, 0));
         const Regex &re = *o->re;
@@ -1794,6 +1933,10 @@ void Engine::setup_builtins() {
             E.define(m, "groups", Value(groups));
         } else E.define(m, "groups", Value());
         if (re.global || re.sticky) o->num = (double)index_of_byte(x, (size_t)caps[1]) + (caps[1] == caps[0] ? 1 : 0);
+        for (size_t k = 1; k <= 9; k++)
+            E.define(RegExp, "$" + std::to_string(k), k < items.size() && !items[k].undef() ? items[k] : Value(std::string()));
+        E.define(RegExp, "lastMatch", items[0]);
+        E.define(RegExp, "input", Value(x));
         return Value(m);
     });
     fn(regexp_proto, "test", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
@@ -1896,12 +2039,15 @@ void Engine::setup_builtins() {
             Obj *m = map_of(E, s, Kind::Map);
             std::vector<Value> r;
             for (size_t i = 0; i + 1 < m->arr.size(); i += 2) r.push_back(what == 0 ? m->arr[i] : what == 1 ? m->arr[i + 1] : Value(E.make_array({m->arr[i], m->arr[i + 1]})));
-            return Value(E.make_array(r));
+            Obj *it = E.make_array(r);
+            it->proto = E.list_iter_proto;
+            return Value(it);
         };
     };
     fn(map_proto, "keys", 0, map_list(0));
     fn(map_proto, "values", 0, map_list(1));
     fn(map_proto, "entries", 0, map_list(2));
+    fn(map_proto, SYM_MARK "iterator", 0, map_list(2));
     ctor("Set", set_proto, 0, [same_key](Engine &E, Value, std::vector<Value> &a) -> Value {
         Obj *st = E.make(Kind::Set, E.set_proto);
         if (!a.empty() && !a[0].nullish()) {
@@ -1958,12 +2104,15 @@ void Engine::setup_builtins() {
         return [=](Engine &E, Value s, std::vector<Value> &) -> Value {
             std::vector<Value> r;
             for (auto &v : map_of(E, s, Kind::Set)->arr) r.push_back(pairs ? Value(E.make_array({v, v})) : v);
-            return Value(E.make_array(r));
+            Obj *it = E.make_array(r);
+            it->proto = E.list_iter_proto;
+            return Value(it);
         };
     };
     fn(set_proto, "values", 0, set_list(false));
     fn(set_proto, "keys", 0, set_list(false));
     fn(set_proto, "entries", 0, set_list(true));
+    fn(set_proto, SYM_MARK "iterator", 0, set_list(false));
     // WeakMap and WeakSet behave like Map and Set here
     define(global, "WeakMap", get(Value(global), "Map"));
     define(global, "WeakSet", get(Value(global), "Set"));
@@ -1971,14 +2120,29 @@ void Engine::setup_builtins() {
     // ----- Symbol (only what pages test for) -----
     Obj *Sym = make_function("Symbol", [](Engine &E, Value, std::vector<Value> &a) -> Value {
         static long n = 0;
-        return Value("@@symbol:" + (a.empty() ? std::string() : E.to_string(a[0])) + ":" + std::to_string(++n));
+        return Value(SYM_MARK "symbol:" + (a.empty() ? std::string() : E.to_string(a[0])) + ":" + std::to_string(++n));
     });
     define(global, "Symbol", Value(Sym));
-    define(Sym, "iterator", Value("@@iterator"));
-    define(Sym, "asyncIterator", Value("@@asyncIterator"));
-    define(Sym, "toStringTag", Value("@@toStringTag"));
-    define(Sym, "hasInstance", Value("@@hasInstance"));
-    fn(Sym, "for", 1, [](Engine &E, Value, std::vector<Value> &a) { return Value("@@symbol.for:" + E.to_string(arg(a, 0))); });
+    {  // symbols are strings that start with SYM_MARK here: their prototype only for what pages test ("x in Symbol.prototype")
+        Obj *sp = make();
+        symbol_proto = sp;
+        define(Sym, "prototype", Value(sp));
+        define(sp, "constructor", Value(Sym));
+        define(sp, SYM_MARK "toStringTag", Value("Symbol"));
+        fn(sp, "toString", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value { return Value("Symbol(" + (is_symbol(s) ? symbol_description(s.str()) : E.to_string(s)) + ")"); });
+        fn(sp, "valueOf", 0, [](Engine &, Value s, std::vector<Value> &) -> Value { return s; });
+        fn(Sym, "keyFor", 1, [](Engine &, Value, std::vector<Value> &a) -> Value {
+            if (!a.empty() && is_symbol(a[0]) && a[0].str().compare(0, 14, SYM_MARK "symbol.for:") == 0) return Value(a[0].str().substr(14));
+            return Value();
+        });
+    }
+    define(Sym, "iterator", Value(SYM_MARK "iterator"));
+    define(Sym, "asyncIterator", Value(SYM_MARK "asyncIterator"));
+    define(Sym, "toStringTag", Value(SYM_MARK "toStringTag"));
+    define(Sym, "hasInstance", Value(SYM_MARK "hasInstance"));
+    for (const char *w : {"toPrimitive", "species", "match", "matchAll", "replace", "search", "split", "unscopables", "isConcatSpreadable"})
+        define(Sym, w, Value(std::string(SYM_MARK) + w));
+    fn(Sym, "for", 1, [](Engine &E, Value, std::vector<Value> &a) { return Value(SYM_MARK "symbol.for:" + E.to_string(arg(a, 0))); });
 
     // ----- Promise: callbacks run as timers of 0 ms, after the current script -----
     Obj *promise_proto = make();
@@ -2100,43 +2264,80 @@ void Engine::setup_builtins() {
         (*settle)(E, p, false, arg(a, 0));
         return Value(p);
     });
-    fn(PromiseC, "all", 1, [new_promise, settle](Engine &E, Value, std::vector<Value> &a) -> Value {
-        Obj *p = new_promise(E);
-        std::vector<Value> items = !a.empty() && a[0].obj() ? a[0].o->arr : std::vector<Value>();
-        auto results = std::make_shared<std::vector<Value>>(items.size());
-        auto left = std::make_shared<size_t>(items.size());
-        if (items.empty()) (*settle)(E, p, true, Value(E.make_array()));
-        Obj *results_holder = E.make_array();
-        for (size_t i = 0; i < items.size(); i++) {
-            Value item = items[i];
-            Value pr = item.obj() && E.callable(E.get(item, "then")) ? item : Value();
-            if (pr.undef()) {
-                (*results)[i] = item;
-                if (--*left == 0) {
-                    results_holder->arr = *results;
-                    (*settle)(E, p, true, Value(results_holder));
-                }
-                continue;
+    // all, allSettled, race and any. What the callbacks need (the promise, the results) goes in their keep: the
+    // garbage collector does not look inside C++ closures
+    auto combine = [new_promise, settle](int mode) {  // 0 all, 1 allSettled, 2 race, 3 any
+        return [=](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Obj *p = new_promise(E);
+            std::vector<Value> items;
+            if (!a.empty() && a[0].obj()) {
+                if (a[0].o->kind == Kind::Array || a[0].o->kind == Kind::Set) items = a[0].o->arr;
+                else items = E.get(E.get(Value(E.global), "Array"), "from").obj() ? E.call(E.get(E.get(Value(E.global), "Array"), "from"), Value(), {a[0]}).o->arr : items;
             }
-            Obj *ok = E.make_function("", [=](Engine &E2, Value, std::vector<Value> &x) {
-                (*results)[i] = arg(x, 0);
-                if (--*left == 0) {
-                    results_holder->arr = *results;
-                    (*settle)(E2, p, true, Value(results_holder));
+            Obj *results = E.make_array();
+            results->arr.resize(items.size());
+            auto left = std::make_shared<size_t>(items.size());
+            auto finish = [=](Engine &E2) {  // every one settled
+                if (mode == 3) {
+                    Value err = E2.make_error("AggregateError", "All promises were rejected");
+                    E2.define(err.o, "errors", Value(results));
+                    (*settle)(E2, p, false, err);
+                } else (*settle)(E2, p, true, Value(results));
+            };
+            if (items.empty()) {
+                if (mode != 2) finish(E);
+                return Value(p);
+            }
+            for (size_t i = 0; i < items.size(); i++) {
+                Value pr = items[i];
+                if (!(pr.obj() && E.callable(E.get(pr, "then")))) {  // a plain value: a promise resolved with it
+                    Obj *q = new_promise(E);
+                    (*settle)(E, q, true, pr);
+                    pr = Value(q);
                 }
-                return Value();
-            });
-            Obj *bad = E.make_function("", [=](Engine &E2, Value, std::vector<Value> &x) {
-                (*settle)(E2, p, false, arg(x, 0));
-                return Value();
-            });
-            E.call(E.get(pr, "then"), pr, {Value(ok), Value(bad)});
-        }
-        return Value(p);
-    });
-    define(PromiseC, "allSettled", get(Value(PromiseC), "all"));
-    define(PromiseC, "race", get(Value(PromiseC), "all"));
-    define(PromiseC, "any", get(Value(PromiseC), "all"));
+                Obj *ok = E.make_function("", [=](Engine &E2, Value, std::vector<Value> &x) {
+                    Value v = arg(x, 0);
+                    if (mode == 2 || mode == 3) {
+                        (*settle)(E2, p, true, v);
+                        return Value();
+                    }
+                    if (mode == 1) {
+                        Obj *r = E2.make();
+                        E2.define(r, "status", Value("fulfilled"));
+                        E2.define(r, "value", v);
+                        v = Value(r);
+                    }
+                    results->arr[i] = v;
+                    if (--*left == 0) finish(E2);
+                    return Value();
+                });
+                Obj *bad = E.make_function("", [=](Engine &E2, Value, std::vector<Value> &x) {
+                    Value v = arg(x, 0);
+                    if (mode == 0 || mode == 2) {
+                        (*settle)(E2, p, false, v);
+                        return Value();
+                    }
+                    if (mode == 1) {
+                        Obj *r = E2.make();
+                        E2.define(r, "status", Value("rejected"));
+                        E2.define(r, "reason", v);
+                        v = Value(r);
+                    }
+                    results->arr[i] = v;
+                    if (--*left == 0) finish(E2);
+                    return Value();
+                });
+                ok->keep = {Value(p), Value(results)};
+                bad->keep = {Value(p), Value(results)};
+                E.call(E.get(pr, "then"), pr, {Value(ok), Value(bad)});
+            }
+            return Value(p);
+        };
+    };
+    fn(PromiseC, "all", 1, combine(0));
+    fn(PromiseC, "allSettled", 1, combine(1));
+    fn(PromiseC, "race", 1, combine(2));
+    fn(PromiseC, "any", 1, combine(3));
     fn(global, "queueMicrotask", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         Timer t;
         t.id = E.next_timer++;

@@ -215,9 +215,7 @@ private:
                 n->negate = true;
                 i++;
             }
-            bool first = true;
-            while (i < src.size() && (src[i] != ']' || first)) {
-                first = false;
+            while (i < src.size() && src[i] != ']') {  // JavaScript: [] matches nothing, [^] anything
                 uint32_t lo;
                 if (src[i] == '\\') {
                     i++;

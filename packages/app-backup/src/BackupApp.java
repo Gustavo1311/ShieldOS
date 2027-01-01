@@ -89,7 +89,7 @@ public final class BackupApp extends ShellApp {
     @Override
     public void start() {
         page = page(T.t("Shield Backup"));
-        page.action(R.drawable.ic_users, T.t("Trocar de conta"), v -> chooseAccount());
+        if (shell.isAdmin()) page.action(R.drawable.ic_users, T.t("Trocar de conta"), v -> chooseAccount());  // the other accounts: administrators only
         push(page);
         Session.call(r -> {
             String a = r.ok() ? r.text().trim() : "";
@@ -118,21 +118,106 @@ public final class BackupApp extends ShellApp {
         TextView b = Ui.text(c, T.t("Copie seus arquivos, os dados dos aplicativos e os ajustes do sistema para um arquivo cifrado na pasta Backup. Com a chave de segurança, tudo volta, neste ou em outro aparelho."), 16, Theme.dim());
         b.setGravity(Gravity.CENTER);
         l.addView(b, Ui.wide(12));
-        l.addView(Ui.button(c, T.t("Começar"), Ui.SUGGESTED, v -> chooseAccount()), Ui.wide(32));
+        l.addView(Ui.button(c, T.t("Começar"), Ui.SUGGESTED, v -> {
+            if (shell.isAdmin()) chooseAccount();
+            else picked(shell.user());  // a common account backs up only itself
+        }), Ui.wide(32));
         page.body(Ui.page(c, l));
     }
 
+    private final Set<String> accountsMarked = new LinkedHashSet<>();  // Escolha as contas: the accounts checked
+
+    /** Administrators: the accounts of the phone with a box each; one goes on as before, several are backed up together. */
     private void chooseAccount() {
-        page.title(T.t("Escolha a conta"), null);
+        if (!shell.isAdmin()) {
+            picked(shell.user());
+            return;
+        }
+        page.title(T.t("Escolha as contas"), null);
+        if (accountsMarked.isEmpty()) accountsMarked.add(account != null ? account : shell.user());
         Session.call(r -> {
-            Ui.Group g = new Ui.Group(c, null, T.t("O backup leva os arquivos e ajustes da conta escolhida. Para outra conta que não a sua, é preciso a senha de um administrador."));
+            Ui.Group g = new Ui.Group(c, null, T.t("Marque uma ou mais contas. Com várias, cada uma vira um arquivo de backup, com a mesma chave de segurança."));
             for (String[] x : r.rows(2)) {
-                boolean mine = x[0].equals(shell.user());
+                boolean mine = x[0].equals(shell.user()), on = accountsMarked.contains(x[0]);
                 String sub = (x[1].equals("1") ? T.t("Conta administradora") : T.t("Conta comum")) + (mine ? "  ·  " + T.t("você") : "");
-                g.add(Ui.row(c, R.drawable.ic_user, x[0], sub, Ui.icon(c, mine ? R.drawable.ic_next : R.drawable.ic_lock, Theme.dim(), 18), v -> picked(x[0])));
+                g.add(Ui.row(c, R.drawable.ic_user, x[0], sub, Ui.checkBox(c, on, false), v -> {
+                    if (!accountsMarked.remove(x[0])) accountsMarked.add(x[0]);
+                    chooseAccount();
+                }));
             }
-            page.body(Ui.page(c, g));
+            int n = accountsMarked.size();
+            TextView go = Ui.button(c, n <= 1 ? T.t("Continuar") : T.t("Fazer backup de %s contas", n), Ui.SUGGESTED, v -> {
+                if (accountsMarked.isEmpty()) shell.toast(T.t("Marque pelo menos uma conta"));
+                else if (accountsMarked.size() == 1) picked(accountsMarked.iterator().next());
+                else manyFirst(new ArrayList<>(accountsMarked));
+            });
+            page.body(Ui.page(c, g, go));
         }, "accounts");
+    }
+
+    // ---------------- several accounts at once (administrators) ----------------
+
+    /** One key for all of them, shown once; then each account, one after the other, with everything it has. */
+    private void manyFirst(List<String> accounts) {
+        Session.call(r -> {
+            String key = r.text().trim();
+            if (missing(r)) return;
+            if (!r.ok() || key.length() != 20) {
+                shell.toast(T.t("Não foi possível criar a chave"));
+                return;
+            }
+            showKey(key, k -> Session.call(m -> createMany(k, accounts, 0, new ArrayList<>(), new ArrayList<>()), "run", "", "mkdir", "-p", "--", shell.home() + "/Backup"), null);
+        }, "run", "", BIN, "key");
+    }
+
+    private void createMany(String key, List<String> accounts, int at, List<String> made, List<String> failedOnes) {
+        if (at >= accounts.size()) {
+            shell.pin(this, PKG, null, -1);
+            page.onBack = null;
+            manyDone(made, failedOnes);
+            return;
+        }
+        String who = accounts.get(at), when = new SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.ROOT).format(new Date());
+        String file = shell.home() + "/Backup/backup-" + who + "-" + when + ".sbk";
+        String step = T.t("Conta %s (%s de %s)", who, String.valueOf(at + 1), String.valueOf(accounts.size()));
+        Progress p = new Progress(T.t("Fazendo backup"), step);
+        cancelFile = file + ".cancelar";
+        StringBuilder all = new StringBuilder();
+        // what the account has (as "backup scan" says), then all of it
+        background(!who.equals(shell.user()), T.t("Fazer backup da conta %s", who), "", f -> {
+            if (f[0].equals("item") && f.length > 4 && num(f[2]) > 0) all.append(f[1]).append('\n');
+        }, f -> {
+            if (!f[0].equals("total") || all.length() == 0) {
+                failedOnes.add(who);
+                createMany(key, accounts, at + 1, made, failedOnes);
+                return;
+            }
+            background(true, T.t("Fazer backup da conta %s", who), key + "\n" + all, g -> {
+                if (g[0].equals("progresso") && g.length > 4)
+                    p.set(step + "  ·  " + T.t("Copiando… %s de %s", grouped(g[1]), grouped(g[2])), (int) (num(g[3]) * 100 / Math.max(1, num(g[4]))), num(g[1]));
+            }, g -> {
+                if (g[0].equals("cancelado")) {
+                    shell.pin(this, PKG, null, -1);
+                    page.onBack = null;
+                    shell.toast(T.t("Backup cancelado"));
+                    manyDone(made, failedOnes);
+                    return;
+                }
+                if (g[0].equals("ok")) made.add(g.length > 1 ? g[1] : file);
+                else failedOnes.add(who);
+                createMany(key, accounts, at + 1, made, failedOnes);
+            }, "create", who, file);
+        }, "scan", who);
+    }
+
+    private void manyDone(List<String> made, List<String> failedOnes) {
+        page.title(T.t("Backup pronto"), null);
+        Ui.Group g = new Ui.Group(c, T.t("Arquivos salvos em Backup"), failedOnes.isEmpty() ? null : T.t("Não deu certo: %s", String.join(", ", failedOnes)));
+        for (String f : made) g.add(Ui.row(c, R.drawable.ic_save, f.substring(f.lastIndexOf('/') + 1), null, null, null));
+        page.body(Ui.page(c, Ui.status(c, failedOnes.isEmpty() ? R.drawable.ic_check : R.drawable.ic_info,
+                        made.isEmpty() ? T.t("Nenhum backup feito") : T.t("%s backups feitos", made.size()), null), g,
+                Ui.button(c, T.t("Transferir para o Android ou pen drive"), Ui.SUGGESTED, v -> transfer(made.isEmpty() ? null : made.get(0))),
+                Ui.button(c, T.t("Concluir"), Ui.FLAT, v -> home())));
     }
 
     private void picked(String a) {
@@ -327,7 +412,8 @@ public final class BackupApp extends ShellApp {
             if (items == null) scan(this::list);
             else list();
         }), Ui.wide(0));
-        col.addView(card(R.drawable.ic_download, 0xFF26A269, T.t("Restaurar dados"), T.t("Pôr de volta o que está num backup"), v -> backups()), Ui.wide(12));
+        if (shell.isAdmin())  // putting data back: administrators only
+            col.addView(card(R.drawable.ic_download, 0xFF26A269, T.t("Restaurar dados"), T.t("Pôr de volta o que está num backup"), v -> backups()), Ui.wide(12));
         col.addView(sync, Ui.wide(12));
         if (syncOpen && mine()) col.addView(syncBelow(), Ui.wide(8));
         android.widget.ScrollView old = page.body.findViewWithTag("inicio");
@@ -1055,8 +1141,26 @@ public final class BackupApp extends ShellApp {
         String shown = file.startsWith(shell.home() + "/") ? file.substring(shell.home().length() + 1) : file;
         page.title(T.t("Backup pronto"), null);
         page.body(Ui.page(c, Ui.status(c, R.drawable.ic_check, T.t("Backup salvo"), T.t("Salvo em %s", shown)),
-                Ui.button(c, T.t("Abrir pasta"), Ui.SUGGESTED, v -> shell.launch("files", shell.home() + "/Backup")),
+                Ui.button(c, T.t("Transferir para o Android ou pen drive"), Ui.SUGGESTED, v -> transfer(file)),
+                Ui.button(c, T.t("Abrir pasta"), Ui.FLAT, v -> shell.launch("files", shell.home() + "/Backup")),
                 Ui.button(c, T.t("Concluir"), Ui.FLAT, v -> home())));
+        if (forRestore) {  // Restaurar o sistema: the backup goes out of Shield OS before everything is erased
+            forRestore = false;
+            transfer(file);
+        }
+    }
+
+    /** Restaurar o sistema opened Backup: when the backup is done, Shield Transfer sends it out. */
+    private boolean forRestore;
+
+    @Override
+    public void open(Object arg) {
+        if ("restaurar".equals(String.valueOf(arg))) forRestore = true;
+    }
+
+    /** Shield Transfer with the file chosen, to send it to Android or an external drive. */
+    private void transfer(String file) {
+        shell.launch("transfer", file == null ? shell.home() + "/Backup" : "enviar:" + file);
     }
 
     // ---------------- putting back ----------------
@@ -1065,6 +1169,10 @@ public final class BackupApp extends ShellApp {
     private final Set<String> marked = new LinkedHashSet<>();
 
     private void backups() {
+        if (!shell.isAdmin()) {
+            home();
+            return;
+        }
         page.title(T.t("Restaurar dados"), T.t("Conta: %s", account));
         page.onBack = () -> {
             if (choosing) {  // first out of choosing
@@ -1171,7 +1279,9 @@ public final class BackupApp extends ShellApp {
     /** A backup made or opened here opens with the key the system kept; otherwise (a reinstall, a reset, another
      * phone) the key is asked for. */
     /** A backup opens only with its key: it is asked every time (nothing keeps it on this phone). */
-    private void openBackup(String file) { askKey(file); }
+    private void openBackup(String file) {
+        if (shell.isAdmin()) askKey(file);
+    }
 
     private void askKey(String file) {
         shell.ask(T.t("Chave de segurança"), T.t("Digite a chave de 20 caracteres que apareceu quando o backup foi feito."), T.t("Chave"), "", false, T.t("Abrir"), key -> {

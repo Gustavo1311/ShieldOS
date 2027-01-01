@@ -18,6 +18,14 @@
 namespace web {
 namespace js {
 
+#define SYM_MARK "\xff@@"  // start of the strings that stand for symbols
+
+// UTF-8 for a JS string: like append_utf8, except that U+0000 stays a NUL byte (JS strings may hold it)
+inline void js_utf8(std::string &o, uint32_t cp) {
+    if (cp == 0) o += '\0';
+    else append_utf8(o, cp);
+}
+
 struct Obj;
 struct Env;
 struct Ast;
@@ -78,7 +86,8 @@ struct Obj {
     // native functions: the objects their C++ code holds (a promise its resolve settles): the garbage collector
     // cannot see inside a C++ closure, so they are kept alive through here
     std::vector<Value> keep;
-    Obj *target = nullptr;      // bound functions: the original; classes: the parent class
+    Obj *target = nullptr;      // bound functions: the original; classes: the parent class; proxies: what they stand for
+    Obj *handler = nullptr;     // proxies: the object with their traps (get, set, has, apply...)
     Obj *home = nullptr;        // methods: the object they belong to (for super)
     const Ast *fields = nullptr; // classes: the class body (instance fields)
     // others
@@ -122,6 +131,7 @@ struct Ast {
     bool generator = false;               // function*: run to the end at the call, what it yields kept in order
     int kind = 0;                         // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
     int line = 0;
+    int pos = 0;  // where it starts in the source
     Ast(Type t) : type(t) {}
     Ast *add(Ast *c) {
         k.emplace_back(c);
@@ -203,6 +213,7 @@ public:
     std::string last_error;
     size_t heap_size() const { return objs.size() + envs.size(); }
     size_t coroutines() const { return coros.size(); }  // bodies stopped at a yield or an await, alive now
+    int trace_caught = 0;  // js_report: how many errors caught by the scripts (try/catch) still go to the log
 
     // ----- used by the builtins -----
     Obj *make(Kind k = Kind::Plain, Obj *proto = nullptr);
@@ -218,6 +229,7 @@ public:
     std::vector<std::string> keys(Obj *o, bool only_enumerable = true);
     Value call(const Value &fn, const Value &self, std::vector<Value> args);
     Value construct(const Value &fn, std::vector<Value> args, const Value &new_target = Value());
+    std::vector<Value> iterate(const Value &v);  // the items of an iterable (for...of, spread, Array.from)
     std::string to_string(const Value &v);
     double to_number(const Value &v);
     bool truthy(const Value &v) const;
@@ -237,7 +249,8 @@ public:
     Obj *global = nullptr, *object_proto = nullptr, *function_proto = nullptr, *array_proto = nullptr, *string_proto = nullptr, *number_proto = nullptr,
         *boolean_proto = nullptr, *error_proto = nullptr, *regexp_proto = nullptr, *date_proto = nullptr, *map_proto = nullptr, *set_proto = nullptr,
         *node_proto = nullptr, *event_proto = nullptr, *document_proto = nullptr, *style_proto = nullptr, *tokens_proto = nullptr,
-        *dataset_proto = nullptr, *location_proto = nullptr, *generator_proto = nullptr, *buffer_proto = nullptr, *dataview_proto = nullptr;
+        *dataset_proto = nullptr, *location_proto = nullptr, *generator_proto = nullptr, *buffer_proto = nullptr, *dataview_proto = nullptr,
+        *list_iter_proto = nullptr, *symbol_proto = nullptr;  // what keys(), values() and entries() answer: an array of the items that is also an iterator
     Obj *typed_protos[10] = {};  // Int8Array.prototype ... Float64Array.prototype, by TypedKind
     // an inline handler (onclick="...") as a function with the parameter "event"
     Value compile_handler(const std::string &code);
@@ -278,7 +291,7 @@ private:
     long steps = 0;
     size_t memory = 0;
     long long started_ms = 0;
-    const char *stack_base = nullptr;  // where the running script entered; processes have 1 MB of stack
+    const char *stack_base = nullptr;  // where the running script entered (processes: 8 MB of stack, 2 MB in 32 bits)
     friend struct StackBase;
     Env *top = nullptr;
     void mark(Obj *o);
@@ -292,12 +305,22 @@ private:
 };
 
 // marks where a script starts using the stack (run, dispatch, run_timers)
+long stack_room(const char *here);
+// symbols are strings SYM_MARK "name" (well-known), SYM_MARK "symbol:description:N" and SYM_MARK "symbol.for:key" here;
+// the byte 0xFF never appears in UTF-8, so no string of a page ("@@redux/INIT...") is taken for a symbol
+inline bool is_symbol(const Value &v) { return v.t == Value::Str && v.str().size() > 3 && v.str().compare(0, 3, SYM_MARK) == 0; }
+bool index_key(const std::string &k, size_t &i);  // "0", "12": an array index
+std::string symbol_description(const std::string &s);  // how much of the thread's stack is left below here, less a margin
+
 struct StackBase {
     Engine &e;
     bool mine;
     StackBase(Engine &engine) : e(engine), mine(!engine.stack_base) {
         char here;
-        if (mine) e.stack_base = &here;
+        if (mine) {
+            e.stack_base = &here;
+            e.stack_limit = stack_room(&here);
+        }
     }
     ~StackBase() {
         if (mine) e.stack_base = nullptr;

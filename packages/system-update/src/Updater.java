@@ -252,6 +252,11 @@ public final class Updater implements Modules.Update {
 
     @Override public long checked() { return checked; }
 
+    /** What only counts after restarting: the kernel, the interface, the base tree and the modules loaded at the start
+     * (Shell: security, touch, ui, notify, update, usb). Apps and Véu load their code each time they open. */
+    private static final java.util.Set<String> RESTART = new java.util.HashSet<>(java.util.Arrays.asList(
+            "shield-kernel", "shield-shell", "shield-base", "shield-security", "shield-touchscreen", "shield-ui", "shield-notify", "system-update", "shield-usb"));
+
     @Override public boolean auto() { return auto; }
 
     @Override
@@ -263,8 +268,8 @@ public final class Updater implements Modules.Update {
     @Override
     public void install(String pkg, Runnable done) {
         String[] args = pkg == null ? new String[] {"upgrade"} : new String[] {"upgrade", pkg};
-        boolean system = false;
-        for (String[] a : available) system |= (pkg == null || a[0].equals(pkg)) && shell.required(a[0]);
+        boolean system = false;  // only parts that start with the system; apps load their code each time they open
+        for (String[] a : available) system |= (pkg == null || a[0].equals(pkg)) && RESTART.contains(a[0]);
         boolean restart = system;
         pin(T.t("Instalando atualizações…"));
         shell.spi(T.t("Para instalar as atualizações."), r -> Session.call(q -> {

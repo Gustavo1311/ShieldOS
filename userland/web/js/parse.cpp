@@ -21,6 +21,7 @@ struct Tok {
     enum T : uint8_t { Num, Str, Template, Ident, Punct, Regex, End } t = End;
     bool nl = false;  // a line break before it
     int line = 1;
+    int pos = 0;  // where it starts in the source (js_report: minified scripts are one long line)
     double n = 0;
     std::string s;  // identifier, punctuator, string value, regex body
     std::shared_ptr<TokExtra> ex;
@@ -36,7 +37,7 @@ bool id_part(unsigned char c) { return isalnum(c) || c == '_' || c == '$' || c >
 
 [[noreturn]] void error(const std::string &m, int line) { throw SyntaxError{m, line}; }
 
-void utf8(std::string &o, uint32_t cp) { append_utf8(o, cp); }
+void utf8(std::string &o, uint32_t cp) { js_utf8(o, cp); }
 
 class Lexer {
 public:
@@ -182,6 +183,7 @@ private:
             } else break;
         }
         t.line = line;
+        t.pos = (int)i;
         if (i >= src.size()) {
             t.t = Tok::End;
             return t;
@@ -232,7 +234,8 @@ private:
                 t.n = v;
                 return t;
             }
-            while (i < src.size() && (isdigit((unsigned char)src[i]) || src[i] == '.' || src[i] == '_')) i++;
+            bool dot = false;  // only one: "1..toString" is the number 1. and then .toString
+            while (i < src.size() && (isdigit((unsigned char)src[i]) || src[i] == '_' || (src[i] == '.' && !dot))) dot |= src[i++] == '.';
             if (i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
                 i++;
                 if (i < src.size() && (src[i] == '+' || src[i] == '-')) i++;
@@ -547,7 +550,13 @@ private:
         return false;
     }
     void expect(const char *s) {
-        if (!accept(s)) error(std::string("expected '") + s + "' but found '" + (cur().t == Tok::End ? "end" : cur().s) + "'", cur().line);
+        if (!accept(s)) error(std::string("expected '") + s + "' but found '" + (cur().t == Tok::End ? "end" : cur().s) + "'" + before(), cur().line);
+    }
+    // the tokens just before the one now, to find the place in a script of one long line
+    std::string before() const {
+        std::string o;
+        for (size_t i = p > 8 ? p - 8 : 0; i < p; i++) o += (o.empty() ? "" : " ") + toks[i].s;
+        return o.empty() ? "" : " (after: " + o + ")";
     }
     void semicolon() {
         if (accept(";")) return;
@@ -557,6 +566,7 @@ private:
     Ast *node(Ast::Type t) {
         Ast *a = new Ast(t);
         a->line = cur().line;
+        a->pos = cur().pos;
         return a;
     }
     std::string ident() {

@@ -1,4 +1,6 @@
 // Véu: the JavaScript interpreter (tree walking) and the engine's core: values, objects, calls, garbage collection.
+#include <pthread.h>
+#include <cstdio>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -63,8 +65,8 @@ static thread_local bool now_async = false, now_gen = false;
 // word by word for objects and environments (a conservative scan), at the heap vectors its frames pinned (Pin) and at
 // its own list of environments.
 #if defined(__LP64__) || defined(_LP64)
-const size_t CORO_STACK = 1024 * 1024, CORO_MAX = 256;  // reserved, not used: pages come when touched
-const long CORO_DEPTH = 640 * 1024;
+const size_t CORO_STACK = 4 * 1024 * 1024, CORO_MAX = 256;  // reserved, not used: pages come when touched
+const long CORO_DEPTH = 3584 * 1024;
 #else
 const size_t CORO_STACK = 512 * 1024, CORO_MAX = 96;    // 32 bits: less address space
 const long CORO_DEPTH = 300 * 1024;
@@ -170,6 +172,21 @@ struct CoroRun {
 
 std::vector<Value> typed_items(const Obj *o);  // js/binary.cpp
 
+// js_report: the source of an expression, roughly ("a.b.c()"), to find where a minified script breaks
+static std::string describe(const Ast *n, int depth = 0) {
+    if (!n || depth > 6) return "…";
+    switch (n->type) {
+        case Ast::Ident: return n->s;
+        case Ast::This: return "this";
+        case Ast::Str: return "\"" + n->s.substr(0, 20) + "\"";
+        case Ast::Member: return describe(n->k[0].get(), depth + 1) + "." + n->s;
+        case Ast::Index: return describe(n->k[0].get(), depth + 1) + "[" + describe(n->k[1].get(), depth + 1) + "]";
+        case Ast::Call: return describe(n->k[0].get(), depth + 1) + "()";
+        default: return "…";
+    }
+}
+
+static thread_local int last_stmt_pos = 0;
 class Interp;
 
 class Interp {
@@ -327,7 +344,7 @@ public:
                 return;
             }
             case Ast::ObjectPat: {
-                if (v.nullish()) E.throw_error("TypeError", "cannot destructure " + E.to_string(v));
+                if (v.nullish()) E.throw_error("TypeError", "cannot destructure " + E.to_string(v) + (E.trace_caught > 0 ? " [" + describe(pat) + " @" + std::to_string(pat->pos) + "]" : ""));
                 std::vector<std::string> used;
                 for (auto &c : pat->k) {
                     if (c->type == Ast::RestElem) {
@@ -368,7 +385,7 @@ public:
             return out;
         }
         // [Symbol.iterator]() of the page (classes, generators as methods)
-        Value make_it = E.get(v, "@@iterator");
+        Value make_it = E.get(v, SYM_MARK "iterator");
         if (E.callable(make_it)) {
             Value it = E.call(make_it, v, {});
             if (it.obj() && it.o != o) return iterate(it);
@@ -487,8 +504,8 @@ public:
         E.define(p, "throw", Value(E.make_function("throw", [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
             return gen_resume(E2, s, 1, a.empty() ? Value() : a[0]);
         }, 1)));
-        E.define(p, "@@iterator", Value(E.make_function("[Symbol.iterator]", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
-        E.define(p, "@@toStringTag", Value("Generator"));
+        E.define(p, SYM_MARK "iterator", Value(E.make_function("[Symbol.iterator]", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
+        E.define(p, SYM_MARK "toStringTag", Value("Generator"));
         return p;
     }
 
@@ -642,7 +659,7 @@ public:
     Value yield_star(Coro *c, const Value &src) {
         Value it;
         if (src.obj()) {
-            Value mk = E.get(src, "@@iterator");
+            Value mk = E.get(src, SYM_MARK "iterator");
             if (E.callable(mk)) it = E.call(mk, src, {});
         }
         Value next = it.obj() ? E.get(it, "next") : Value();
@@ -794,7 +811,7 @@ public:
             });
             E.define(it, "return", Value(ret));
             E.define(it, "throw", Value(E.make_function("throw", [](Engine &, Value, std::vector<Value> &x) -> Value { throw Thrown{x.empty() ? Value() : x[0]}; })));
-            E.define(it, "@@iterator", Value(E.make_function("", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
+            E.define(it, SYM_MARK "iterator", Value(E.make_function("", [](Engine &, Value s, std::vector<Value> &) -> Value { return s; })));
             return Value(it);
         }
         now_gen = false;
@@ -816,7 +833,9 @@ public:
                 env->vars["arguments"] = Value(argo);
             }
         }
-        if (!fo->name.empty() && f->type == Ast::Func && !fo->home) env->vars.emplace(fo->name, Value(fo));
+        // a named function expression sees itself by its name; a name only given by "o = function () {}" does not
+        // (it would hide the outer o: webpack's "o = Object.defineProperty; ... = function (e, t) { o(...) }")
+        if (!f->s.empty() && f->type == Ast::Func && !fo->home) env->vars.emplace(f->s, Value(fo));
         // parameters
         const Ast *ps = f->k[0].get();
         size_t i = 0;
@@ -888,6 +907,7 @@ public:
     }
 
     Flow exec(const Ast *n, Env *env, const std::string &my_label = "") {
+        if (E.trace_caught > 0) last_stmt_pos = n->pos;  // js_report: where a runaway loop is
         E.step();
         switch (n->type) {
             case Ast::ExprStmt: eval(n->k[0].get(), env); return Flow::Normal;
@@ -957,7 +977,7 @@ public:
                 if (n->type == Ast::ForOf && src.obj() && (src.o->props.count("__gfn") || src.o->kind == Kind::Plain || src.o->kind == Kind::Function)) {
                     // an iterator (a generator, or one written by the page): item by item, so an endless one can stop at
                     // a break, and return() is called when the loop leaves early
-                    Value it = src, mk = E.get(src, "@@iterator");
+                    Value it = src, mk = E.get(src, SYM_MARK "iterator");
                     if (E.callable(mk)) it = E.call(mk, src, {});
                     Value next = it.obj() ? E.get(it, "next") : Value();
                     if (E.callable(next)) return for_of_lazy(n, env, it, next, my_label);
@@ -968,12 +988,23 @@ public:
                 else if (src.obj()) {
                     std::vector<std::string> seen;
                     for (Obj *o = src.o; o && seen.size() < 1000000; o = o->proto) {
-                        for (auto &k : E.keys(o))
+                        // the built-in methods of the language (Array.prototype.push...) are not enumerable; what a
+                        // page adds to those prototypes is
+                        bool builtin = o != src.o && (o == E.object_proto || o == E.function_proto || o == E.array_proto || o == E.string_proto ||
+                                                      o == E.number_proto || o == E.boolean_proto || o == E.error_proto || o == E.regexp_proto ||
+                                                      o == E.date_proto || o == E.map_proto || o == E.set_proto || o == E.list_iter_proto ||
+                                                      o == E.symbol_proto || o == E.generator_proto);
+                        for (auto &k : E.keys(o)) {
+                            if (builtin) {
+                                auto it = o->props.find(k);
+                                if (it != o->props.end() && it->second.obj() && (it->second.o->native || it->second.o->kind == Kind::Accessor)) continue;
+                            }
                             if (std::find(seen.begin(), seen.end(), k) == seen.end()) {
                                 seen.push_back(k);
                                 items.push_back(Value(k));
                             }
-                        if (o == E.object_proto || o->proto == E.object_proto) break;
+                        }
+                        if (o == E.object_proto) break;
                     }
                 } else if (src.t == Value::Str)
                     for (size_t i = 0; i < src.str().size(); i++) items.push_back(Value(std::to_string(i)));
@@ -1020,6 +1051,12 @@ public:
                             if (ff != Flow::Normal) return ff;
                         }
                         throw;
+                    }
+                    if (E.trace_caught > 0 && E.page.log) {  // js_report: what the scripts caught and hid
+                        E.trace_caught--;
+                        Value st = t.v.obj() ? E.get(t.v, "stack") : Value();
+                        (void)st;
+                        E.page.log("caught: " + E.to_string(t.v).substr(0, 200) + " @" + std::to_string(last_stmt_pos));
                     }
                     Env *c = E.new_env(env);
                     if (n->k[1]->type != Ast::Empty) bind(n->k[1].get(), t.v, c, 1);
@@ -1363,7 +1400,8 @@ public:
                 if (n->k[0]->type == Ast::Super) return super_get(env, n->type == Ast::Member ? n->s : E.to_string(eval(n->k[1].get(), env)));
                 Value o = member_base(n, env);
                 std::string key = n->type == Ast::Member ? n->s : key_of(eval(n->k[1].get(), env));
-                if (o.nullish()) E.throw_error("TypeError", "cannot read properties of " + E.to_string(o) + " (reading '" + key + "')");
+                if (o.nullish())
+                    E.throw_error("TypeError", "cannot read properties of " + E.to_string(o) + " (reading '" + key + "')" + (E.trace_caught > 0 ? " [" + describe(n->k[0].get()) + " @" + std::to_string(n->pos) + "]" : ""));
                 return E.get(o, key);
             }
             case Ast::OptChain:
@@ -1443,6 +1481,10 @@ public:
             case Ast::Binary: {
                 Value a = eval(n->k[0].get(), env);
                 Value b = eval(n->k[1].get(), env);
+                if (E.trace_caught > 0 && n->s == "in" && !b.obj())
+                    E.throw_error("TypeError", "cannot use 'in' on " + E.to_string(b) + " [" + describe(n->k[1].get()) + " @" + std::to_string(n->pos) + "]");
+                if (E.trace_caught > 0 && n->s == "instanceof" && !E.callable(b))
+                    E.throw_error("TypeError", "right side of instanceof is not callable [" + describe(n->k[1].get()) + " @" + std::to_string(n->pos) + "]");
                 return binary(n->s, a, b);
             }
             case Ast::Logical: {
@@ -1460,6 +1502,34 @@ public:
             case Ast::Assign: {
                 const Ast *t = n->k[0].get();
                 const std::string &op = n->s;
+                // o.k = v and o[k] op= v: the object and the key first, once, then the value (the standard order:
+                // React's "(e = {...}).next = e" points the new object at itself)
+                if ((t->type == Ast::Member || t->type == Ast::Index) && t->k[0]->type != Ast::Super) {
+                    Value o = eval(t->k[0].get(), env);
+                    std::string key = t->type == Ast::Member ? t->s : key_of(eval(t->k[1].get(), env));
+                    auto store = [&](const Value &v) {
+                        if (o.nullish()) E.throw_error("TypeError", "cannot set properties of " + E.to_string(o) + " (setting '" + key + "')");
+                        E.set(o, key, v);
+                    };
+                    if (op == "=") {
+                        if (o.nullish()) store(Value());  // the error before the value, like browsers
+                        Value v = eval(n->k[1].get(), env);
+                        store(v);
+                        return v;
+                    }
+                    if (o.nullish()) E.throw_error("TypeError", "cannot read properties of " + E.to_string(o) + " (reading '" + key + "')");
+                    Value cur = E.get(o, key);
+                    if (op == "&&=" || op == "||=" || op == "?\?=") {
+                        bool go = op == "&&=" ? E.truthy(cur) : op == "||=" ? !E.truthy(cur) : cur.nullish();
+                        if (!go) return cur;
+                        Value v = eval(n->k[1].get(), env);
+                        store(v);
+                        return v;
+                    }
+                    Value v = binary(op.substr(0, op.size() - 1), cur, eval(n->k[1].get(), env));
+                    store(v);
+                    return v;
+                }
                 if (op == "=") {
                     Value v = eval(n->k[1].get(), env);
                     if (t->type == Ast::ArrayPat || t->type == Ast::ObjectPat) bind(t, v, env, 2);
@@ -1557,7 +1627,9 @@ public:
         if (op == "|") return Value((double)(to_int32(E.to_number(a)) | to_int32(E.to_number(b))));
         if (op == "^") return Value((double)(to_int32(E.to_number(a)) ^ to_int32(E.to_number(b))));
         if (op == "instanceof") {
-            if (!E.callable(b)) E.throw_error("TypeError", "right side of instanceof is not callable");
+            if (!E.callable(b)) E.throw_error("TypeError", "right side of instanceof is not callable" + (E.trace_caught > 0 ? " (" + E.type_of(b) + " " + E.to_string(b).substr(0, 60) + ")" : std::string()));
+            Value has = E.get(b, SYM_MARK "hasInstance");  // Symbol.hasInstance: classes of the page, the element classes of the DOM
+            if (E.callable(has)) return Value(E.truthy(E.call(has, b, {a})));
             if (!a.obj()) return Value(false);
             Value proto = E.get(b, "prototype");
             if (b.o->target && !proto.obj() && b.o->has_bound) proto = E.get(Value(b.o->target), "prototype");
@@ -1597,11 +1669,13 @@ public:
             } else {
                 self = member_base(callee, env);
                 std::string key = callee->type == Ast::Member ? callee->s : key_of(eval(callee->k[1].get(), env));
-                if (self.nullish()) E.throw_error("TypeError", "cannot read properties of " + E.to_string(self) + " (reading '" + key + "')");
+                if (self.nullish())
+                    E.throw_error("TypeError", "cannot read properties of " + E.to_string(self) + " (reading '" + key + "')" + (E.trace_caught > 0 ? " [" + describe(callee->k[0].get()) + " @" + std::to_string(callee->pos) + "]" : ""));
                 fn = E.get(self, key);
                 if (!E.callable(fn)) {
                     if (n->flag && fn.nullish()) throw Short{};
-                    E.throw_error("TypeError", (callee->k[0]->type == Ast::Ident ? callee->k[0]->s + "." : std::string()) + key + " is not a function");
+                    E.throw_error("TypeError", (callee->k[0]->type == Ast::Ident ? callee->k[0]->s + "." : std::string()) + key + " is not a function" +
+                                                   (E.trace_caught > 0 ? " [" + describe(callee) + ", a " + E.type_of(fn) + " @" + std::to_string(callee->pos) + "]" : ""));
                 }
             }
         } else {
@@ -1710,6 +1784,626 @@ Engine::Engine(const Page &p, const Limits &l) : page(p), limits(l) {
         run(extra, "veu:urlsearchparams");
     } catch (...) {
     }
+    // TreeWalker, NodeIterator and document.implementation, also in JavaScript (React, Fluent UI, polyfills)
+    static const char *dom_extra = R"JS(
+(function (g) {
+  var d = g.document;
+  if (!d) return;
+  var F = { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xFFFFFFFF, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2,
+    SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256,
+    SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024 };
+  g.NodeFilter = F;
+  function test(w, n) {
+    var bit = 1 << (n.nodeType - 1);
+    if (!((w.whatToShow >>> 0) & bit)) return 3;
+    var f = w.filter;
+    if (!f) return 1;
+    var r = typeof f === 'function' ? f(n) : f.acceptNode(n);
+    return r === undefined ? 1 : r;
+  }
+  function TW(root, what, filter) {
+    this.root = root; this.whatToShow = what === undefined ? 0xFFFFFFFF : what >>> 0;
+    this.filter = filter || null; this.currentNode = root;
+  }
+  TW.prototype.parentNode = function () {
+    var n = this.currentNode;
+    while (n && n !== this.root) { n = n.parentNode; if (n && test(this, n) === 1) return this.currentNode = n; }
+    return null;
+  };
+  function kids(w, first) {
+    var n = first ? w.currentNode.firstChild : w.currentNode.lastChild;
+    while (n) {
+      var r = test(w, n);
+      if (r === 1) return w.currentNode = n;
+      if (r === 3) { var c = first ? n.firstChild : n.lastChild; if (c) { n = c; continue; } }
+      while (n) {
+        var s = first ? n.nextSibling : n.previousSibling;
+        if (s) { n = s; break; }
+        var p = n.parentNode;
+        if (!p || p === w.root || p === w.currentNode) return null;
+        n = p;
+      }
+    }
+    return null;
+  }
+  TW.prototype.firstChild = function () { return kids(this, true); };
+  TW.prototype.lastChild = function () { return kids(this, false); };
+  function sib(w, next) {
+    var n = w.currentNode;
+    if (n === w.root) return null;
+    for (;;) {
+      var s = next ? n.nextSibling : n.previousSibling;
+      while (s) {
+        var r = test(w, s);
+        if (r === 1) return w.currentNode = s;
+        var c = next ? s.firstChild : s.lastChild;
+        if (r === 2 || !c) s = next ? s.nextSibling : s.previousSibling;
+        else s = c;
+      }
+      n = n.parentNode;
+      if (!n || n === w.root || test(w, n) === 1) return null;
+    }
+  }
+  TW.prototype.nextSibling = function () { return sib(this, true); };
+  TW.prototype.previousSibling = function () { return sib(this, false); };
+  TW.prototype.nextNode = function () {
+    var n = this.currentNode, r = 1;
+    for (;;) {
+      while (r !== 2 && n.firstChild) {
+        n = n.firstChild; r = test(this, n);
+        if (r === 1) return this.currentNode = n;
+      }
+      var s = null, t = n;
+      while (t) {
+        if (t === this.root) return null;
+        s = t.nextSibling;
+        if (s) break;
+        t = t.parentNode;
+      }
+      if (!s) return null;
+      n = s; r = test(this, n);
+      if (r === 1) return this.currentNode = n;
+    }
+  };
+  TW.prototype.previousNode = function () {
+    var n = this.currentNode;
+    while (n !== this.root) {
+      var s = n.previousSibling;
+      while (s) {
+        n = s; var r = test(this, n);
+        while (r !== 2 && n.lastChild) { n = n.lastChild; r = test(this, n); }
+        if (r === 1) return this.currentNode = n;
+        s = n.previousSibling;
+      }
+      if (n === this.root || !n.parentNode) return null;
+      n = n.parentNode;
+      if (test(this, n) === 1) return this.currentNode = n;
+    }
+    return null;
+  };
+  g.TreeWalker = TW;
+  var R = g.Reflect || (g.Reflect = {});
+  function list(a) { var o = []; for (var i = 0; i < (a ? a.length : 0); i++) o.push(a[i]); return o; }
+  function obj(o, w) { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) throw new TypeError('Reflect.' + w + ' called on non-object'); return o; }
+  R.apply = function (f, t, a) { return Function.prototype.apply.call(f, t, list(a)); };
+  R.defineProperty = function (o, k, d) { try { Object.defineProperty(obj(o, 'defineProperty'), k, d); return true; } catch (e) { if (e instanceof TypeError && e.message.indexOf('Reflect') === 0) throw e; return false; } };
+  R.deleteProperty = function (o, k) { return delete obj(o, 'deleteProperty')[k]; };
+  R.get = function (o, k, r) {
+    obj(o, 'get');
+    if (r === undefined || r === o) return o[k];
+    for (var p = o; p; p = Object.getPrototypeOf(p)) {
+      var d = Object.getOwnPropertyDescriptor(p, k);
+      if (d) return d.get ? d.get.call(r) : d.value;
+    }
+    return undefined;
+  };
+  R.set = function (o, k, v, r) {
+    obj(o, 'set');
+    if (r !== undefined && r !== o) {
+      for (var p = o; p; p = Object.getPrototypeOf(p)) {
+        var d = Object.getOwnPropertyDescriptor(p, k);
+        if (d && d.set) { d.set.call(r, v); return true; }
+        if (d) break;
+      }
+      r[k] = v; return true;
+    }
+    try { o[k] = v; return true; } catch (e) { return false; }
+  };
+  R.getOwnPropertyDescriptor = function (o, k) { return Object.getOwnPropertyDescriptor(obj(o, 'getOwnPropertyDescriptor'), k); };
+  R.getPrototypeOf = function (o) { return Object.getPrototypeOf(obj(o, 'getPrototypeOf')); };
+  R.setPrototypeOf = function (o, p) { Object.setPrototypeOf(obj(o, 'setPrototypeOf'), p); return true; };
+  R.has = function (o, k) { return k in obj(o, 'has'); };
+  R.isExtensible = function (o) { return Object.isExtensible ? Object.isExtensible(obj(o, 'isExtensible')) : true; };
+  R.preventExtensions = function (o) { Object.preventExtensions(obj(o, 'preventExtensions')); return true; };
+  R.ownKeys = function (o) {
+    var k = Object.getOwnPropertyNames(obj(o, 'ownKeys'));
+    return Object.getOwnPropertySymbols ? k.concat(Object.getOwnPropertySymbols(o)) : k;
+  };
+  if (typeof Symbol !== 'undefined' && Symbol.toStringTag) R[Symbol.toStringTag] = 'Reflect';
+  function NI(root, what, filter) { TW.call(this, root, what, filter); this.referenceNode = root; this._start = true; }
+  NI.prototype.nextNode = function () {
+    if (this._start) { this._start = false; if (test(this, this.root) === 1) return this.root; }
+    for (;;) {
+      var n = TW.prototype.nextNode.call(this);
+      if (!n) return null;
+      this.referenceNode = n;
+      return n;
+    }
+  };
+  NI.prototype.previousNode = function () {
+    var n = TW.prototype.previousNode.call(this);
+    if (n) this.referenceNode = n;
+    return n;
+  };
+  NI.prototype.detach = function () {};
+  g.NodeIterator = NI;
+  // <canvas>: a 2D context that draws nothing (the page itself is drawn by Véu), enough for pages that measure
+  // text or take a picture of the canvas; WebGL: null, as on a device without it
+  var np = Object.getPrototypeOf(d.createElement('div'));
+  // shadow DOM: a fragment kept by the element (Véu does not draw it; pages use it for hidden helpers)
+  if (!np.attachShadow) {
+    np.attachShadow = function (o) {
+      if (this.__shadow) throw new DOMException('Shadow root cannot be created on a host which already hosts a shadow tree.', 'NotSupportedError');
+      var r = d.createDocumentFragment();
+      r.host = this; r.mode = (o && o.mode) || 'open';
+      r.getElementById = function (id) { return this.querySelector('#' + id); };
+      this.__shadow = r;
+      if (r.mode === 'open') this.shadowRoot = r;
+      return r;
+    };
+  }
+  if (!('shadowRoot' in np)) np.shadowRoot = null;
+  if (!np.getRootNode) np.getRootNode = function () { var n = this; while (n.parentNode) n = n.parentNode; return n; };
+  if (!np.getContext) {
+    var ctx2d = function (c) {
+      var noop = function () {}, x = { canvas: c, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, font: '10px sans-serif', textAlign: 'start',
+        textBaseline: 'alphabetic', globalAlpha: 1, globalCompositeOperation: 'source-over', lineCap: 'butt', lineJoin: 'miter', shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)',
+        imageSmoothingEnabled: true, direction: 'ltr', filter: 'none' };
+      ['fillRect', 'strokeRect', 'clearRect', 'beginPath', 'closePath', 'moveTo', 'lineTo', 'arc', 'arcTo', 'rect', 'ellipse', 'quadraticCurveTo', 'bezierCurveTo',
+        'fill', 'stroke', 'clip', 'save', 'restore', 'translate', 'rotate', 'scale', 'transform', 'setTransform', 'resetTransform', 'fillText', 'strokeText',
+        'drawImage', 'putImageData', 'setLineDash', 'roundRect', 'drawFocusIfNeeded'].forEach(function (k) { x[k] = noop; });
+      x.measureText = function (t) { var px = parseFloat(/(\d+(\.\d+)?)px/.exec(x.font) ? /(\d+(\.\d+)?)px/.exec(x.font)[1] : 10); var w = String(t).length * px * 0.55;
+        return { width: w, actualBoundingBoxLeft: 0, actualBoundingBoxRight: w, actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2, fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 }; };
+      x.getImageData = function (sx, sy, w, h) { w = Math.max(1, w | 0); h = Math.max(1, h | 0); return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
+      x.createImageData = function (w, h) { if (typeof w === 'object') { h = w.height; w = w.width; } return { width: w, height: h, data: new Uint8ClampedArray(Math.max(1, w * h * 4)) }; };
+      x.getTransform = function () { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }; };
+      x.getLineDash = function () { return []; };
+      x.isPointInPath = x.isPointInStroke = function () { return false; };
+      var grad = function () { return { addColorStop: noop }; };
+      x.createLinearGradient = x.createRadialGradient = x.createConicGradient = grad;
+      x.createPattern = function () { return {}; };
+      x.getContextAttributes = function () { return { alpha: true }; };
+      return x;
+    };
+    np.getContext = function (type) {
+      if (this.tagName !== 'CANVAS') return undefined;
+      if (String(type) !== '2d') return null;
+      return this.__ctx || (this.__ctx = ctx2d(this));
+    };
+    np.toDataURL = function () { return 'data:,'; };
+    np.toBlob = function (f) { var b = typeof Blob === 'function' ? new Blob([]) : null; setTimeout(function () { f(b); }, 0); };
+    np.captureStream = function () { return {}; };
+  }
+  // element.attributes: live (React 19 empties it with "for (t = el.attributes; t.length;) el.removeAttributeNode(t[0])")
+  if (typeof Proxy === 'function') Object.defineProperty(np, 'attributes', { configurable: true, get: function () {
+    var el = this;
+    if (el.nodeType !== 1) return undefined;
+    if (el.__attrmap) return el.__attrmap;
+    var now = function () { return el.__attributes || []; };
+    var api = {
+      item: function (i) { return now()[i] || null; },
+      getNamedItem: function (n) { return now().getNamedItem(n); },
+      removeNamedItem: function (n) { var a = now().getNamedItem(n); if (!a) throw new DOMException('not found', 'NotFoundError'); el.removeAttribute(a.name); return a; },
+      setNamedItem: function (a) { var old = now().getNamedItem(a.name); el.setAttribute(a.name, a.value); return old; },
+      [Symbol.iterator]: function () { return now()[Symbol.iterator](); },
+      [Symbol.toStringTag]: 'NamedNodeMap'
+    };
+    return el.__attrmap = new Proxy({}, {
+      get: function (t, k) {
+        if (k === 'length') return now().length;
+        if (Object.prototype.hasOwnProperty.call(api, k)) return api[k];
+        if (/^\d+$/.test(k)) return now()[k];
+        var l = now();
+        for (var i = 0; i < l.length; i++) if (l[i].name === k) return l[i];
+        return undefined;
+      },
+      has: function (t, k) { return k === 'length' || Object.prototype.hasOwnProperty.call(api, k) || (/^\d+$/.test(k) && +k < now().length); },
+      ownKeys: function () { return now().map(function (x, i) { return String(i); }); },
+      getOwnPropertyDescriptor: function (t, k) { return /^\d+$/.test(k) && +k < now().length ? { value: now()[k], enumerable: true, configurable: true } : undefined; }
+    });
+  } });
+  if (!np.removeAttributeNode) {
+    np.getAttributeNode = function (n) { var v = this.getAttribute(n); return v === null ? null : { name: String(n).toLowerCase(), value: v, nodeName: n, specified: true, ownerElement: this }; };
+    np.removeAttributeNode = function (a) { this.removeAttribute(a.name); return a; };
+    np.setAttributeNode = function (a) { var old = this.getAttributeNode(a.name); this.setAttribute(a.name, a.value); return old; };
+  }
+  if (!d.createAttribute) Object.getPrototypeOf(d).createAttribute = function (n) { return { name: String(n).toLowerCase(), value: '', nodeName: n, specified: true }; };
+  var proto = Object.getPrototypeOf(d);
+  proto.createTreeWalker = function (root, what, filter) { return new TW(root, what, filter); };
+  proto.createNodeIterator = function (root, what, filter) { return new NI(root, what, filter); };
+  if (!d.implementation) {
+    // new documents are trees of their own, outside the page (never the page itself: what a library writes
+    // there, as DOMPurify does, must not show up or run)
+    var impl = {
+      hasFeature: function () { return true; },
+      createHTMLDocument: function (title) {
+        var n = d.__newDocument('html');
+        if (title !== undefined) { var t = d.createElement('title'); t.textContent = String(title); n.head.appendChild(t); }
+        return n;
+      },
+      createDocument: function (ns, name) { return d.__newDocument(name ? String(name) : ''); },
+      createDocumentType: function (n) { return { name: n, nodeType: 10 }; }
+    };
+    try { Object.defineProperty(proto, 'implementation', { get: function () { return impl; }, configurable: true }); } catch (e) { d.implementation = impl; }
+  }
+  // attributes with a namespace (SVG, xlink): the same attributes, by their name
+  ['set', 'get', 'has', 'remove'].forEach(function (op) {
+    if (!np[op + 'AttributeNS']) np[op + 'AttributeNS'] = function (ns, name, v) {
+      var n = String(name);
+      if (op === 'set') return this.setAttribute(n, v);
+      if (!this.hasAttribute(n)) {  // by the local name: "href" finds xlink:href
+        var names = this.getAttributeNames ? this.getAttributeNames() : [];
+        for (var i = 0; i < names.length; i++) if (names[i].slice(names[i].indexOf(':') + 1) === n) { n = names[i]; break; }
+      }
+      return this[op + 'Attribute'](n);
+    };
+  });
+  // CSSOM: <style>.sheet with insertRule (Emotion, styled-components); the rules go into the text of the
+  // element, so Véu draws them; document.styleSheets
+  var Sheet = function CSSStyleSheet(el) { this.ownerNode = el; this.__base = el.tagName === 'STYLE' ? el.textContent : null; this.cssRules = []; this.disabled = false; };
+  Sheet.prototype.__sync = function () {
+    if (this.__base === null) return;
+    var t = this.__base;
+    for (var i = 0; i < this.cssRules.length; i++) t += '\n' + this.cssRules[i].cssText;
+    this.ownerNode.textContent = t;
+  };
+  Sheet.prototype.insertRule = function (rule, i) {
+    i = i === undefined ? 0 : i | 0;
+    if (i < 0 || i > this.cssRules.length) throw new DOMException('The index is not in the allowed range.', 'IndexSizeError');
+    var r = { cssText: String(rule), parentStyleSheet: this };
+    this.cssRules.splice(i, 0, r);
+    // at the end (what CSS-in-JS libraries do, thousands of times): only the new text is added
+    if (i === this.cssRules.length - 1 && this.__base !== null) this.ownerNode.appendChild(d.createTextNode('\n' + r.cssText));
+    else this.__sync();
+    return i;
+  };
+  Sheet.prototype.deleteRule = function (i) { this.cssRules.splice(i | 0, 1); this.__sync(); };
+  Sheet.prototype.addRule = function (sel, body, i) { return this.insertRule(sel + '{' + body + '}', i === undefined ? this.cssRules.length : i); };
+  Sheet.prototype.replaceSync = function (text) { this.cssRules = []; if (this.__base !== null) { this.__base = String(text); this.__sync(); } };
+  Object.defineProperty(Sheet.prototype, 'rules', { get: function () { return this.cssRules; } });
+  g.CSSStyleSheet = Sheet;
+  var isSheet = function (el) { return el.tagName === 'STYLE' || (el.tagName === 'LINK' && /stylesheet/i.test(el.getAttribute('rel') || '')); };
+  try {
+    Object.defineProperty(np, 'sheet', { configurable: true, get: function () {
+      if (!isSheet(this)) return undefined;
+      return this.__sheet || (this.__sheet = new Sheet(this));
+    } });
+    Object.defineProperty(proto, 'styleSheets', { configurable: true, get: function () {
+      var r = [], all = this.querySelectorAll('style,link');
+      for (var i = 0; i < all.length; i++) if (isSheet(all[i])) r.push(all[i].sheet);
+      r.item = function (i) { return r[i] || null; };
+      return r;
+    } });
+  } catch (e) {}
+  if (!g.DOMParser) {
+    // DOMParser: HTML into a new document (XML types too, read as HTML)
+    var DP = function DOMParser() {};
+    DP.prototype.parseFromString = function (str, type) {
+      var n = d.__newDocument('html'), s = String(str);
+      var head = /<head[^>]*>([\s\S]*?)<\/head>/i.exec(s), body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(s);
+      if (head) n.head.innerHTML = head[1];
+      n.body.innerHTML = body ? body[1] : head ? s.slice(head.index + head[0].length) : s;
+      return n;
+    };
+    g.DOMParser = DP;
+  }
+  if (!g.XMLSerializer) {
+    var XS = function XMLSerializer() {};
+    XS.prototype.serializeToString = function (node) { return node.nodeType === 9 ? node.documentElement.outerHTML : node.outerHTML !== undefined ? node.outerHTML : node.textContent; };
+    g.XMLSerializer = XS;
+  }
+})(this);
+)JS";
+    try {
+        run(dom_extra, "veu:dom");
+    } catch (...) {
+    }
+    // Intl: a small one (English and Portuguese patterns, the Gregorian calendar, the time zone of the device as
+    // the Date of the engine has it); enough for sites that format numbers and dates and pick plurals
+    static const char *intl_extra = R"JS(
+(function (g) {
+  if (g.Intl) return;
+  var nav = g.navigator, here = (nav && nav.language) || 'en-US';
+  function loc(l) { if (Array.isArray(l)) l = l[0]; return l ? String(l) : here; }
+  function pt(l) { return /^pt/i.test(l); }
+  function group(s, sep) { return s.replace(/\B(?=(\d{3})+(?!\d))/g, sep); }
+  function NF(l, o) {
+    o = o || {};
+    this._l = loc(l); this._o = o;
+    var style = o.style || 'decimal';
+    this._min = o.minimumFractionDigits !== undefined ? +o.minimumFractionDigits : style === 'currency' ? 2 : 0;
+    this._max = o.maximumFractionDigits !== undefined ? Math.max(+o.maximumFractionDigits, this._min) : style === 'currency' ? 2 : style === 'percent' ? Math.max(this._min, 0) : Math.max(this._min, 3);
+  }
+  NF.prototype.format = function (n) {
+    n = Number(n);
+    var o = this._o, style = o.style || 'decimal', p = pt(this._l);
+    if (!isFinite(n)) return isNaN(n) ? 'NaN' : (n < 0 ? '-' : '') + '∞';
+    if (style === 'percent') n *= 100;
+    var neg = n < 0; n = Math.abs(n);
+    if (o.notation === 'compact') {
+      var units = [[1e12, p ? ' tri' : 'T'], [1e9, p ? ' bi' : 'B'], [1e6, p ? ' mi' : 'M'], [1e3, p ? ' mil' : 'K']];
+      for (var u = 0; u < units.length; u++)
+        if (n >= units[u][0]) { var c = n / units[u][0]; return (neg ? '-' : '') + (c < 10 ? Math.round(c * 10) / 10 : Math.round(c)).toString().replace('.', p ? ',' : '.') + units[u][1]; }
+    }
+    var s = n.toFixed(this._max);
+    if (s.indexOf('.') >= 0) { s = s.replace(/0+$/, ''); var d = s.split('.')[1] || ''; while (d.length < this._min) { s += '0'; d += '0'; } if (s.charAt(s.length - 1) === '.') s = s.slice(0, -1); }
+    var parts = s.split('.'), ip = o.useGrouping === false ? parts[0] : group(parts[0], p ? '.' : ',');
+    s = ip + (parts[1] ? (p ? ',' : '.') + parts[1] : '');
+    if (style === 'percent') s += '%';
+    if (style === 'currency') {
+      var cur = String(o.currency || 'USD').toUpperCase(), sym = { USD: '$', BRL: 'R$', EUR: '€', GBP: '£', JPY: '¥' }[cur] || cur;
+      s = p ? sym + '\u00a0' + s : sym + s;
+    }
+    if (style === 'unit' && o.unit) s += ' ' + o.unit;
+    return (neg ? '-' : '') + s;
+  };
+  NF.prototype.formatToParts = function (n) { return [{ type: 'literal', value: this.format(n) }]; };
+  NF.prototype.resolvedOptions = function () {
+    return { locale: this._l, numberingSystem: 'latn', style: this._o.style || 'decimal', currency: this._o.currency, minimumFractionDigits: this._min, maximumFractionDigits: this._max, useGrouping: this._o.useGrouping !== false };
+  };
+  var months = { en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+    pt: ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'] };
+  var days = { en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    pt: ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'] };
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function DTF(l, o) {
+    o = o || {};
+    this._l = loc(l);
+    var any = o.year || o.month || o.day || o.weekday || o.hour || o.minute || o.second || o.dateStyle || o.timeStyle;
+    this._o = any ? o : { year: 'numeric', month: 'numeric', day: 'numeric' };
+  }
+  DTF.prototype.formatToParts = function (d) {
+    d = d === undefined ? new Date() : new Date(typeof d === 'number' ? d : +d);
+    var o = this._o, p = pt(this._l), lang = p ? 'pt' : 'en', out = [];
+    if (o.dateStyle) { o = { year: 'numeric', month: o.dateStyle === 'short' ? 'numeric' : o.dateStyle === 'medium' ? 'short' : 'long', day: 'numeric', weekday: o.dateStyle === 'full' ? 'long' : undefined, hour: o.timeStyle ? 'numeric' : undefined, minute: o.timeStyle ? '2-digit' : undefined }; }
+    else if (o.timeStyle) o = { hour: 'numeric', minute: '2-digit', second: o.timeStyle === 'short' ? undefined : '2-digit' };
+    function add(t, v) { if (out.length) out.push({ type: 'literal', value: t === 'time' ? ', ' : t === 'sep' ? '/' : ' ' }); }
+    var M = d.getMonth(), D = d.getDate(), Y = d.getFullYear(), date = [];
+    if (o.weekday) date.push({ type: 'weekday', value: o.weekday === 'long' ? days[lang][d.getDay()] : days[lang][d.getDay()].slice(0, 3) });
+    var textMonth = o.month === 'long' || o.month === 'short';
+    var mv = textMonth ? (o.month === 'long' ? months[lang][M] : months[lang][M].slice(0, 3)) : o.month === '2-digit' ? two(M + 1) : String(M + 1);
+    var dv = o.day === '2-digit' ? two(D) : String(D), yv = o.year === '2-digit' ? two(Y % 100) : String(Y);
+    var seq = p ? [['day', dv, o.day], ['month', mv, o.month], ['year', yv, o.year]] : [['month', mv, o.month], ['day', dv, o.day], ['year', yv, o.year]];
+    var sep = textMonth ? (p ? ' de ' : ' ') : '/';
+    for (var i = 0; i < seq.length; i++) if (seq[i][2]) {
+      if (date.length && date[date.length - 1].type !== 'literal') date.push({ type: 'literal', value: date.length === 1 && o.weekday ? ', ' : (!p && textMonth && seq[i][0] === 'year') ? ', ' : sep });
+      date.push({ type: seq[i][0], value: seq[i][1] });
+    }
+    out = date;
+    if (o.hour || o.minute) {
+      if (out.length) out.push({ type: 'literal', value: p ? ' ' : ', ' });
+      var h = d.getHours(), h12 = o.hour12 !== undefined ? o.hour12 : !p;
+      if (o.hour) out.push({ type: 'hour', value: h12 ? String(h % 12 || 12) : (o.hour === '2-digit' || p ? two(h) : String(h)) });
+      if (o.minute) { if (o.hour) out.push({ type: 'literal', value: ':' }); out.push({ type: 'minute', value: two(d.getMinutes()) }); }
+      if (o.second) { out.push({ type: 'literal', value: ':' }); out.push({ type: 'second', value: two(d.getSeconds()) }); }
+      if (o.hour && h12) { out.push({ type: 'literal', value: ' ' }); out.push({ type: 'dayPeriod', value: h < 12 ? 'AM' : 'PM' }); }
+    }
+    return out;
+  };
+  DTF.prototype.format = function (d) { return this.formatToParts(d).map(function (x) { return x.value; }).join(''); };
+  DTF.prototype.formatRange = function (a, b) { return this.format(a) + ' – ' + this.format(b); };
+  DTF.prototype.resolvedOptions = function () {
+    var tz = 'UTC';
+    try { var off = -new Date().getTimezoneOffset() / 60; if (off === -3) tz = 'America/Sao_Paulo'; } catch (e) {}
+    return { locale: this._l, calendar: 'gregory', numberingSystem: 'latn', timeZone: tz, hour12: !pt(this._l) };
+  };
+  function Col(l, o) { this._l = loc(l); this._o = o || {}; var self = this; this.compare = function (a, b) {
+    a = String(a); b = String(b);
+    if (self._o.sensitivity === 'base' || self._o.sensitivity === 'accent') { a = a.toLowerCase(); b = b.toLowerCase(); }
+    if (self._o.numeric) { var na = parseFloat(a), nb = parseFloat(b); if (!isNaN(na) && !isNaN(nb) && na !== nb) return na < nb ? -1 : 1; }
+    return a.localeCompare(b);
+  }; }
+  Col.prototype.resolvedOptions = function () { return { locale: this._l, usage: 'sort', sensitivity: this._o.sensitivity || 'variant' }; };
+  function PR(l, o) { this._l = loc(l); this._o = o || {}; }
+  PR.prototype.select = function (n) {
+    n = Number(n);
+    if (this._o.type === 'ordinal') { var t = n % 10, h = n % 100; return t === 1 && h !== 11 ? 'one' : t === 2 && h !== 12 ? 'two' : t === 3 && h !== 13 ? 'few' : 'other'; }
+    return pt(this._l) ? (n >= 0 && n < 2 ? 'one' : 'other') : (n === 1 ? 'one' : 'other');
+  };
+  PR.prototype.resolvedOptions = function () { return { locale: this._l, type: this._o.type || 'cardinal', pluralCategories: ['one', 'other'] }; };
+  function RTF(l, o) { this._l = loc(l); this._o = o || {}; }
+  RTF.prototype.format = function (v, unit) {
+    v = Number(v); unit = String(unit).replace(/s$/, '');
+    var p = pt(this._l), a = Math.abs(v);
+    var names = p ? { second: 'segundo', minute: 'minuto', hour: 'hora', day: 'dia', week: 'semana', month: 'mês', quarter: 'trimestre', year: 'ano' } : null;
+    var w = p ? names[unit] || unit : unit;
+    if (a !== 1) w = p ? (w === 'mês' ? 'meses' : w + 's') : w + 's';
+    if (this._o.numeric === 'auto' && a <= 1 && unit === 'day') return v === 0 ? (p ? 'hoje' : 'today') : v > 0 ? (p ? 'amanhã' : 'tomorrow') : (p ? 'ontem' : 'yesterday');
+    return v < 0 || Object.is(v, -0) ? (p ? 'há ' + a + ' ' + w : a + ' ' + w + ' ago') : (p ? 'em ' + a + ' ' + w : 'in ' + a + ' ' + w);
+  };
+  function LF(l, o) { this._l = loc(l); this._o = o || {}; }
+  LF.prototype.format = function (list) {
+    var a = Array.prototype.slice.call(list), p = pt(this._l), and = this._o.type === 'disjunction' ? (p ? ' ou ' : ' or ') : (p ? ' e ' : ' and ');
+    if (a.length < 2) return a.join('');
+    return a.slice(0, -1).join(', ') + (a.length > 2 && !p ? ',' : '') + and + a[a.length - 1];
+  };
+  function Loc(tag, o) {
+    tag = String(tag); var m = /^([a-zA-Z]{2,3})(?:[-_]([a-zA-Z]{4}))?(?:[-_]([a-zA-Z]{2}|\d{3}))?/.exec(tag) || [tag, tag];
+    this.language = m[1].toLowerCase(); this.script = m[2]; this.region = m[3] && m[3].toUpperCase();
+    if (o && o.region) this.region = o.region;
+    this.baseName = this.language + (this.script ? '-' + this.script : '') + (this.region ? '-' + this.region : '');
+  }
+  Loc.prototype.toString = function () { return this.baseName; };
+  Loc.prototype.maximize = Loc.prototype.minimize = function () { return this; };
+  function DN(l, o) { this._l = loc(l); this._o = o || {}; }
+  DN.prototype.of = function (c) { return String(c); };
+  function Seg(l, o) { this._l = loc(l); this._o = o || {}; }
+  Seg.prototype.segment = function (s) {
+    s = String(s); var out = [], by = this._o.granularity;
+    var parts = by === 'word' ? s.split(/(\s+)/) : by === 'sentence' ? s.split(/(?<=[.!?])\s+/) : Array.from(s), i = 0;
+    parts.forEach(function (p) { if (p === '') return; out.push({ segment: p, index: i, input: s, isWordLike: by === 'word' ? /\S/.test(p) : undefined }); i += p.length; });
+    return out;
+  };
+  var all = [NF, DTF, Col, PR, RTF, LF, DN, Seg];
+  all.forEach(function (C) { C.supportedLocalesOf = function (l) { return l === undefined ? [] : Array.isArray(l) ? l.slice() : [String(l)]; }; });
+  function wrap(C) { var W = function (l, o) { return new C(l, o); }; W.prototype = C.prototype; W.supportedLocalesOf = C.supportedLocalesOf; return W; }
+  g.Intl = {
+    NumberFormat: wrap(NF), DateTimeFormat: wrap(DTF), Collator: wrap(Col), PluralRules: PR, RelativeTimeFormat: RTF,
+    ListFormat: LF, Locale: Loc, DisplayNames: DN, Segmenter: Seg,
+    getCanonicalLocales: function (l) { return l === undefined ? [] : (Array.isArray(l) ? l : [l]).map(function (x) { return new Loc(x).baseName; }); },
+    supportedValuesOf: function () { return []; }
+  };
+})(this);
+)JS";
+    try {
+        run(intl_extra, "veu:intl");
+    } catch (...) {
+    }
+    // streams (Next.js reads the data of its pages through a ReadableStream), AbortController, structuredClone
+    static const char *streams_extra = R"JS(
+(function (g) {
+  var P = g.Promise;
+  if (!g.ReadableStream) {
+    var RS = function ReadableStream(src, strategy) {
+      var self = this;
+      this._q = []; this._waiting = []; this._done = false; this._err = undefined; this.locked = false; this._src = src || {};
+      var c = this._controller = {
+        desiredSize: 1,
+        enqueue: function (v) {
+          if (self._done) return;
+          if (self._waiting.length) self._waiting.shift().ok({ value: v, done: false });
+          else self._q.push(v);
+        },
+        close: function () {
+          if (self._done) return;
+          self._done = true;
+          while (self._waiting.length) self._waiting.shift().ok({ value: undefined, done: true });
+        },
+        error: function (e) {
+          self._err = e === undefined ? new Error('stream errored') : e; self._done = true;
+          while (self._waiting.length) self._waiting.shift().no(self._err);
+        }
+      };
+      try { if (this._src.start) { var r = this._src.start(c); if (r && r.then) r.then(null, c.error); } } catch (e) { c.error(e); }
+    };
+    RS.prototype._read = function () {
+      var self = this;
+      if (this._q.length) return P.resolve({ value: this._q.shift(), done: false });
+      if (this._err !== undefined) return P.reject(this._err);
+      if (this._done) return P.resolve({ value: undefined, done: true });
+      var p = new P(function (ok, no) { self._waiting.push({ ok: ok, no: no }); });
+      if (this._src.pull) { try { var r = this._src.pull(this._controller); if (r && r.then) r.then(null, this._controller.error); } catch (e) { this._controller.error(e); } }
+      return p;
+    };
+    RS.prototype.getReader = function () {
+      var s = this;
+      if (s.locked) throw new TypeError('ReadableStream is locked');
+      s.locked = true;
+      var closed = new P(function (ok) { s._closed = ok; });
+      return {
+        closed: closed,
+        read: function () { return s._read().then(function (r) { if (r.done && s._closed) s._closed(); return r; }); },
+        releaseLock: function () { s.locked = false; },
+        cancel: function (why) { return s.cancel(why); }
+      };
+    };
+    RS.prototype.cancel = function (why) {
+      this._q = []; this._controller.close();
+      if (this._src.cancel) try { this._src.cancel(why); } catch (e) {}
+      return P.resolve();
+    };
+    RS.prototype.pipeTo = function (dest) {
+      var r = this.getReader(), w = dest.getWriter();
+      return (function step() {
+        return r.read().then(function (x) { if (x.done) return w.close(); return P.resolve(w.write(x.value)).then(step); });
+      })();
+    };
+    RS.prototype.pipeThrough = function (t) { this.pipeTo(t.writable); return t.readable; };
+    RS.prototype.tee = function () {
+      var r = this.getReader(), a, b;
+      var A = new RS({ start: function (c) { a = c; } }), B = new RS({ start: function (c) { b = c; } });
+      (function step() { r.read().then(function (x) { if (x.done) { a.close(); b.close(); return; } a.enqueue(x.value); b.enqueue(x.value); step(); }, function (e) { a.error(e); b.error(e); }); })();
+      return [A, B];
+    };
+    RS.prototype.values = RS.prototype[Symbol.asyncIterator] = function () {
+      var r = this.getReader();
+      return { next: function () { return r.read(); }, 'return': function () { r.releaseLock(); return P.resolve({ done: true }); }, [Symbol.asyncIterator]: function () { return this; } };
+    };
+    RS.from = function (it) { var items = Array.from(it); return new RS({ start: function (c) { items.forEach(function (x) { c.enqueue(x); }); c.close(); } }); };
+    g.ReadableStream = RS;
+    var WS = function WritableStream(sink) {
+      this._sink = sink || {}; this.locked = false;
+      if (this._sink.start) try { this._sink.start({ error: function () {} }); } catch (e) {}
+    };
+    WS.prototype.getWriter = function () {
+      var s = this; s.locked = true;
+      return {
+        ready: P.resolve(), closed: new P(function () {}), desiredSize: 1,
+        write: function (v) { return P.resolve(s._sink.write ? s._sink.write(v, { error: function () {} }) : undefined); },
+        close: function () { return P.resolve(s._sink.close ? s._sink.close() : undefined); },
+        abort: function (e) { return P.resolve(s._sink.abort ? s._sink.abort(e) : undefined); },
+        releaseLock: function () { s.locked = false; }
+      };
+    };
+    WS.prototype.abort = function (e) { return P.resolve(this._sink.abort ? this._sink.abort(e) : undefined); };
+    WS.prototype.close = function () { return P.resolve(this._sink.close ? this._sink.close() : undefined); };
+    g.WritableStream = WS;
+    var TS = function TransformStream(t) {
+      t = t || {}; var out;
+      this.readable = new RS({ start: function (c) { out = c; } });
+      var tc = { enqueue: function (v) { out.enqueue(v); }, error: function (e) { out.error(e); }, terminate: function () { out.close(); }, desiredSize: 1 };
+      if (t.start) t.start(tc);
+      this.writable = new WS({
+        write: function (chunk) { return t.transform ? t.transform(chunk, tc) : tc.enqueue(chunk); },
+        close: function () { var r = t.flush ? t.flush(tc) : undefined; return P.resolve(r).then(function () { out.close(); }); },
+        abort: function (e) { out.error(e); }
+      });
+    };
+    g.TransformStream = TS;
+    if (!g.TextDecoderStream && g.TextDecoder) g.TextDecoderStream = function (l) { var d = new TextDecoder(l); return new TS({ transform: function (c, k) { k.enqueue(d.decode(c, { stream: true })); } }); };
+    if (!g.TextEncoderStream && g.TextEncoder) g.TextEncoderStream = function () { var e = new TextEncoder(); return new TS({ transform: function (c, k) { k.enqueue(e.encode(c)); } }); };
+    g.ByteLengthQueuingStrategy = g.CountQueuingStrategy = function (o) { this.highWaterMark = o && o.highWaterMark; this.size = function () { return 1; }; };
+  }
+  if (!g.AbortController) {
+    var Sig = function AbortSignal() { this.aborted = false; this.reason = undefined; this.onabort = null; this._l = []; };
+    Sig.prototype.addEventListener = function (t, f) { if (t === 'abort' && f) this._l.push(f); };
+    Sig.prototype.removeEventListener = function (t, f) { this._l = this._l.filter(function (x) { return x !== f; }); };
+    Sig.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
+    Sig.prototype._fire = function (why) {
+      if (this.aborted) return;
+      this.aborted = true; this.reason = why === undefined ? new DOMException('signal is aborted without reason', 'AbortError') : why;
+      var ev = { type: 'abort', target: this };
+      if (typeof this.onabort === 'function') try { this.onabort(ev); } catch (e) {}
+      this._l.slice().forEach(function (f) { try { typeof f === 'function' ? f(ev) : f.handleEvent(ev); } catch (e) {} });
+    };
+    Sig.abort = function (why) { var s = new Sig(); s._fire(why); return s; };
+    Sig.timeout = function (ms) { var s = new Sig(); setTimeout(function () { s._fire(new DOMException('signal timed out', 'TimeoutError')); }, ms); return s; };
+    Sig.any = function (list) { var s = new Sig(); Array.from(list).forEach(function (x) { if (x.aborted) s._fire(x.reason); else x.addEventListener('abort', function () { s._fire(x.reason); }); }); return s; };
+    g.AbortSignal = Sig;
+    g.AbortController = function AbortController() { this.signal = new Sig(); };
+    g.AbortController.prototype.abort = function (why) { this.signal._fire(why); };
+  }
+  if (!g.structuredClone) g.structuredClone = function clone(v, seen) {
+    if (v === null || typeof v !== 'object') return v;
+    seen = seen || new Map();
+    if (seen.has(v)) return seen.get(v);
+    var out;
+    if (v instanceof Date) return new Date(v.getTime());
+    if (v instanceof RegExp) return new RegExp(v.source, v.flags);
+    if (v instanceof Map) { out = new Map(); seen.set(v, out); v.forEach(function (x, k) { out.set(clone(k, seen), clone(x, seen)); }); return out; }
+    if (v instanceof Set) { out = new Set(); seen.set(v, out); v.forEach(function (x) { out.add(clone(x, seen)); }); return out; }
+    if (ArrayBuffer.isView && ArrayBuffer.isView(v)) return v.slice();
+    out = Array.isArray(v) ? [] : {};
+    seen.set(v, out);
+    Object.keys(v).forEach(function (k) { if (typeof v[k] !== 'function') out[k] = clone(v[k], seen); });
+    return out;
+  };
+})(this);
+)JS";
+    try {
+        run(streams_extra, "veu:streams");
+    } catch (...) {
+    }
 }
 
 Engine::~Engine() {
@@ -1722,18 +2416,46 @@ Engine::~Engine() {
     for (Env *e : envs) delete e;
 }
 
+// the stack of this thread (pthread_getattr_np: glibc and bionic): scripts may use all of it but a margin for the
+// C++ under them (the error itself, the browser). Sites recurse deep (webpack, React): ~10000 calls in browsers.
+long stack_room(const char *here) {
+    static thread_local const char *low = nullptr;
+    if (!low) {
+        pthread_attr_t a;
+        void *addr = nullptr;
+        size_t size = 0;
+        if (pthread_getattr_np(pthread_self(), &a) == 0) {
+            pthread_attr_getstack(&a, &addr, &size);
+            pthread_attr_destroy(&a);
+        }
+        low = addr ? (const char *)addr : here - 1024 * 1024;
+    }
+    long left = (long)(here - low) - 256 * 1024;
+    return std::max(256L * 1024, std::min(left, 64L * 1024 * 1024));
+}
+
 long Engine::now() const { return (long)(wall_ms() - started_ms); }
+
+static thread_local std::vector<std::string> names;  // js_report: the functions of the last calls
 
 void Engine::step(long n) {
     steps += n;
-    if (steps > limits.steps) throw Abort{"steps"};
+    if (steps > limits.steps) {
+        std::string last;
+        if (trace_caught > 0)
+            for (auto &x : names) last += x + " ";
+        throw Abort{trace_caught > 0 ? "steps [" + last + "] @" + std::to_string(last_stmt_pos) : "steps"};
+    }
     static thread_local bool building = false;  // the error itself is made with a little more stack
     char here;
     if (!building && stack_base && (stack_base - &here > stack_limit || &here - stack_base > stack_limit)) {
         building = true;
         Value e;
         try {
-            e = make_error("RangeError", "Maximum call stack size exceeded");
+            std::string last;
+            if (trace_caught > 0)
+                for (auto &x : names) last += x + " ";
+            e = make_error("RangeError", "Maximum call stack size exceeded" + (last.empty() ? std::string() : " [" + last + "]"));
         } catch (...) {
             building = false;
             throw;
@@ -1793,6 +2515,8 @@ Value Engine::make_error(const std::string &type, const std::string &message) {
     }
     Obj *e = make(Kind::Error, proto);
     define(e, "message", Value(message));
+    // a stack of one line: libraries read it (React prints the components from it, others trim and split it)
+    define(e, "stack", Value((message.empty() ? type : type + ": " + message) + "\n    at <anonymous>"));
     e->name = type;
     return Value(e);
 }
@@ -1819,7 +2543,7 @@ std::string Engine::type_of(const Value &v) const {
         case Value::Null: return "object";
         case Value::Bool: return "boolean";
         case Value::Num: return "number";
-        case Value::Str: return "string";
+        case Value::Str: return is_symbol(v) ? "symbol" : "string";
         case Value::Object: return v.o->kind == Kind::Function ? "function" : "object";
     }
     return "undefined";
@@ -1887,7 +2611,7 @@ double Engine::to_number(const Value &v) {
 Obj *Engine::to_object(const Value &v) {
     if (v.obj()) return v.o;
     if (v.nullish()) throw_error("TypeError", "cannot convert " + to_string(v) + " to object");
-    Obj *o = make(Kind::Plain, v.t == Value::Str ? string_proto : v.t == Value::Num ? number_proto : boolean_proto);
+    Obj *o = make(Kind::Plain, is_symbol(v) && symbol_proto ? symbol_proto : v.t == Value::Str ? string_proto : v.t == Value::Num ? number_proto : boolean_proto);
     define(o, "__value", v);
     return o;
 }
@@ -1918,7 +2642,7 @@ bool Engine::loose_equal(const Value &a, const Value &b) {
     return false;
 }
 
-static bool index_key(const std::string &k, size_t &i) {
+bool index_key(const std::string &k, size_t &i) {
     if (k.empty() || k.size() > 10) return false;
     for (char c : k)
         if (!isdigit((unsigned char)c)) return false;
@@ -1935,8 +2659,21 @@ bool binary_set(Engine &E, Obj *o, const std::string &key, const Value &v);
 bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out);
 bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v);
 
+std::string symbol_description(const std::string &s) {
+    if (s.compare(0, 10, SYM_MARK "symbol:") == 0) {
+        size_t end = s.rfind(':');
+        return end > 10 ? s.substr(10, end - 10) : std::string();
+    }
+    if (s.compare(0, 14, SYM_MARK "symbol.for:") == 0) return s.substr(14);
+    return "Symbol." + s.substr(3);
+}
+
 Value Engine::get(const Value &v, const std::string &key) {
     step();
+    if (is_symbol(v) && symbol_proto) {  // a symbol: its description and the methods of Symbol.prototype
+        if (key == "description") return Value(symbol_description(v.str()));
+        return get(Value(symbol_proto), key);
+    }
     if (v.t == Value::Str) {
         const std::string &s = v.str();
         if (key == "length") {
@@ -1963,6 +2700,11 @@ Value Engine::get(const Value &v, const std::string &key) {
     if (v.t == Value::Bool) return get(Value(boolean_proto), key);
     if (!v.obj()) return Value();
     Obj *o = v.o;
+    if (o->handler) {  // Proxy
+        Value trap = get(Value(o->handler), "get");
+        if (callable(trap)) return call(trap, Value(o->handler), {Value(o->target), Value(key), v});
+        return get(Value(o->target), key);
+    }
     if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
         if (key == "length") return Value((double)o->arr.size());
         size_t idx;
@@ -2013,6 +2755,12 @@ void Engine::set(const Value &v, const std::string &key, const Value &val) {
     step();
     if (!v.obj()) return;  // properties of primitives are dropped
     Obj *o = v.o;
+    if (o->handler) {  // Proxy
+        Value trap = get(Value(o->handler), "set");
+        if (callable(trap)) call(trap, Value(o->handler), {Value(o->target), Value(key), val, v});
+        else set(Value(o->target), key, val);
+        return;
+    }
     if (o->frozen) return;
     if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
         size_t idx;
@@ -2058,6 +2806,11 @@ void Engine::set(const Value &v, const std::string &key, const Value &val) {
 bool Engine::has(const Value &v, const std::string &key) {
     if (!v.obj()) return false;
     Obj *o = v.o;
+    if (o->handler) {  // Proxy
+        Value trap = get(Value(o->handler), "has");
+        if (callable(trap)) return truthy(call(trap, Value(o->handler), {Value(o->target), Value(key)}));
+        return has(Value(o->target), key);
+    }
     if (o->kind == Kind::Array || o->kind == Kind::Arguments) {
         size_t idx;
         if (key == "length") return true;
@@ -2078,6 +2831,11 @@ bool Engine::has(const Value &v, const std::string &key) {
 }
 
 bool Engine::remove(Obj *o, const std::string &key) {
+    if (o->handler) {  // Proxy
+        Value trap = get(Value(o->handler), "deleteProperty");
+        if (callable(trap)) return truthy(call(trap, Value(o->handler), {Value(o->target), Value(key)}));
+        return remove(o->target, key);
+    }
     if (o->frozen) return false;
     if (o->kind == Kind::Array) {
         size_t idx;
@@ -2092,6 +2850,15 @@ bool Engine::remove(Obj *o, const std::string &key) {
 
 std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
     std::vector<std::string> k;
+    if (o->handler) {  // Proxy
+        Value trap = get(Value(o->handler), "ownKeys");
+        if (!callable(trap)) return keys(o->target, only_enumerable);
+        Value list = call(trap, Value(o->handler), {Value(o->target)});
+        if (list.obj())
+            for (auto &x : list.o->arr)
+                if (!only_enumerable || to_string(x).compare(0, 3, SYM_MARK) != 0) k.push_back(to_string(x));
+        return k;
+    }
     if (o->kind == Kind::Array || o->kind == Kind::Arguments)
         for (size_t i = 0; i < o->arr.size(); i++) k.push_back(std::to_string(i));
     if (o->kind == Kind::Typed)
@@ -2111,6 +2878,7 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
                                 o->proto == object_proto && false))
             continue;
         if (only_enumerable && key.compare(0, 2, "__") == 0 && key == "__value") continue;
+        if (only_enumerable && key.compare(0, 3, SYM_MARK) == 0) continue;  // symbols: never listed by Object.keys or for...in
         k.push_back(key);
     }
     // methods and constructors of classes are not enumerable
@@ -2125,6 +2893,9 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
                 it->second.o->props["prototype"].o == o)
                 continue;
             if (it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Accessor && o->props.count("constructor")) continue;
+            // prototype, name and length of a function are not enumerable (webpack walks Object.keys of its functions)
+            if (o->kind == Kind::Function && (key == "prototype" || key == "name" || key == "length")) continue;
+            if (o->kind == Kind::Error && (key == "message" || key == "stack")) continue;  // own, not enumerable
             out.push_back(key);
         }
         return out;
@@ -2136,7 +2907,15 @@ Value Engine::call(const Value &fn, const Value &self, std::vector<Value> args) 
     if (!callable(fn)) throw_error("TypeError", to_string(fn) + " is not a function");
     Obj *f = fn.o;
     static thread_local int depth = 0;
-    if (depth > 1000) throw_error("RangeError", "Maximum call stack size exceeded");
+    if (trace_caught > 0) {
+        if (names.size() > 40) names.erase(names.begin());
+        names.push_back((f->name.empty() ? "?" : f->name) + (f->fn ? "@" + std::to_string(f->fn->pos) : std::string()));
+    }
+    if (depth > 10000) {
+        std::string last;
+        for (auto &n : names) last += n + " ";
+        throw_error("RangeError", "Maximum call stack size exceeded" + (trace_caught > 0 ? " [" + last + "]" : std::string()));
+    }
     struct D {
         D() { depth++; }
         ~D() { depth--; }
@@ -2147,6 +2926,11 @@ Value Engine::call(const Value &fn, const Value &self, std::vector<Value> args) 
         all.insert(all.end(), args.begin(), args.end());
         return call(Value(f->target), f->bound_this, all);
     }
+    if (f->handler) {  // Proxy of a function
+        Value trap = get(Value(f->handler), "apply");
+        if (callable(trap)) return call(trap, Value(f->handler), {Value(f->target), self, Value(make_array(args))});
+        return call(Value(f->target), self, args);
+    }
     if (f->native) return f->native(*this, self, args);
     if (f->is_class) throw_error("TypeError", "class constructor " + f->name + " cannot be invoked without 'new'");
     if (!f->fn) return Value();
@@ -2154,11 +2938,26 @@ Value Engine::call(const Value &fn, const Value &self, std::vector<Value> args) 
     return in.call_closure(f, f->arrow ? f->bound_this : self, args, Value());
 }
 
+std::vector<Value> Engine::iterate(const Value &v) {
+    Interp in(*this);
+    return in.iterate(v);
+}
+
 Value Engine::construct(const Value &fn, std::vector<Value> args, const Value &new_target) {
     if (!callable(fn)) throw_error("TypeError", to_string(fn) + " is not a constructor");
     Obj *f = fn.o;
     if (f->arrow) throw_error("TypeError", "arrow functions are not constructors");
     if (f->target && f->has_bound) return construct(Value(f->target), args, new_target);
+    if (f->handler) {  // Proxy of a constructor
+        Value trap = get(Value(f->handler), "construct");
+        Value nt = new_target.obj() ? new_target : fn;
+        if (callable(trap)) {
+            Value r = call(trap, Value(f->handler), {Value(f->target), Value(make_array(args)), nt});
+            if (!r.obj()) throw_error("TypeError", "proxy [[Construct]] must return an object");
+            return r;
+        }
+        return construct(Value(f->target), args, nt);
+    }
     Interp in(*this);
     if (f->is_class) return in.construct_class(f, args, new_target.obj() ? new_target : fn);
     if (f->native) {
@@ -2182,6 +2981,8 @@ Value Engine::eval_program(const Ast *program) {
     in.hoist(program, decl, true);
     for (auto &kv : decl->vars)
         if (kv.second.obj() || !global->props.count(kv.first)) define(global, kv.first, kv.second);
+    // the functions see them on window, where the script changes them (a copy here would stay undefined)
+    decl->vars.clear();
     for (auto &s : program->k) {
         if (s->type == Ast::FuncDecl) continue;
         in.exec(s.get(), top);
@@ -2362,6 +3163,7 @@ void Engine::mark(Obj *o) {
         for (auto &v : x->keep)
             if (v.obj()) todo.push_back(v.o);
         if (x->target) todo.push_back(x->target);
+        if (x->handler) todo.push_back(x->handler);
         if (x->home) todo.push_back(x->home);
         if (x->getter) todo.push_back(x->getter);
         if (x->setter) todo.push_back(x->setter);
@@ -2409,7 +3211,7 @@ void Engine::collect() {
     }
     Obj *protos[] = {object_proto, function_proto, array_proto, string_proto, number_proto, boolean_proto, error_proto, regexp_proto, date_proto, map_proto, set_proto,
                      node_proto, event_proto, document_proto, style_proto, tokens_proto, dataset_proto, location_proto,
-                     generator_proto, buffer_proto, dataview_proto};
+                     generator_proto, buffer_proto, dataview_proto, list_iter_proto, symbol_proto};
     for (Obj *p : protos)
         if (p) mark(p);
     for (Obj *p : typed_protos)

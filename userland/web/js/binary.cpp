@@ -212,7 +212,7 @@ void setup_binary(Engine &E) {
         if (e > b) memcpy(r->bytes->data(), s.o->bytes->data() + b, (size_t)(e - b));
         return Value(r);
     });
-    E.define(E.buffer_proto, "@@toStringTag", Value("ArrayBuffer"));
+    E.define(E.buffer_proto, SYM_MARK "toStringTag", Value("ArrayBuffer"));
 
     // %TypedArray%.prototype: what every typed array has
     Obj *base = E.make(Kind::Plain, E.object_proto);
@@ -397,8 +397,8 @@ void setup_binary(Engine &E) {
         });
     }
     // iterators: through an array of the items (what an array gives for values(), keys() and entries())
-    for (const char *name : {"values", "keys", "entries", "@@iterator"}) {
-        std::string nm = name == std::string("@@iterator") ? "values" : name;
+    for (const char *name : {"values", "keys", "entries", SYM_MARK "iterator"}) {
+        std::string nm = name == std::string(SYM_MARK "iterator") ? "values" : name;
         fn(base, name, 0, [nm](Engine &E2, Value s, std::vector<Value> &) -> Value {
             Obj *t = typed_of(E2, s);
             Value arr(E2.make_array(typed_items(t)));
@@ -455,7 +455,7 @@ void setup_binary(Engine &E) {
         E.define(proto, "constructor", Value(C));
         E.define(C, "BYTES_PER_ELEMENT", Value((double)TYPED_SIZE[k]));
         E.define(proto, "BYTES_PER_ELEMENT", Value((double)TYPED_SIZE[k]));
-        E.define(proto, "@@toStringTag", Value(TYPED_NAMES[k]));
+        E.define(proto, SYM_MARK "toStringTag", Value(TYPED_NAMES[k]));
         E.define(E.global, TYPED_NAMES[k], Value(C));
         fn(C, "from", 1, [C](Engine &E2, Value, std::vector<Value> &a) -> Value {
             Value from = E2.get(E2.get(Value(E2.global), "Array"), "from");

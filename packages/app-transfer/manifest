@@ -1,0 +1,9 @@
+name=app-transfer
+version=1.0.@BUILD@
+title=Shield Transfer
+author=Shield OS Team
+license=MIT
+description=Transfere arquivos entre o Android, o Shield OS, pen drives e HDs
+relocatable=yes
+title.en=Shield Transfer
+description.en=Transfers files between Android, Shield OS, pen drives and hard drives
