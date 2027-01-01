@@ -1331,6 +1331,9 @@ int main(int argc, char **argv) {
         seen = 0;
         check(r == 0 && wait("JavaScript ativado"), "the login window says JavaScript is on");
         check(wait(std::string("icon") + '\0' + "51") && frame.find("Pesquisar ou digitar endereço") == std::string::npos, "the login has X and no search bar");
+        check(frame.find(std::string("foot") + '\0' + "-1" + '\0') == std::string::npos, "the login has no bar at the bottom");
+        check(frame.find(std::string("row") + '\0' + "-1" + '\0' + '\0' + '\0' + "icon" + '\0' + "51") == std::string::npos,
+              "the X of the login comes after the site (on the right)");
         appwin::send(win, std::string("1") + '\0' + "value" + '\0' + std::to_string(seen) + ":2" + '\0' + "http://127.0.0.1:5/?code=abc&state=x");
         appwin::send(win, std::string("2") + '\0' + "submit" + '\0' + std::to_string(seen) + ":2" + '\0' + "");
         std::string back = "/home/ana/.cache/veu-login-" + std::to_string((long long)win);

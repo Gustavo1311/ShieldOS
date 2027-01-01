@@ -226,7 +226,23 @@ private:
                 stack.push_back(doc.head());
                 return;
             }
-            if (head_only(name) && name != "noscript") {
+            // a <noscript> of the head stays there (React hydrates the head and looks for it), with what it holds
+            bool in_head_noscript = stack.size() > 1 && stack.back()->is("noscript") && stack.back()->parent == doc.head();
+            if (head_only(name) && in_head_noscript && name != "noscript") {
+                Node *n = make(t);
+                push(n, t.self_closing);
+                return;
+            }
+            if (in_head_noscript) {
+                // anything else closes it; the rest of it goes to the body inside a <noscript> of its own, so it
+                // shows only without scripts, as in browsers (login.live.com: "To find out whether your browser...")
+                stack.pop_back();
+                if (name != "body") {
+                    ensure_body();
+                    push(doc.make(NodeType::Element, "noscript"), false);
+                }
+            }
+            if (head_only(name) && (name != "noscript" || !t.self_closing)) {
                 ensure_head();
                 stack.resize(1);
                 stack.push_back(doc.html());

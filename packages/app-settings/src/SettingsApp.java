@@ -446,7 +446,7 @@ public final class SettingsApp extends ShellApp {
         lead.setPadding(0, Ui.dp(8), 0, 0);
         head.addView(lead);
         LinearLayout buttons = new LinearLayout(c);
-        TextView backup = Ui.button(c, T.t("Fazer backup"), Ui.SUGGESTED, v -> shell.launch("backup", null));
+        TextView backup = Ui.button(c, T.t("Fazer backup"), Ui.SUGGESTED, v -> shell.launch("backup", "restaurar"));  // when done, Shield Transfer sends it out
         TextView go = Ui.button(c, T.t("Prosseguir"), Ui.DESTRUCTIVE, v -> shell.restoreSystem());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1), rp = new LinearLayout.LayoutParams(0, -2, 1);
         rp.setMarginStart(Ui.dp(8));

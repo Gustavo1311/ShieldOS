@@ -479,6 +479,7 @@ final class ScriptApp extends ShellApp {
         pullId = pm.find() ? f[0] + ":" + pm.group(1) : null;
         if (pullSpinning && pullId == null) pullEnd();  // the page is loading again: the ring has done its job
         update(foot, bottom, ack);
+        foot.box.setVisibility(bottom.kids.isEmpty() ? View.GONE : View.VISIBLE);  // no bar at the bottom (Véu: the login)
         paintBars();
         shell.statusBar(this, style.get("status"));  // the bar of the system, while this window is in front
         shell.capture(this, capture);

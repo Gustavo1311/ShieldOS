@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 #include "js.h"
 #include "../css.h"
@@ -367,6 +368,37 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
         element_list(v);
         return true;
     }
+    if (key == "__attributes" && n->type == NodeType::Element) {  // a copy of them (attributes, live, in veu:dom, reads it)
+        std::vector<Value> items;
+        for (auto &at : n->attrs) {
+            Obj *o = E.make();
+            for (const char *k : {"name", "nodeName", "localName"}) E.define(o, k, Value(at.first));
+            for (const char *k : {"value", "nodeValue", "textContent"}) E.define(o, k, Value(at.second));
+            E.define(o, "specified", Value(true));
+            items.push_back(Value(o));
+        }
+        Obj *arr = E.make_array(items);
+        Obj *item = E.make_function("item", [arr](Engine &E, Value, std::vector<Value> &a) {
+            Value v = E.get(Value(arr), E.to_string(a.empty() ? Value(0) : a[0]));
+            return v.undef() ? Value::null() : v;
+        }, 1);
+        item->keep.push_back(Value(arr));
+        E.define(arr, "item", Value(item));
+        Obj *named = E.make_function("getNamedItem", [arr](Engine &E, Value, std::vector<Value> &a) {
+            std::string want = a.empty() ? "" : E.to_string(a[0]);
+            for (auto &c : want) c = (char)tolower((unsigned char)c);
+            double len = E.to_number(E.get(Value(arr), "length"));
+            for (int i = 0; i < (int)len; i++) {
+                Value it = E.get(Value(arr), std::to_string(i));
+                if (E.to_string(E.get(it, "name")) == want) return it;
+            }
+            return Value::null();
+        }, 1);
+        named->keep.push_back(Value(arr));
+        E.define(arr, "getNamedItem", Value(named));
+        out = Value(arr);
+        return true;
+    }
     if (key == "childElementCount") {
         double c = 0;
         for (Node *k : n->kids) c += k->type == NodeType::Element;
@@ -426,9 +458,18 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
     if (n->type == NodeType::Document) {
         Document *d = E.page.doc;
         if (!d) return false;
-        if (key == "documentElement") out = E.wrap(d->html());
-        else if (key == "body") out = E.wrap(d->body());
-        else if (key == "head") out = E.wrap(d->head());
+        // a document of DOMParser or createHTMLDocument (not the page): its own tree
+        Node *html = n == d->root ? d->html() : n->first_element();
+        auto under_html = [&](const char *t) -> Node * {
+            if (n == d->root) return std::string(t) == "body" ? d->body() : d->head();
+            if (!html) return nullptr;
+            for (Node *k : html->kids)
+                if (k->is(t)) return k;
+            return nullptr;
+        };
+        if (key == "documentElement") out = E.wrap(html);
+        else if (key == "body") out = E.wrap(under_html("body"));
+        else if (key == "head") out = E.wrap(under_html("head"));
         else if (key == "title") out = Value(d->title);
         else if (key == "URL" || key == "documentURI") out = Value(E.page.url);
         else if (key == "location") out = E.get(Value(E.global), "location");
@@ -851,8 +892,13 @@ long Engine::run_timers(long now_ms) {
     StackBase sb(*this);
     if (sb.mine && memory > limits.memory / 4) collect();  // nothing of a script is running here: a safe point
     reset_counters();
-    // runs what is due; timers added while running (promises) run in this turn too, up to a limit
+    // runs what is due; timers added while running (promises) run in this turn too, up to a limit. Each one has
+    // the steps of a script (React renders a page through thousands of promise callbacks), this turn 4 times that
+    long spent = 0;
     for (int rounds = 0; rounds < 10000; rounds++) {
+        spent += steps;
+        reset_counters();
+        if (spent > limits.steps * 4) break;  // the rest at the next turn
         size_t best = timers.size();
         for (size_t i = 0; i < timers.size(); i++)
             if (timers[i].at <= now_ms && (best == timers.size() || timers[i].at < timers[best].at || (timers[i].at == timers[best].at && timers[i].id < timers[best].id)))
@@ -917,10 +963,62 @@ void Engine::setup_dom() {
     event_proto = make();
 
     Obj *NodeC = klass("Node", node_proto);
-    for (const char *name : {"Element", "HTMLElement", "HTMLDivElement", "HTMLInputElement", "HTMLAnchorElement", "HTMLFormElement", "HTMLImageElement",
-                             "HTMLButtonElement", "HTMLSelectElement", "HTMLTextAreaElement", "HTMLScriptElement", "Text", "CharacterData", "DocumentFragment",
-                             "Comment", "SVGElement", "HTMLCollection", "NodeList"}) {
-        define(global, name, Value(NodeC));
+    // the element classes: one prototype for all nodes (what a page adds to Element.prototype reaches every element),
+    // and instanceof asks the node itself (Symbol.hasInstance): an <input> is an HTMLInputElement, not an HTMLDivElement
+    static const std::vector<std::pair<const char *, const char *>> element_classes = {
+        {"EventTarget", "*node"}, {"Element", "*element"}, {"HTMLElement", "*html"}, {"Text", "*text"}, {"CharacterData", "*chars"},
+        {"Comment", "*comment"}, {"DocumentFragment", "*fragment"}, {"ShadowRoot", "*none"}, {"SVGElement", "*svg"},
+        {"HTMLCollection", "*list"}, {"NodeList", "*list"}, {"Attr", "*none"}, {"CDATASection", "*none"}, {"DocumentType", "*none"},
+        {"HTMLDivElement", "div"}, {"HTMLInputElement", "input"}, {"HTMLAnchorElement", "a"}, {"HTMLFormElement", "form"},
+        {"HTMLImageElement", "img"}, {"HTMLButtonElement", "button"}, {"HTMLSelectElement", "select"}, {"HTMLTextAreaElement", "textarea"},
+        {"HTMLScriptElement", "script"}, {"HTMLIFrameElement", "iframe"}, {"HTMLSpanElement", "span"}, {"HTMLParagraphElement", "p"},
+        {"HTMLLabelElement", "label"}, {"HTMLOptionElement", "option"}, {"HTMLLinkElement", "link"}, {"HTMLStyleElement", "style"},
+        {"HTMLMetaElement", "meta"}, {"HTMLHeadElement", "head"}, {"HTMLBodyElement", "body"}, {"HTMLHtmlElement", "html"},
+        {"HTMLTableElement", "table"}, {"HTMLTableRowElement", "tr"}, {"HTMLTableCellElement", "td th"}, {"HTMLTableSectionElement", "thead tbody tfoot"},
+        {"HTMLUListElement", "ul"}, {"HTMLOListElement", "ol"}, {"HTMLLIElement", "li"}, {"HTMLHeadingElement", "h1 h2 h3 h4 h5 h6"},
+        {"HTMLVideoElement", "video"}, {"HTMLAudioElement", "audio"}, {"HTMLMediaElement", "video audio"}, {"HTMLCanvasElement", "canvas"},
+        {"HTMLTemplateElement", "template"}, {"HTMLSlotElement", "slot"}, {"HTMLSourceElement", "source"}, {"HTMLPictureElement", "picture"},
+        {"HTMLEmbedElement", "embed"}, {"HTMLObjectElement", "object"}, {"HTMLTitleElement", "title"}, {"HTMLBaseElement", "base"},
+        {"HTMLBRElement", "br"}, {"HTMLHRElement", "hr"}, {"HTMLPreElement", "pre"}, {"HTMLQuoteElement", "blockquote q"},
+        {"HTMLDialogElement", "dialog"}, {"HTMLDetailsElement", "details"}, {"HTMLFieldSetElement", "fieldset"}, {"HTMLLegendElement", "legend"},
+        {"HTMLOutputElement", "output"}, {"HTMLProgressElement", "progress"}, {"HTMLMeterElement", "meter"}, {"HTMLDataListElement", "datalist"},
+        {"HTMLOptGroupElement", "optgroup"}, {"HTMLAreaElement", "area"}, {"HTMLMapElement", "map"}, {"HTMLTrackElement", "track"},
+        {"HTMLUnknownElement", "*none"}, {"SVGSVGElement", "svg"}, {"SVGPathElement", "path"}, {"SVGGElement", "g"},
+        {"SVGGraphicsElement", "*svg"}, {"SVGUseElement", "use"}};
+    static const std::set<std::string> svg_tags = {"svg", "path", "g", "circle", "rect", "use", "defs", "line", "polygon", "polyline", "ellipse",
+                                                   "text", "tspan", "symbol", "clippath", "mask", "lineargradient", "radialgradient", "stop",
+                                                   "pattern", "image", "foreignobject", "filter", "title", "desc", "marker"};
+    for (auto &c : element_classes) {
+        std::string what = c.second;
+        Obj *k = make_function(c.first, [](Engine &E, Value, std::vector<Value> &) -> Value { E.throw_error("TypeError", "Illegal constructor"); }, 0);
+        define(k, "prototype", Value(node_proto));
+        define(k, SYM_MARK "hasInstance", Value(make_function("[Symbol.hasInstance]", [what](Engine &E, Value, std::vector<Value> &a) -> Value {
+            if (a.empty() || !a[0].obj()) return Value(false);
+            Obj *o = a[0].o;
+            if (what == "*list") return Value(o->kind == Kind::Array && o->props.count("item"));
+            Node *n = E.node_of(a[0]);
+            if (!n) return Value(false);
+            bool el = n->type == NodeType::Element, frag = el && n->tag == "#document-fragment";
+            bool svg = el && !frag && svg_tags.count(n->tag) && (n->tag != "title" || (n->parent && n->parent->tag != "head"));
+            if (what == "*node") return Value(true);
+            if (what == "*none") return Value(false);
+            if (what == "*element") return Value(el && !frag);
+            if (what == "*html") return Value(el && !frag && !svg);
+            if (what == "*svg") return Value(svg);
+            if (what == "*text") return Value(n->type == NodeType::Text);
+            if (what == "*comment") return Value(n->type == NodeType::Comment);
+            if (what == "*chars") return Value(n->type == NodeType::Text || n->type == NodeType::Comment);
+            if (what == "*fragment") return Value(frag);
+            if (!el || frag) return Value(false);
+            for (size_t i = 0; i <= what.size();) {
+                size_t sp = what.find(' ', i);
+                if (sp == std::string::npos) sp = what.size();
+                if (what.compare(i, sp - i, n->tag) == 0 && sp - i == n->tag.size()) return Value(!svg || what == "svg" || what == "path" || what == "g" || what == "use");
+                i = sp + 1;
+            }
+            return Value(false);
+        }, 1)));
+        define(global, c.first, Value(k));
     }
     klass("Document", document_proto);
     define(global, "HTMLDocument", get(Value(global), "Document"));
@@ -1170,7 +1268,7 @@ void Engine::setup_dom() {
         return Value();
     });
     for (const char *name : {"focus", "blur", "scrollIntoView", "scrollTo", "scrollBy", "select", "setSelectionRange", "reset", "requestSubmit", "submit",
-                             "setPointerCapture", "releasePointerCapture", "attachShadow", "animate", "showModal", "close", "show"})
+                             "setPointerCapture", "releasePointerCapture", "animate", "showModal", "close", "show"})
         fn(node_proto, name, 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     fn(node_proto, "getBoundingClientRect", 0, [](Engine &E, Value, std::vector<Value> &) -> Value {
         Obj *r = E.make();
@@ -1187,8 +1285,26 @@ void Engine::setup_dom() {
     });
 
     // ----- document -----
-    fn(document_proto, "getElementById", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
-        return E.wrap(by_id(doc_of(E).root, E.to_string(arg(a, 0))));
+    fn(document_proto, "getElementById", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Node *self = E.node_of(s);
+        return E.wrap(by_id(self && self->type == NodeType::Document ? self : doc_of(E).root, E.to_string(arg(a, 0))));
+    });
+    // a new empty document, outside the page (DOMParser, document.implementation): its scripts never run and its
+    // pictures are never fetched, as in browsers
+    fn(document_proto, "__newDocument", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        check_room(E);
+        Document &d = doc_of(E);
+        Node *root = d.make(NodeType::Document);
+        std::string tag = a.empty() || a[0].undef() ? "html" : lower(E.to_string(a[0]));
+        if (!tag.empty()) {
+            Node *h = d.make(NodeType::Element, tag);
+            d.append(root, h);
+            if (tag == "html") {
+                d.append(h, d.make(NodeType::Element, "head"));
+                d.append(h, d.make(NodeType::Element, "body"));
+            }
+        }
+        return E.wrap(root);
     });
     fn(document_proto, "getElementsByName", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         std::string name = E.to_string(arg(a, 0));
@@ -1567,7 +1683,10 @@ void Engine::setup_dom() {
         p.push_back(Value(E.global));
         return Value(E.make_array(p));
     });
-    for (const char *name : {"Event", "CustomEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent", "UIEvent", "PointerEvent", "TouchEvent"}) {
+    for (const char *name : {"Event", "CustomEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent", "UIEvent", "PointerEvent", "TouchEvent",
+                             "ErrorEvent", "PromiseRejectionEvent", "MessageEvent", "WheelEvent", "AnimationEvent", "TransitionEvent", "StorageEvent",
+                             "SubmitEvent", "ProgressEvent", "PopStateEvent", "HashChangeEvent", "PageTransitionEvent", "CompositionEvent", "DragEvent",
+                             "ClipboardEvent", "BeforeUnloadEvent"}) {
         Obj *c = make_function(name, [](Engine &E, Value, std::vector<Value> &a) -> Value {
             Value ev = make_event(E, E.to_string(arg(a, 0)), false, nullptr);
             E.set(ev, "isTrusted", Value(false));
@@ -1575,7 +1694,7 @@ void Engine::setup_dom() {
             if (a.size() > 1 && a[1].obj()) {
                 E.set(ev, "bubbles", Value(E.truthy(E.get(a[1], "bubbles"))));
                 if (E.has(a[1], "detail")) E.set(ev, "detail", E.get(a[1], "detail"));
-                for (const char *k : {"key", "code", "keyCode", "clientX", "clientY", "button"})
+                for (const char *k : {"key", "code", "keyCode", "clientX", "clientY", "button", "message", "error", "reason", "promise", "data", "origin", "filename", "lineno", "colno", "deltaY", "state"})
                     if (E.has(a[1], k)) E.set(ev, k, E.get(a[1], k));
             }
             return ev;
@@ -1778,12 +1897,23 @@ void Engine::setup_dom() {
             for (auto &k : E.keys(m)) E.call(arg(a, 0), Value(), {m->props[k], Value(k), s});
             return Value();
         });
-        fn(headers_proto, "entries", 0, [own_headers](Engine &E, Value s, std::vector<Value> &) -> Value {
-            Obj *m = own_headers(E, s);
-            std::vector<Value> out;
-            for (auto &k : E.keys(m)) out.push_back(Value(E.make_array({Value(k), m->props[k]})));
-            return Value(E.make_array(out));
-        });
+        // entries/keys/values and for...of: iterators, sorted by name as browsers do
+        auto header_list = [own_headers](int what) {
+            return [=](Engine &E, Value s, std::vector<Value> &) -> Value {
+                Obj *m = own_headers(E, s);
+                std::vector<std::string> names = E.keys(m);
+                std::sort(names.begin(), names.end());
+                std::vector<Value> out;
+                for (auto &k : names) out.push_back(what == 0 ? Value(k) : what == 1 ? m->props[k] : Value(E.make_array({Value(k), m->props[k]})));
+                Obj *it = E.make_array(out);
+                it->proto = E.list_iter_proto;
+                return Value(it);
+            };
+        };
+        fn(headers_proto, "keys", 0, header_list(0));
+        fn(headers_proto, "values", 0, header_list(1));
+        fn(headers_proto, "entries", 0, header_list(2));
+        fn(headers_proto, SYM_MARK "iterator", 0, header_list(2));
         auto make_headers = [headers_proto](Engine &E, Obj *map) {
             Obj *h = E.make(Kind::Plain, headers_proto);
             h->props["__map"] = Value(map);
@@ -1830,6 +1960,28 @@ void Engine::setup_dom() {
             o->props["__body"] = Value(r.body);
             return o;
         };
+        // new Response(body, {status, headers}); also what keeps response_proto alive for the collector
+        Obj *ResponseC = make_function("Response", [response_proto](Engine &E, Value, std::vector<Value> &a) -> Value {
+            Obj *o = E.make(Kind::Plain, response_proto);
+            Value init = arg(a, 1);
+            double status = init.obj() && !E.get(init, "status").undef() ? E.to_number(E.get(init, "status")) : 200;
+            E.define(o, "ok", Value(status >= 200 && status < 300));
+            E.define(o, "status", Value(status));
+            E.define(o, "statusText", Value(init.obj() && !E.get(init, "statusText").undef() ? E.to_string(E.get(init, "statusText")) : std::string()));
+            E.define(o, "url", Value(std::string()));
+            E.define(o, "redirected", Value(false));
+            E.define(o, "type", Value("default"));
+            Value h = init.obj() ? E.get(init, "headers") : Value();
+            Value hc = E.get(Value(E.global), "Headers");
+            E.define(o, "headers", E.construct(hc, {h}));
+            Value body = arg(a, 0);
+            o->props["__body"] = Value(body.nullish() ? std::string() : body.obj() && !E.get(body, "__data").undef() ? E.to_string(E.get(body, "__data")) : E.to_string(body));
+            return Value(o);
+        }, 0);
+        ResponseC->keep.push_back(Value(response_proto));
+        define(ResponseC, "prototype", Value(response_proto));
+        define(response_proto, "constructor", Value(ResponseC));
+        define(global, "Response", Value(ResponseC));
 
         fn(global, "fetch", 2, [request, make_response](Engine &E, Value, std::vector<Value> &a) -> Value {
             Value input = arg(a, 0), init = arg(a, 1);

@@ -284,7 +284,8 @@ int proc_spawn(kproc_t *parent, const spawn_opts_t *o, prog_main_t entry, int ar
 
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 1024 * 1024);
+    /* scripts of web pages recurse deep: 8 MB (only reserved: pages come when touched); 32 bits, 2 MB */
+    pthread_attr_setstacksize(&attr, sizeof(void *) == 8 ? 8 * 1024 * 1024 : 2 * 1024 * 1024);
     if (pthread_create(&th, &attr, proc_thread, p) != 0) {
         pthread_attr_destroy(&attr);
         for (i = 0; i < MAX_FDS; i++)

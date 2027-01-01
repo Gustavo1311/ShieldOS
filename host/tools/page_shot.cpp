@@ -183,6 +183,29 @@ int shot(const std::string &address, const std::string &png, int width) {
     b.all_js = true;
     b.images_all = true;
     b.width = (float)width;
+    if (getenv("NO_FALLBACK")) b.fallbacks = 2;  // the page itself, not its version without scripts
+    int dumped = 0;
+    b.on_code = [&](const std::string &name, std::string &code) {  // DUMP_JS=dir: every script, numbered
+        if (!getenv("DUMP_JS")) return;
+        std::string mine = std::string(getenv("DUMP_JS")) + "/use-" + std::to_string(dumped + 1) + ".js";  // a version to run instead
+        if (FILE *in = fopen(mine.c_str(), "rb")) {
+            std::string c;
+            char buf[65536];
+            size_t k;
+            while ((k = fread(buf, 1, sizeof buf, in)) > 0) c.append(buf, k);
+            fclose(in);
+            code = c;
+        }
+        std::string f = std::string(getenv("DUMP_JS")) + "/" + std::to_string(++dumped) + ".js";
+        if (FILE *o = fopen(f.c_str(), "wb")) {
+            fwrite(code.data(), 1, code.size(), o);
+            fclose(o);
+        }
+        printf("script %d: %s\n", dumped, name.c_str());
+    };
+    b.on_script = [&](js::Engine &e) {
+        if (getenv("JS_CAUGHT")) e.trace_caught = atoi(getenv("JS_CAUGHT"));
+    };
     bool ok = b.load(address);
     if (b.page.js) {
         for (int i = 0; i < 5; i++) b.page.js->run_timers(b.page.js->now() + 1000 * (i + 1));  // a few seconds of timers and answers
@@ -239,6 +262,8 @@ int shot(const std::string &address, const std::string &png, int width) {
     for (auto &line : b.page.console)
         if (line.find("Error") != std::string::npos || line.find("stopped (") != std::string::npos) errors++;
     printf("scripts: %zu linhas no console, %zu erros\n", b.page.console.size(), errors);
+    if (getenv("CONSOLE"))  // the lines themselves
+        for (size_t i = 0; i < b.page.console.size() && i < 2000; i++) printf("  console: %s\n", b.page.console[i].substr(0, 300).c_str());
     std::string text = trim(dump_text(*b.page.doc, 78).text);
     printf("texto: %zu caracteres\n%s\n", text.size(), text.substr(0, 800).c_str());
     if (!s.save(png)) {

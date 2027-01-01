@@ -790,6 +790,20 @@ static void test_js_full() {
     }
     out.clear();
     {
+        // Response.prototype is kept alive for the collector (it was held only by native code: after a
+        // collection, fetch answers had no json()); new Response works too
+        js::Engine e(page(true));
+        e.run("setTimeout(function(){var g=[];for(var i=0;i<20000;i++)g.push({i:i});}, 0);", "t.js");
+        e.run_timers(e.now() + 1000);
+        e.collect();
+        e.run("fetch('/api').then(function(r){console.log('after gc', typeof r.json, r instanceof Response);return r.json()}).then(function(j){console.log('json', j.a)});"
+              "var h=new Headers({'X-B':'2','a':'1'});console.log('hdr', JSON.stringify(Object.fromEntries(h)), Array.from(h.keys()).join());"
+              "var r=new Response('{\"b\":5}',{status:201});console.log('resp', r.status, r.ok);r.json().then(function(j){console.log('rjson', j.b)});", "t.js");
+        e.run_timers(e.now() + 100000);
+        CHECK(has(out, "after gc function true") && has(out, "json 7") && has(out, "resp 201 true") && has(out, "rjson 5") && has(out, "hdr {\"a\":\"1\",\"x-b\":\"2\"} a,x-b"), ("Response after a collection: " + out).c_str());
+    }
+    out.clear();
+    {
         js::Engine e(page(true));
         std::string error;
         bool ok = e.run_module(R"(
@@ -1050,6 +1064,146 @@ static void test_js() {
 
 // ---------------- broken and random input ----------------
 
+// constructions of the login pages of Microsoft, Yahoo and Apple that the engine broke on
+static void test_js_sites() {
+    std::string err, o = run_js("", "console.log(1..toString(2), 1.5.toFixed(1), (2).toString())", &err);
+    CHECK(has(o, "1 1.5 2"), ("1..toString: " + o + err).c_str());
+    o = run_js("<a id=x href=/y data-k=v>a</a>", R"(
+        function f() {} f.j = 1;
+        var a = document.getElementById('x').attributes;
+        console.log('keys', Object.keys(f).join(','), 'attrs', a.length, a[0].name, a.getNamedItem('data-k').value);
+    )", &err);
+    CHECK(has(o, "keys j attrs 3 id v"), ("function keys and attributes: " + o + err).c_str());
+    o = run_js("", "var z = 5, n = 0; function h() { return z } function deep(k) { n = k; if (k < 400) deep(k + 1) } deep(0); console.log('top var', h(), n);", &err);
+    CHECK(has(o, "top var 5 400"), ("top-level var seen by functions, 400 calls deep: " + o + err).c_str());
+    o = run_js("", "var r = (function () { var o = function (a) { return a * 2 }, m = {}; m.f = function (e) { return o(e) }; var f2 = function g(k) { return k ? g(k - 1) + 1 : 0 }; return m.f(21) + ' ' + f2(3) + ' [' + m.f.name + ']' })(); console.log('names', r);", &err);
+    CHECK(has(o, "names 42 3 []"), ("inferred names do not bind: " + o + err).c_str());
+    o = run_js("", "var d = new DOMException('no', 'AbortError'); console.log('dom', d.name, d.message, d.code, d instanceof DOMException, d instanceof Error, typeof DOMException.prototype);", &err);
+    CHECK(has(o, "dom AbortError no 20 true true object"), ("DOMException: " + o + err).c_str());
+    o = run_js("<div id=r><p>a<b>b</b></p><!--c--><i>d</i></div>", R"(
+        var w = document.createTreeWalker(document.getElementById('r'), NodeFilter.SHOW_ELEMENT), names = [];
+        while (w.nextNode()) names.push(w.currentNode.tagName);
+        var t = document.createTreeWalker(document.getElementById('r'), NodeFilter.SHOW_TEXT), texts = [];
+        while (t.nextNode()) texts.push(t.currentNode.nodeValue);
+        console.log('walk', names.join(','), texts.join(''), document.implementation.hasFeature('x'));
+    )", &err);
+    CHECK(has(o, "walk P,B,I abd true"), ("TreeWalker: " + o + err).c_str());
+    o = run_js("", "function mi(e) { return (e = { t: e }).next = e } var x = mi(5), a = [1, 2], i = 0; a[i++] += 10; console.log('order', x.next === x, x.t, a.join(','), i);", &err);
+    CHECK(has(o, "order true 5 11,2 1"), ("assignment order: " + o + err).c_str());
+    o = run_js("", "console.log('class', /(a[^]*)/.exec('xa\\nb')[1].length, /[]/.test('a'), /[^]/.test('\\n'));", &err);
+    CHECK(has(o, "class 3 false true"), ("regex [^] and []: " + o + err).c_str());
+    o = run_js("", R"(
+        class A { constructor() { this.a = 1 } }
+        function B() {}
+        var b = Reflect.construct(A, [], B);
+        console.log('reflect', b.a, b instanceof B, Reflect.has({ x: 1 }, 'x'), Reflect.ownKeys({ p: 1, q: 2 }).join(''), Reflect.apply(Math.max, null, [1, 3]));
+        console.log('intl', new Intl.NumberFormat('en-US').format(1234567.891), Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(12.5),
+            new Intl.PluralRules('en').select(1), new Intl.DateTimeFormat('en-US').format(new Date(2026, 0, 15)), typeof Intl.DateTimeFormat().resolvedOptions().timeZone);
+    )", &err);
+    CHECK(has(o, "reflect 1 true true pq 3"), ("Reflect: " + o + err).c_str());
+    CHECK(has(o, "intl 1,234,567.891 R$\u00a012,50 one 1/15/2026 string"), ("Intl: " + o + err).c_str());
+    o = run_js("", R"(
+        var S = Symbol.iterator, m = new Map([[1, 'a']]), it = m.keys(), o = { x: 1 };
+        o[S] = 5;
+        var step = [1, 2].values(); step.next();
+        console.log('iter', typeof [][S], typeof m[S], typeof new Set()[S], typeof 'x'[S], it.next().value, it.next().done,
+            step.next().value, Object.keys(o).join(), [...'ab'].join('-'), Array.from(m.values()).join(), Object.getOwnPropertySymbols(o).length);
+    )", &err);
+    CHECK(has(o, "iter function function function function 1 true 2 x a-b a 1"), ("iterators: " + o + err).c_str());
+    o = run_js("<input id=i><div id=d>t</div><iframe id=f></iframe>", R"(
+        var i = document.getElementById('i'), d = document.getElementById('d');
+        console.log('classes', i instanceof HTMLInputElement, d instanceof HTMLInputElement, d instanceof HTMLElement, d.firstChild instanceof Text,
+            d.firstChild instanceof Element, document.getElementById('f') instanceof HTMLIFrameElement, document.querySelectorAll('div') instanceof NodeList,
+            typeof HTMLElement.prototype.appendChild, d instanceof Node);
+    )", &err);
+    CHECK(has(o, "classes true false true true false true true function true"), ("element classes: " + o + err).c_str());
+    o = run_js("", R"(
+        var seen = [], p = new Proxy({ a: 1 }, { get: function (t, k) { seen.push(k); return k in t ? t[k] : 'made-' + String(k) } });
+        var f = new Proxy(function (x) { return x + 1 }, { apply: function (t, self, args) { return t(args[0]) * 10 } });
+        var plain = new Proxy({ q: 2 }, {}), c = new Proxy(function () { this.z = 3 }, {});
+        var motion = new Proxy(function () {}, { get: function (_, key) { return 'motion.' + key } });
+        plain.r = 4;
+        console.log('proxy', p.a, p.div, f(1), plain.q, plain.r, 'q' in plain, Object.keys(plain).join(''), new c().z, typeof f, motion.div, seen.join());
+    )", &err);
+    CHECK(has(o, "proxy 1 made-div 20 2 4 true qr 3 function motion.div a,div"), ("Proxy: " + o + err).c_str());
+    o = run_js("", R"(
+        var rs = new ReadableStream({ start: function (c) { c.enqueue('a'); setTimeout(function () { c.enqueue('b'); c.close(); }, 0); } });
+        var r = rs.getReader(), got = [];
+        (function step() { r.read().then(function (x) { if (x.done) { var ac = new AbortController(); ac.abort();
+            console.log('stream', got.join(''), ac.signal.aborted, structuredClone({ m: new Map([[1, 2]]) }).m.get(1), typeof Symbol.prototype); return; } got.push(x.value); step(); }); })();
+    )", &err);
+    CHECK(has(o, "stream ab true 2 object"), ("ReadableStream, AbortController, structuredClone: " + o + err).c_str());
+    o = run_js("", R"(
+        var slow = new Promise(function (ok) { setTimeout(function () { ok('s') }, 5) }), bad = Promise.reject('x');
+        Promise.all([1, slow, Promise.resolve(3)]).then(function (r) {
+            return Promise.allSettled([slow, bad]).then(function (s) {
+                return Promise.race([slow, new Promise(function () {})]).then(function (w) {
+                    return Promise.any([bad, slow]).then(function (y) {
+                        return Promise.any([bad]).catch(function (e) { console.log('combine', r.join(''), s[0].status + s[1].reason, w, y, e.errors.length) });
+                    });
+                });
+            });
+        });
+    )", &err);
+    CHECK(has(o, "combine 1s3 fulfilledx s s 1"), ("Promise.all, allSettled, race, any: " + o + err).c_str());
+    o = run_js("<canvas id=c></canvas><p id=p title=t>x</p>", R"(
+        var c = document.getElementById('c'), g = c.getContext('2d'), p = document.getElementById('p');
+        p.removeAttributeNode(p.getAttributeNode('title'));
+        console.log('canvas', typeof g.fillRect, g.measureText('abc').width > 0, c.getContext('webgl'), p.hasAttribute('title'), c.toDataURL().slice(0, 5));
+    )", &err);
+    CHECK(has(o, "canvas function true null false data:"), ("canvas and attribute nodes: " + o + err).c_str());
+    o = run_js("<p id=p a=1 b=2 c=3>x</p>", R"(
+        var p = document.getElementById('p'), t = p.attributes, n = 0;
+        var before = t.length, names = Array.from(t).map(function (a) { return a.name }).join('');
+        for (; t.length && n < 10; n++) p.removeAttributeNode(t[0]);
+        console.log('live', before, names, t.length, n, p.attributes === t);
+    )", &err);
+    CHECK(has(o, "live 4 idabc 0 4 true"), ("live attributes: " + o + err).c_str());
+    o = run_js("", "var e = new TypeError('bad'), o = {}; Error.captureStackTrace(o); console.log('stack', e.stack.trim().split('\\n')[0], typeof o.stack, Object.keys(e).length, JSON.stringify(e));", &err);
+    CHECK(has(o, "stack TypeError: bad string 0 {}"), ("Error.stack: " + o + err).c_str());
+    o = run_js("", "var s = Symbol('k'), f = Symbol.for('react.element'); console.log('sym', typeof s, typeof Symbol.iterator, s.description, String(f), s.toString(), Symbol.keyFor(f), Object(s) instanceof Symbol, typeof f === 'string');", &err);
+    CHECK(has(o, "sym symbol symbol k Symbol(react.element) Symbol(k) react.element true false"), ("symbols: " + o + err).c_str());
+    o = run_js("<html><head><meta charset=utf-8><noscript><link rel=stylesheet href=x.css><meta http-equiv=refresh content=0></noscript><script>var q=1</script><link rel=icon href=i><noscript><img src=p.gif></noscript></head><body><p>x</p></body></html>",
+               "console.log('noscript', Array.from(document.head.childNodes).map(function(n){return n.nodeName}).join(','), Array.from(document.body.childNodes).map(function(n){return n.nodeName}).join(','), document.head.querySelector('noscript').childNodes.length);", &err);
+    CHECK(has(o, "noscript META,NOSCRIPT,SCRIPT,LINK,NOSCRIPT NOSCRIPT,P 2"), ("noscript in head: " + o + err).c_str());
+    // what leaves a <noscript> of the head (text after a <br>) stays inside a <noscript> in the body: hidden with scripts
+    o = run_js("<html><head><noscript><meta http-equiv=refresh content=0>Needs JS.<br><br>To find out more.</noscript><title>t</title></head><body><p>x</p></body></html>",
+               "console.log('nsbody', document.body.firstChild.nodeName, document.body.firstChild.textContent, document.title);", &err);
+    CHECK(has(o, "nsbody NOSCRIPT To find out more. t"), ("noscript text in head: " + o + err).c_str());
+    // shadow DOM (Next.js route announcer): attachShadow gives a fragment kept as shadowRoot
+    o = run_js("<p>x</p>", "var h=document.createElement('x-a'),r=h.attachShadow({mode:'open'});r.appendChild(document.createElement('div'));document.body.appendChild(h);"
+               "console.log('shadow', h.shadowRoot===r, r.host===h, r.childNodes.length, document.createElement('b').shadowRoot);", &err);
+    CHECK(has(o, "shadow true true 1 null"), ("attachShadow: " + o + err).c_str());
+    // U+0000 is a real character in JS strings (random bytes through fromCharCode, then btoa)
+    o = run_js("<p>x</p>", "var z=String.fromCharCode(0,65);console.log('nul', z.length, z.charCodeAt(0), btoa(z), atob('AEE=').charCodeAt(0), '\\0'.charCodeAt(0), '\\u0000'.length);", &err);
+    CHECK(has(o, "nul 2 0 AEE= 0 0 1"), ("NUL char: " + o + err).c_str());
+    // legacy RegExp.$1 (Detectizr on the Apple sign-in page)
+    o = run_js("<p>x</p>", "var ok=/firefox\\/([\\d.]+)/.test('mozilla firefox/140.0 x');console.log('legacy', ok, RegExp.$1, RegExp.lastMatch, /(z)/.test('a'), RegExp.$1);", &err);
+    CHECK(has(o, "legacy true 140.0 firefox/140.0 false 140.0"), ("RegExp.$1: " + o + err).c_str());
+    // a string that starts with "@@" (Redux's "@@redux/INIT...") stays a string; symbols stay symbols
+    o = run_js("<p>x</p>", "var t='@@redux/INIT'+'x',o={};o[t]=1;o[Symbol.iterator]=2;console.log('atat', typeof t, t.split('/')[0], Object.keys(o).join(), typeof Symbol.iterator, String(Symbol('d')), Symbol.for('k').description, Object.getOwnPropertySymbols(o).length);", &err);
+    CHECK(has(o, "atat string @@redux @@redux/INITx symbol Symbol(d) k 1"), ("@@ strings: " + o + err).c_str());
+    // Array.from and Object.fromEntries take any iterable (generators, iterators of the page)
+    o = run_js("<p>x</p>", "function* g(){yield ['a',1];yield ['b',2];}var it={[Symbol.iterator]:function(){var i=0;return {next:function(){return i<2?{value:i++,done:false}:{done:true}}}}};"
+               "console.log('iter', JSON.stringify(Object.fromEntries(g())), Array.from(it).join(), Array.from(g(), function(p){return p[0]}).join());", &err);
+    CHECK(has(o, "iter {\"a\":1,\"b\":2} 0,1 a,b"), ("iterables: " + o + err).c_str());
+    // DOMParser and document.implementation make documents of their own, outside the page (DOMPurify)
+    o = run_js("<p id=p>x</p>", "var n=new DOMParser().parseFromString('<html><head><title>T</title></head><body><b id=q>hi</b><img src=x onerror=boom()></body></html>','text/html');"
+               "var h=document.implementation.createHTMLDocument('');h.body.innerHTML='<i>z</i>';var x=document.implementation.createDocument('http://www.w3.org/1999/xhtml','template',null);"
+               "console.log('parsed', n.nodeType, n.body.innerHTML.indexOf('<b id=\"q\">hi</b>')==0, n.getElementById('q').textContent, n.querySelector('title').textContent, n.documentElement.tagName,"
+               "h.body.textContent, h===document, x.documentElement.tagName, document.body.innerHTML.indexOf('hi'), document.getElementById('q'), document.getElementById('p').id);", &err);
+    CHECK(has(o, "parsed 9 true hi T HTML z false TEMPLATE -1 null p"), ("DOMParser: " + o + err).c_str());
+    // CSSOM: insertRule on <style>.sheet ends up in the text of the element (so Véu draws it); setAttributeNS
+    o = run_js("<p>x</p>", "var st=document.createElement('style');st.textContent='a{color:red}';document.head.appendChild(st);var sh=st.sheet;"
+               "sh.insertRule('.b{color:blue}',0);sh.insertRule('.c{margin:0}',1);sh.deleteRule(0);var e=document.createElement('svg');e.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href','#i');"
+               "console.log('cssom', sh===st.sheet, sh.cssRules.length, st.textContent.replace(/\\n/g,'|'), document.styleSheets.length, document.createElement('div').sheet, e.getAttribute('xlink:href'), e.getAttributeNS('http://www.w3.org/1999/xlink','href'));", &err);
+    CHECK(has(o, "cssom true 1 a{color:red}|.c{margin:0} 1 undefined #i #i"), ("CSSOM: " + o + err).c_str());
+    // for...in on an array: its items and what the page added, not Array.prototype.push; hasOwnProperty of arrays
+    o = run_js("<p>x</p>", "var g=[5,6];g.extra=1;Array.prototype.mine=function(){};var k=[];for(var e in g)k.push(e);delete Array.prototype.mine;var k2=[];for(var e in {a:1})k2.push(e);"
+               "console.log('forin', k.join(), k2.join(), g.hasOwnProperty('push'), g.hasOwnProperty('1'), g.hasOwnProperty('2'), g.hasOwnProperty('length'), Object.hasOwn(g,'extra'));", &err);
+    CHECK(has(o, "forin 0,1,extra,mine a false true false true true"), ("for...in on arrays: " + o + err).c_str());
+}
+
 static void test_fuzz() {
     std::mt19937 rng(12345);
     const char *seeds[] = {"<html><body><table><tr><td><p>a<b>b<i>c</table><form><input><select><option>x</select></form>",
@@ -1113,6 +1267,7 @@ int main(int argc, char **argv) {
     stage = "http";
     test_http();
     test_js();
+    test_js_sites();
     stage = "fuzz";
     test_fuzz();
     printf("web: %d checks, %d failures\n", checks, failures);

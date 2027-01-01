@@ -1402,3 +1402,45 @@ Fazer backup?	Back up?
 Faça backup para poder recuperar os seus arquivos após restaurar.	Back up so you can get your files back after restoring.
 Para restaurar o sistema.	To restore the system.
 Restaurando…	Restoring…
+fora do armazenamento interno	outside the internal storage
+não foi possível criar %s	could not create %s
+Escolha as contas	Choose the accounts
+Marque uma ou mais contas. Com várias, cada uma vira um arquivo de backup, com a mesma chave de segurança.	Check one or more accounts. With several, each one becomes a backup file, with the same security key.
+Fazer backup de %s contas	Back up %s accounts
+Marque pelo menos uma conta	Check at least one account
+Conta %s (%s de %s)	Account %s (%s of %s)
+Arquivos salvos em Backup	Files saved in Backup
+Não deu certo: %s	Did not work: %s
+Nenhum backup feito	No backup made
+%s backups feitos	%s backups made
+Transferir para o Android ou pen drive	Transfer to Android or a pen drive
+Shield Transfer	Shield Transfer
+Escolha à direita para onde vai o backup	Choose on the right where the backup goes
+Armazenamento interno  ·  %s livres	Internal storage  ·  %s free
+Armazenamento interno	Internal storage
+Todo o Shield OS (administrador)	All of Shield OS (administrator)
+Externo  ·  %s livres	External  ·  %s free
+Armazenamento externo	External storage
+Externo  ·  %s	External  ·  %s
+Permitir acesso aos arquivos do Android	Allow access to the files of Android
+O Android vai abrir a tela “Acesso a todos os arquivos”. Ative para o Shield App e volte: as pastas do armazenamento interno aparecem aqui.	Android will open the screen “All files access”. Turn it on for Shield App and come back: the folders of the internal storage show up here.
+Sem acesso aos arquivos do Android	No access to the files of Android
+Atualize o Shield App para abrir o armazenamento do Android	Update Shield App to open the storage of Android
+Sem acesso ao armazenamento externo. Permita quando o Android perguntar.	No access to the external storage. Allow it when Android asks.
+Copiar para a direita	Copy to the right
+Copiar para a esquerda	Copy to the left
+Armazenamentos	Storages
+%s marcados	%s checked
+Desmarcar %s	Uncheck %s
+Marcar %s	Check %s
+Não foi possível abrir %s	Could not open %s
+Marque arquivos ou pastas na coluna de onde eles saem	Check files or folders in the column they come from
+Abra na outra coluna a pasta para onde eles vão	Open in the other column the folder they go to
+A origem e o destino são a mesma pasta	The source and the destination are the same folder
+Passe pelo Shield OS: copie primeiro para ele e depois para o outro lado	Go through Shield OS: copy to it first, then to the other side
+Não foi possível copiar %s	Could not copy %s
+Não foi possível criar a pasta %s	Could not create the folder %s
+Copiando %s de %s	Copying %s of %s
+%s arquivos copiados	%s files copied
+Não foi possível copiar: %s	Could not copy: %s
+Cópia cancelada	Copy cancelled
