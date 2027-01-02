@@ -1759,7 +1759,7 @@ public final class Shell extends FrameLayout implements Desk {
     }
 
     /** A list fixed to the bottom edge, the width of the screen: square check boxes with the name beside them (and
-     * a detail under it), "Selecionar tudo"/"Tirar tudo" at the top and Pronto at the end. A tap anywhere on a row
+     * a detail under it), "Selecionar tudo"/"Desmarcar tudo" at the top and Pronto at the end. A tap anywhere on a row
      * flips it; Pronto, a tap outside or Back close it, and "on" says what stayed marked when done runs. */
     public void bottomList(String title, String[] labels, String[] details, boolean[] on, Runnable done) {
         Context c = getContext();
@@ -1821,7 +1821,7 @@ public final class Shell extends FrameLayout implements Desk {
                 row.setContentDescription((on[i] ? T.t("Marcado: %s", labels[i]) : T.t("Desmarcado: %s", labels[i])));
             }
             boolean full = every && labels.length > 0;
-            all.setText(full ? T.t("Tirar tudo") : T.t("Selecionar tudo"));
+            all.setText(full ? T.t("Desmarcar tudo") : T.t("Selecionar tudo"));
             all.setVisibility(labels.length > 1 ? VISIBLE : GONE);
             all.setOnClickListener(v -> {
                 java.util.Arrays.fill(on, !full);

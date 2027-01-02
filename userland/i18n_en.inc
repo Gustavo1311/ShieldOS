@@ -1162,3 +1162,7 @@
 {"um backup automático já está sendo feito", "an automatic backup is already being made"},
 {"só o sistema roda os backups automáticos", "only the system runs the automatic backups"},
 {"backup cifrado de arquivos e ajustes", "encrypted backup of files and settings"},
+{"Carregando...", "Loading..."},
+{"A página está demorando para carregar", "The page is taking a long time to load"},
+{"O site ainda não mostrou nada. Você pode esperar mais ou tentar de novo.", "The site has not shown anything yet. You can wait longer or try again."},
+{"Tentar de novo", "Try again"},

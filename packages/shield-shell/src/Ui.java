@@ -104,6 +104,7 @@ public final class Ui {
         i.setPadding(dp(14), dp(14), dp(14), dp(14));
         i.setBackground(press(null, 24, color));
         i.setContentDescription(desc);
+        if (desc != null && !desc.isEmpty()) i.setTooltipText(desc);  // held: its name in a balloon
         i.setOnClickListener(l);
         return i;
     }

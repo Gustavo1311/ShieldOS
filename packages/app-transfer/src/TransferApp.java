@@ -70,6 +70,7 @@ public final class TransferApp extends ShellApp {
         final List<String[]> way = new ArrayList<>();     // the folders opened: {path or id of the folder, name}
         List<String[]> rows = new ArrayList<>();          // name (or id for USB), "d"/"f", size, shown name
         final Set<String> checked = new LinkedHashSet<>();
+        boolean selecting;                                // a row was held: the check boxes show, a tap checks
         final LinearLayout box = Ui.column(c);
         String wanted;                                    // to check when the folder shows (the file of Shield Backup)
         View list;                                        // the rows, lit while something dragged is over the column
@@ -149,6 +150,7 @@ public final class TransferApp extends ShellApp {
             left.way.add(new String[] {folder, folder.substring(folder.lastIndexOf('/') + 1)});
         }
         left.checked.clear();
+        left.selecting = false;
         left.wanted = file == null ? null : file.substring(file.lastIndexOf('/') + 1);
         right.place = null;  // the list of storages: Android or a drive
         right.way.clear();
@@ -252,6 +254,7 @@ public final class TransferApp extends ShellApp {
         p.way.clear();
         p.way.add(new String[] {start, x.name});
         p.checked.clear();
+        p.selecting = false;
         draw();
         list(p);
     }
@@ -373,22 +376,30 @@ public final class TransferApp extends ShellApp {
         names.addView(where);
         StringBuilder trail = new StringBuilder();
         for (String[] w : p.way) trail.append(trail.length() > 0 ? " › " : "").append(w[1]);
-        TextView sub = Ui.text(c, p.checked.isEmpty() ? trail.toString() : T.t("%s marcados", p.checked.size()), 11, p.checked.isEmpty() ? Theme.dim() : Theme.accentText());
+        TextView sub = Ui.text(c, !p.selecting ? trail.toString() : T.t("%s marcados", p.checked.size()), 11, !p.selecting ? Theme.dim() : Theme.accentText());
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.START);
         names.addView(sub);
         top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        if (p.selecting) top.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar"), Theme.fg(), v -> {  // out of choosing
+            p.checked.clear();
+            p.selecting = false;
+            fill(p);
+        }), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(44)));
         p.box.addView(top, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout l = Ui.column(c);
         for (String[] x : p.rows) {
             boolean d = x[1].equals("d"), on = p.checked.contains(x[0]);
-            View box = Ui.checkBox(c, on, false);
-            box.setOnClickListener(v -> toggle(p, x[0]));
-            box.setContentDescription(on ? T.t("Desmarcar %s", x[3]) : T.t("Marcar %s", x[3]));
+            View box = null;  // the check boxes only while choosing (a row held)
+            if (p.selecting) {
+                box = Ui.checkBox(c, on, false);
+                box.setOnClickListener(v -> toggle(p, x[0]));
+                box.setContentDescription(on ? T.t("Desmarcar %s", x[3]) : T.t("Marcar %s", x[3]));
+            }
             View row = entry(d ? R.drawable.ic_folder : kindIcon(x[3]), x[3], d ? null : Ui.size(Long.parseLong(x[2])), box, v -> {
                 focused = p;
-                if (d) down(p, x);
-                else toggle(p, x[0]);
+                if (p.selecting) toggle(p, x[0]);
+                else if (d) down(p, x);
             });
             if (on) row.setBackground(Ui.press(new android.graphics.drawable.ColorDrawable((Theme.accent & 0xFFFFFF) | 0x1F000000), 0, Theme.fg()));
             row.setOnLongClickListener(v -> lift(p, x, v));
@@ -492,6 +503,9 @@ public final class TransferApp extends ShellApp {
     private static final class Lift {
         final Pane from;
         final List<String> ids;
+        View firstView;    // where the finger was when the drag started, and whether it went away from there
+        float firstX, firstY;
+        boolean moved;
 
         Lift(Pane from, List<String> ids) {
             this.from = from;
@@ -499,13 +513,14 @@ public final class TransferApp extends ShellApp {
         }
     }
 
-    /** A long press on a row lifts it (and the others checked, if it is checked too). */
+    /** A long press on a row checks it (the check boxes show) and lifts what is checked, to drag to the other column. */
     private boolean lift(Pane p, String[] x, View row) {
         if (copying) return true;
         focused = p;
-        List<String> ids = new ArrayList<>();
-        if (p.checked.contains(x[0])) ids.addAll(p.checked);
-        else ids.add(x[0]);
+        boolean fresh = !p.selecting || !p.checked.contains(x[0]);
+        p.selecting = true;
+        p.checked.add(x[0]);
+        List<String> ids = new ArrayList<>(p.checked);
         String label = ids.size() == 1 ? x[3] : T.t("%s itens", String.valueOf(ids.size()));
         TextView shadowView = Ui.bold(Ui.text(c, label, 14, 0xFFFFFFFF));
         shadowView.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
@@ -523,6 +538,7 @@ public final class TransferApp extends ShellApp {
             public void onDrawShadow(Canvas g) { shadowView.draw(g); }
         };
         row.startDragAndDrop(ClipData.newPlainText("transferencia", label), shadow, new Lift(p, ids), 0);
+        if (fresh) row.post(() -> fill(p));  // the check boxes, once the drag has started from the row
         return true;
     }
 
@@ -533,7 +549,15 @@ public final class TransferApp extends ShellApp {
         boolean target = l.from != to && to.place != null;
         switch (e.getAction()) {
             case DragEvent.ACTION_DRAG_STARTED: return true;
+            case DragEvent.ACTION_DRAG_LOCATION:
+                if (l.firstView == null) {
+                    l.firstView = v;
+                    l.firstX = e.getX();
+                    l.firstY = e.getY();
+                } else if (l.firstView != v || Math.hypot(e.getX() - l.firstX, e.getY() - l.firstY) > Ui.dp(24)) l.moved = true;
+                return true;
             case DragEvent.ACTION_DRAG_ENTERED:
+                if (l.firstView != null && l.firstView != v) l.moved = true;
                 if (target) light(folder == null ? to.list : v, true);
                 return true;
             case DragEvent.ACTION_DRAG_EXITED:
@@ -541,8 +565,8 @@ public final class TransferApp extends ShellApp {
                 return true;
             case DragEvent.ACTION_DROP:
                 light(folder == null ? to.list : v, false);
-                if (!target) {
-                    if (l.from != to || folder == null) shell.toast(T.t("Solte na outra coluna, numa pasta aberta"));
+                if (!target) {  // let go where it was held: it only stays checked
+                    if (l.moved && (l.from != to || folder == null)) shell.toast(T.t("Solte na outra coluna, numa pasta aberta"));
                     return true;
                 }
                 copy(l.from, to, l.ids, folder);
@@ -562,17 +586,20 @@ public final class TransferApp extends ShellApp {
     private void toggle(Pane p, String id) {
         focused = p;
         if (!p.checked.remove(id)) p.checked.add(id);
+        if (p.checked.isEmpty()) p.selecting = false;  // nothing checked: out of choosing
         fill(p);
     }
 
     private void down(Pane p, String[] x) {
         p.way.add(new String[] {p.place.kind == USB ? x[0] : p.child(x[0]), x[3]});
         p.checked.clear();
+        p.selecting = false;
         list(p);
     }
 
     private void up(Pane p) {
         p.checked.clear();
+        p.selecting = false;
         if (p.way.size() > 1) {
             p.way.remove(p.way.size() - 1);
             list(p);
@@ -597,7 +624,11 @@ public final class TransferApp extends ShellApp {
             got.sort((a, b) -> a[1].equals(b[1]) ? a[3].compareToIgnoreCase(b[3]) : a[1].equals("d") ? -1 : 1);
             p.rows = got;
             if (p.wanted != null) {
-                for (String[] r : got) if (r[3].equals(p.wanted)) p.checked.add(r[0]);
+                for (String[] r : got)
+                    if (r[3].equals(p.wanted)) {
+                        p.checked.add(r[0]);
+                        p.selecting = true;
+                    }
                 p.wanted = null;
             }
             fill(p);
@@ -774,6 +805,7 @@ public final class TransferApp extends ShellApp {
         else {
             shell.toast(T.t("Copiado para %s", to.way.get(to.way.size() - 1)[1]));
             from.checked.clear();
+            from.selecting = false;
             fill(from);
         }
         list(to);

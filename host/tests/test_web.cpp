@@ -28,6 +28,7 @@
 #include <mutex>
 #include <random>
 #include <set>
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 #include <thread>
@@ -136,6 +137,83 @@ static void test_html() {
 }
 
 // ---------------- CSS and layout ----------------
+
+// position: absolute and fixed out of the flow, relative, translate, opacity 0, pictures with no address, and the
+// button of Google's login (inline-flex, two effects drawn over it and a span)
+static void test_layout_positioned() {
+    auto d = parse_html(
+        "<style>body{margin:0} .f{position:relative;height:56px;border:1px solid #777} .lab{position:absolute;bottom:17px;left:16px}"
+        ".lr{position:absolute;left:10px;right:30px;top:0;background:#eee} .st{position:absolute} .neg{position:absolute;z-index:-1;top:0;left:0;"
+        "width:50px;height:20px;background:#f00} .fx{position:fixed;right:0;bottom:0;width:60px} .up{position:absolute;top:60px;transform:translateY(-41px)}"
+        ".rel{position:relative;left:20px;top:5px} .gone{opacity:0;position:absolute} .box{opacity:0} "
+        ".btn{display:inline-flex;position:relative;height:40px;padding:0 24px;align-items:center;font-size:14px}"
+        ".rip{position:absolute;width:100%;height:100%;top:0;left:0}</style>"
+        "<div class=f><input id=i><div class=lab>Email or phone</div><div class=neg></div><div class=lr>Wide</div>"
+        "<div class=up>Up</div><div class=gone>Loading</div></div>"
+        "<p id=after>After</p><p>Start<span class=st>Static</span></p><p class=rel>Moved</p><div class=fx>Fixed</div>"
+        "<label><input type=checkbox class=box id=cb> Keep</label><img src=\"\"><img alt=\"Logo\"><p>Tail</p>"
+        "<button class=btn><div class=rip></div><div class=rip></div><span>Next</span></button>");
+    styled(*d);
+    LayoutConfig c;
+    c.width = 400;
+    c.height = 800;
+    Metrics m;
+    c.metrics = &m;
+    LayoutResult r = layout(*d, c);
+    auto text = [&](const std::string &t) -> const Op * {
+        for (auto &op : r.ops)
+            if (op.kind == Op::Text && op.text == t) return &op;
+        return nullptr;
+    };
+    auto index = [&](const Op *o) { return o ? (long)(o - r.ops.data()) : -1; };
+    const Op *lab = text("Email or phone"), *after = text("After"), *wide = text("Wide"), *st = text("Static"), *start = text("Start"),
+             *moved = text("Moved"), *fx = text("Fixed"), *up = text("Up"), *next = text("Next"), *logo = text("Logo");
+    CHECK(lab && lab->y > 1 && lab->y <= 58, "an absolute with bottom/left stays in the box of its positioned parent");
+    CHECK(lab && std::fabs(lab->x - 17) < 1.5f, "left counts from the padding box");
+    CHECK(after && after->y > 58 && after->y < 100, "and the next block does not go down for it");
+    CHECK(wide && std::fabs(wide->x - 11) < 1.5f, "left + right give the place");
+    bool wide_bg = false;
+    for (auto &op : r.ops)
+        if (op.kind == Op::Rect && op.color == 0xFFEEEEEE && std::fabs(op.w - (398 - 40)) < 1.5f) wide_bg = true;
+    CHECK(wide_bg, "and the width (400 - borders - 10 - 30)");
+    CHECK(st && start && std::fabs(st->y - start->y) < 1 && st->x >= start->x + start->w - 1, "no offsets: where it would have been");
+    const Op *neg = nullptr;
+    for (auto &op : r.ops)
+        if (op.kind == Op::Rect && op.color == 0xFFFF0000) neg = &op;
+    const Op *field = nullptr;
+    for (auto &op : r.ops)
+        if (op.kind == Op::Field && !field) field = &op;
+    CHECK(neg && field && index(neg) < index(field) && index(neg) < index(lab), "z-index below 0 is drawn first");
+    CHECK(fx && fx->x >= 340 - 1 && fx->y > 760 && fx->y <= 800, "fixed goes to the screen (right 0, bottom 0)");
+    CHECK(up && std::fabs(up->y - (1 + 60 - 41 + 14)) < 4, "translateY moves it up");
+    CHECK(moved && std::fabs(moved->x - 20) < 1, "relative moves the box");
+    CHECK(!text("Loading"), "opacity 0 out of the flow: not drawn");
+    Node *cb = nullptr;
+    walk(d->root, [&](Node *n) {
+        if (n->get("id") == "cb") cb = n;
+        return true;
+    });
+    const Hit *cbh = nullptr;
+    for (auto &h : r.hits)
+        if (h.node == cb) cbh = &h;
+    bool cb_drawn = false;
+    for (auto &op : r.ops)
+        if (cbh && op.kind == Op::Rect && op.w <= cbh->w + 1 && op.x >= cbh->x - 0.5f && op.x < cbh->x + cbh->w && op.y >= cbh->y - 0.5f && op.y < cbh->y + cbh->h)
+            cb_drawn = true;
+    CHECK(cbh && !cb_drawn, "an input of opacity 0 keeps its taps and draws nothing");
+    CHECK(logo && !text("Image"), "<img> with no address: its alt as text, nothing for the one without");
+    int boxes = 0;
+    for (auto &op : r.ops)
+        if (op.kind == Op::Rect && op.color == 0xFFEEF1F5) boxes++;
+    CHECK(boxes == 0, "and no empty picture frame");
+    CHECK(next && std::count_if(r.ops.begin(), r.ops.end(), [](const Op &o) { return o.kind == Op::Text && (o.text == "Nex" || o.text == "t"); }) == 0,
+          "Next on one line");
+    const Hit *bh = nullptr;
+    for (auto &h : r.hits)
+        if (h.node && h.node->is("button")) bh = &h;
+    CHECK(bh && std::fabs(bh->h - 40) < 0.5f && std::fabs(bh->w - (48 + 2 + next->w)) < 1, "the button: its text, padding and border, 40 high");
+    CHECK(next && bh && next->y - 14 * 0.5f > bh->y + 10 && next->y < bh->y + 35, "its text in the middle of it");
+}
 
 static void test_css_layout() {
     auto d = parse_html("<style>p{color:red} .x{color:#00ff00} #y{color:blue} p.x{font-weight:bold} .gone{display:none}"
@@ -853,6 +931,46 @@ static void test_js_full() {
     }
 }
 
+// the arguments objects given back after the call (those nothing else can hold) and the ones that leave it
+static void test_js_arguments() {
+    std::string o = run_js("", R"(
+        function n() { return arguments.length + ":" + arguments[0]; }
+        function sum() { let t = 0; for (let i = 0; i < arguments.length; i++) t += arguments[i]; return t; }
+        function fwd() { return sum.apply(null, arguments); }
+        function sl() { return Array.prototype.slice.call(arguments, 1).join(""); }
+        function keep() { return arguments; }
+        function arrow() { return () => arguments[0]; }
+        function inner() { return function () { return arguments.length; }; }
+        let calls = []; for (let i = 0; i < 1000; i++) calls.push(n(i, i));
+        const kept = keep("a", "b"), later = arrow("x")(), f = inner();
+        n(1, 2, 3); sum(9, 9); fwd(4, 5);
+        console.log(calls[999], sum(1, 2, 3), fwd(4, 5), sl("x", "y", "z"), typeof (function () { return typeof arguments; })());
+        console.log("kept", kept.length, kept[0], kept[1], later, f(1, 2, 3));
+    )");
+    const char *want[] = {"2:999 6 9 yz string", "kept 2 a b x 3"};
+    for (auto w : want) CHECK(has(o, w), (std::string("arguments: ") + w + "\n--- got:\n" + o).c_str());
+}
+
+// page.slow: called now and then during long scripts (the browser shows its bar and reads the taps); false stops
+static void test_js_slow() {
+    auto d = parse_html("");
+    js::Page pg;
+    pg.doc = d.get();
+    pg.url = "https://example.com/";
+    int called = 0;
+    pg.slow = [&] { return ++called < 3; };
+    js::Engine e(pg);
+    std::string err;
+    e.run("var x = 0; for (var i = 0; i < 20000000; i++) x += i;", "slow.js", &err);
+    CHECK(called == 3, "slow is called during a long loop");
+    CHECK(has(err, "stopped") && !has(err, "memory"), ("and false stops the script: " + err).c_str());
+    called = -1000;
+    js::Engine e2(pg);
+    err.clear();
+    e2.run("var y = 0; for (var i = 0; i < 2000000; i++) y += i;", "slow2.js", &err);
+    CHECK(err.empty() && called > -1000, ("true lets it go on: " + err + " " + std::to_string(called)).c_str());
+}
+
 static void test_js_generators() {
     std::string o = run_js("", R"(
         function* g() { yield 1; yield* [2, 3]; const x = yield; yield x === undefined ? 4 : 0; return 9; }
@@ -995,6 +1113,8 @@ static void test_js() {
     test_js_binary();
     stage = "js generators";
     test_js_generators();
+    test_js_arguments();
+    test_js_slow();
     stage = "js coroutines";
     test_js_coroutines();
     stage = "js restricted";
@@ -1341,6 +1461,7 @@ int main(int argc, char **argv) {
     test_html();
     stage = "css and layout";
     test_css_layout();
+    test_layout_positioned();
     stage = "images";
     if (argc > 1) test_images(argv[1]);
     if (argc > 2) test_webp(argv[2]);

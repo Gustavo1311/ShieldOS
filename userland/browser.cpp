@@ -797,7 +797,9 @@ public:
             if (n->is("style") || (n->is("link") && lower(n->get("rel")).find("stylesheet") != std::string::npos && lower(n->get("rel")).find("alternate") == std::string::npos))
                 styles.push_back(n);
             if (n->is("img") || (n->is("input") && lower(n->get("type")) == "image")) {
-                Url iu = parse_url(n->is("img") ? image_address(n) : n->get("src"), &base);
+                // no address (src="" or none): nothing to fetch, not the page itself again
+                std::string a = trim(n->is("img") ? image_address(n) : n->get("src"));
+                Url iu = a.empty() ? Url() : parse_url(a, &base);
                 if (iu.valid) {
                     p.image_src[n] = iu.str();
                     if (!p.u.host.empty() && should_block(iu.host, iu.site(), p)) p.blocked.push_back(u::tr("rastreador: ") + iu.str());
@@ -1085,7 +1087,10 @@ public:
     // loads the frames of the page (after its scripts ran): the <iframe> of http(s) addresses, not trackers, up to
     // 6; those removed or moved to another address go away. Frames of frames stay blocked, and with JavaScript com
     // restrição there are none (as before)
-    void sync_frames() {
+    // the frames load in the tick after the page is sent (the page shows first, "Carregando..." in their boxes)
+    bool frames_due = false;
+
+    void sync_frames(bool now = false) {
         if (frame_parent || !page.doc || !page.js || js_restricted) return;
         // only frames that show (in the layout, larger than 2x2: hidden ones are trackers and helpers like a
         // logout, heavy and never seen), and one of each address
@@ -1112,6 +1117,10 @@ public:
         }
         for (auto &kv : want) {
             if (page.frames.count(kv.first)) continue;
+            if (!now) {  // later, from tick()
+                frames_due = true;
+                continue;
+            }
             Node *n = kv.first;
             auto f = std::make_shared<Browser>(this, n);
             f->width = 300;
@@ -1175,6 +1184,13 @@ public:
             after_scripts();
             if (framed) others_wait(this, ms_since(t0));
         }
+        if (frames_due) {  // the page was sent with the frames still to load: now
+            frames_due = false;
+            size_t had = page.frames.size();
+            sync_frames(true);
+            if (page.frames.size() != had) changed = true;
+            soonest(0);
+        }
         bool moved = false;
         std::vector<std::shared_ptr<Browser>> fs;
         for (auto &kv : page.frames) fs.push_back(kv.second);
@@ -1188,7 +1204,7 @@ public:
     }
 
     bool has_timers() const {
-        if (page.js && !page.js->timers.empty()) return true;
+        if (frames_due || (page.js && !page.js->timers.empty())) return true;
         for (auto &kv : page.frames)
             if (kv.second->has_timers()) return true;
         return false;
@@ -1213,6 +1229,11 @@ public:
                 page.console.push_back(s);
         };
         jp.alert = [this](const std::string &s) { notice = s.substr(0, 300); };
+        jp.slow = [this] {  // a long script: the window shows it works (frames ask the tab), and may stop it
+            Browser &r = root();
+            if (r.progress) r.progress(u::tr("Carregando..."));
+            return !(r.cancelled && r.cancelled());
+        };
         // restricted: a page moves (or goes back) only right after a tap of the person
         jp.restricted = js_restricted;
         jp.navigate = [this](const std::string &s) {
@@ -1499,6 +1520,7 @@ public:
         std::vector<const Sheet *> sp;
         for (auto &s : page.sheets) sp.push_back(&s);
         walk(page.doc->root, [&](Node *n) {
+            if (page.scripts && n->is("noscript")) return false;  // as when the page came: its styles are not for this page
             if (n->is("style") && n->js_id && extra.size() < 20) extra.push_back(parse_css(n->text_content(), env));
             return true;
         });
@@ -1511,7 +1533,8 @@ public:
         // images added by scripts
         walk(page.doc->root, [&](Node *n) {
             if (n->is("img") && !page.image_src.count(n)) {
-                Url iu = parse_url(image_address(n), &page.u);
+                std::string a = trim(image_address(n));
+                Url iu = a.empty() ? Url() : parse_url(a, &page.u);
                 if (iu.valid) page.image_src[n] = iu.str();
             }
             return true;
@@ -1533,6 +1556,12 @@ public:
         c.frame = [this](Node *n) -> const LayoutResult * {
             auto it = page.frames.find(n);
             return it != page.frames.end() && it->second->page.doc ? &it->second->page.lay : nullptr;
+        };
+        c.frame_wait = u::tr("Carregando...");
+        c.frame_coming = [this](Node *n) {  // a frame sync_frames will load (the same test, without the layout)
+            if (frame_parent || !page.js || js_restricted || page.frames.count(n) || !n->has("src")) return false;
+            Url u = parse_url(trim(n->get("src")), &page.u);
+            return u.valid && u.http() && !should_block(u.host, u.site(), page);
         };
         page.lay = layout(*page.doc, c);
         // a frame drawn wider or narrower than its page was laid out for: laid out again to its box
@@ -2037,7 +2066,7 @@ public:
     // navigation asked by scripts, and the document they changed
     void after_scripts() {
         if (!page.js) return;
-        page.js->collect();
+        page.js->collect_if_grown();
         run_added_scripts();
         save_local();
         if (!pending_nav.empty()) {
@@ -2344,6 +2373,9 @@ struct Window {
     Node *editing = nullptr;
     std::string edit_value, sc_name, sc_url;
     std::set<int> acked;  // images the window already has
+    // the login of Email: since when its page is on the way (a site that shows nothing for a minute gets a notice)
+    std::string login_url;
+    long login_since = 0;
     std::vector<std::vector<std::string>> listed;  // the favorites or history on the screen, in order
     std::vector<std::string> down_files;           // the files of Download on the screen, in order
     std::vector<std::string> down_torrents;        // the torrents of Download on the screen, in order (their ids)
@@ -2945,7 +2977,7 @@ struct Window {
         return n;
     }
 
-    std::string frame(const std::string &loading = "") {
+    std::string frame(const std::string &loading = "", bool keep_page = false) {
         std::string o;
         auto add = [&](const std::string &x) {
             o += x;
@@ -3059,7 +3091,23 @@ struct Window {
             el("end", -1, "", "");
         }
 
-        if (!loading.empty()) return o;
+        if (login) {
+            if (b.page.url != login_url) login_url = b.page.url, login_since = sys_uptime();
+            bool shown = false;
+            for (auto &op : b.page.lay.ops)
+                if (op.kind == Op::Text || op.kind == Op::Field) {
+                    shown = true;
+                    break;
+                }
+            // a minute and nothing to read: never an empty, silent window
+            if (!shown && login_since && sys_uptime() - login_since > 60000) {
+                el("title", -1, u::tr("A página está demorando para carregar"), "");
+                el("text", -1, u::tr("O site ainda não mostrou nada. Você pode esperar mais ou tentar de novo."), "");
+                el("button", ID_RELOAD, u::tr("Tentar de novo"), "");
+                return o;
+            }
+        }
+        if (!loading.empty() && !keep_page) return o;  // keep_page: the page stays under the thin bar
         if (ask_shortcut) {  // over the home page
             el("form", ID_SC_FORM, std::string(u::tr("Novo atalho")) + "\t" + u::tr("Salvar"), std::string(u::tr("Nome")) + "\x1f" + sc_name + "\t" + u::tr("Link") + "\x1f" + sc_url);
             ask_shortcut = false;
@@ -4021,6 +4069,49 @@ struct Window {
         }
     }
 
+    // the work of the page itself (timers, frames, answers of fetch): the page stays on the screen. Only if it takes
+    // long (a frame that loads, a big script) a thin bar shows over it; touches wait for it, Fechar of the login stops it
+    void background(const std::function<void()> &work) {
+        std::string was = b.page.url;
+        long start = sys_uptime(), last = -1000;
+        b.progress = [&](const std::string &) {
+            long now = sys_uptime();
+            if (now - start < 700 || now - last < 300 || editing) return;  // a field open: its screen stays
+            last = now;
+            count_blocked();
+            appwin::post(win, frame(u::tr("Carregando..."), true));
+        };
+        b.cancelled = [&] { return poll_quiet(); };
+        work();
+        b.progress = nullptr;
+        b.cancelled = nullptr;
+        if (b.page.url != was) {  // a script went to another page
+            finding = false;
+            address = b.page.url.compare(0, 6, "about:") == 0 ? "" : b.page.url;
+            acked.clear();
+        }
+        if (sys_uptime() - start >= 700) b.changed = true;  // the bar goes away
+    }
+
+    // while the page works by itself: what the person does waits in the stash, only the closing of the window stops it
+    bool poll_quiet() {
+        std::string e;
+        int got;
+        while ((got = appwin::next(win, 0, e)) > 0) {
+            auto f = u::split(e, '\0', false);
+            f.resize(4);
+            std::string id = f[2].substr(f[2].find(':') + 1);
+            if (f[1] == "tap" && id == std::to_string(ID_LOGIN_CLOSE)) {
+                ack = atoi(f[0].c_str());
+                stop_asked = true;
+                close_login();
+            } else if (f[1] == "metrics") b.metrics.load(f[3]);
+            else if (f[1] == "got") note_got(f[3]);
+            else stash.push_back(e);
+        }
+        return stop_asked || got < 0;
+    }
+
     void navigate(const std::string &typed) {
         if (trim(typed).empty()) return;
         if (u::starts_with(lower(trim(typed)), "magnet:")) {
@@ -4545,7 +4636,8 @@ struct Window {
             if (b.has_timers()) {
                 b.changed = false;
                 long next = -1;
-                busy([&] { next = b.tick(); });
+                stop_asked = false;
+                background([&] { next = b.tick(); });
                 if (next >= 0) wait = std::max(10L, std::min(wait, next));
                 if (b.changed && screen.empty()) post();
             }
@@ -4837,6 +4929,7 @@ struct Window {
                     editing = nullptr, fav_editing = false;
                 } else if (id == ID_RELOAD) {
                     screen.clear();
+                    login_since = sys_uptime();  // Tentar de novo: another minute
                     busy([&] { b.reload(); });
                 } else if (id == ID_IMAGES) {
                     screen.clear();

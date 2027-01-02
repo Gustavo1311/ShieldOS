@@ -443,6 +443,21 @@ public final class FilesApp extends ShellApp {
             }));
         }
         if (mode == CHOOSE && selecting) col.addView(chooseTop());
+        if (mode == 0 && picked.isEmpty() && !clip.isEmpty()) {  // copied or cut: a round button at the bottom right pastes here
+            FrameLayout over = new FrameLayout(c);
+            over.addView(content, new FrameLayout.LayoutParams(-1, -1));
+            ImageView fab = Ui.icon(c, R.drawable.ic_paste, 0xFFFFFFFF, 56);
+            fab.setPadding(Theme.dp(16), Theme.dp(16), Theme.dp(16), Theme.dp(16));
+            fab.setBackground(Ui.press(Ui.round(Theme.accent, 28), 28, 0xFFFFFFFF));
+            fab.setElevation(Theme.dp(8));
+            fab.setContentDescription(T.t("Colar aqui"));
+            fab.setTooltipText(T.t("Colar aqui"));
+            fab.setOnClickListener(v -> paste(new ArrayList<>(clip), dir));
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(Theme.dp(56), Theme.dp(56), Gravity.BOTTOM | Gravity.END);
+            fp.setMargins(0, 0, Theme.dp(20), Theme.dp(20));
+            over.addView(fab, fp);
+            content = over;
+        }
         col.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         if (mode == PICK) col.addView(chooseBar());
         else if (mode == CHOOSE) col.addView(chosenBar());
@@ -478,7 +493,7 @@ public final class FilesApp extends ShellApp {
         return t;
     }
 
-    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Tirar tudo, or Remover tudo while choosing for a backup). */
+    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Desmarcar tudo, or Remover tudo while choosing for a backup). */
     private View selectTop(String count, boolean every, Runnable cancel, java.util.function.Consumer<Boolean> all) {
         LinearLayout b = new LinearLayout(c);
         b.setGravity(Gravity.CENTER_VERTICAL);
@@ -489,7 +504,7 @@ public final class FilesApp extends ShellApp {
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         b.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
-        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Tirar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
+        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Desmarcar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
         return b;
     }
 
@@ -726,8 +741,7 @@ public final class FilesApp extends ShellApp {
     }
 
     private View pasteBar() {
-        LinearLayout b = bar(T.t("%s para colar", clip.size()));
-        b.addView(Ui.button(c, T.t("Colar aqui"), Ui.SUGGESTED, v -> paste(new ArrayList<>(clip), dir)));
+        LinearLayout b = bar(T.t("%s para colar", clip.size()));  // the button that pastes floats over the list
         b.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Cancelar"), Theme.fg(), v -> {
             clip.clear();
             fill();
@@ -746,7 +760,7 @@ public final class FilesApp extends ShellApp {
     /** One item at a time, always with a free name: nothing is overwritten. */
     private void paste(List<String> items, String to) {
         if (items.isEmpty()) {
-            if (cut) clip.clear();
+            clip.clear();  // pasted: the round Colar aqui goes away (copied or cut)
             go(dir);
             return;
         }

@@ -418,7 +418,7 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
             Value v = E.get(Value(arr), E.to_string(a.empty() ? Value(0) : a[0]));
             return v.undef() ? Value::null() : v;
         }, 1);
-        item->keep.push_back(Value(arr));
+        item->x().keep.push_back(Value(arr));
         E.define(arr, "item", Value(item));
         Obj *named = E.make_function("getNamedItem", [arr](Engine &E, Value, std::vector<Value> &a) {
             std::string want = a.empty() ? "" : E.to_string(a[0]);
@@ -430,7 +430,7 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
             }
             return Value::null();
         }, 1);
-        named->keep.push_back(Value(arr));
+        named->x().keep.push_back(Value(arr));
         E.define(arr, "getNamedItem", Value(named));
         out = Value(arr);
         return true;
@@ -1829,7 +1829,7 @@ void Engine::setup_dom() {
             Value v = E2.get(Value(r), E2.to_string(arg(x, 0)));
             return v.undef() ? Value("") : v;
         }, 1);
-        gpv->keep.push_back(Value(r));
+        gpv->x().keep.push_back(Value(r));
         E.define(r, "getPropertyValue", Value(gpv));
         return Value(r);
     });
@@ -2092,7 +2092,7 @@ void Engine::setup_dom() {
             o->props["__body"] = Value(body.nullish() ? std::string() : body.obj() && !E.get(body, "__data").undef() ? E.to_string(E.get(body, "__data")) : E.to_string(body));
             return Value(o);
         }, 0);
-        ResponseC->keep.push_back(Value(response_proto));
+        ResponseC->x().keep.push_back(Value(response_proto));
         define(ResponseC, "prototype", Value(response_proto));
         define(response_proto, "constructor", Value(ResponseC));
         define(global, "Response", Value(ResponseC));
@@ -2265,7 +2265,7 @@ void Engine::setup_dom() {
             E.define(x, "timeout", Value(0));
             return Value(x);
         }, 0);
-        XhrC->keep.push_back(Value(xhr_proto));
+        XhrC->x().keep.push_back(Value(xhr_proto));
         define(XhrC, "prototype", Value(xhr_proto));
         define(xhr_proto, "constructor", Value(XhrC));
         for (auto &kv : std::vector<std::pair<const char *, int>>{{"UNSENT", 0}, {"OPENED", 1}, {"HEADERS_RECEIVED", 2}, {"LOADING", 3}, {"DONE", 4}}) {

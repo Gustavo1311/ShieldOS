@@ -84,6 +84,12 @@ int main() {
         return r;
     };
     check(b.load("https://top.example/"), "the page loads");
+    // the page shows first: its frames load at the next tick, "Carregando..." in their box meanwhile
+    check(b.page.frames.empty() && b.has_timers(), "the frame waits for the next tick");
+    bool top_drawn = false, waiting = false;
+    for (auto &o : b.page.lay.ops)
+        if (o.kind == Op::Text) top_drawn |= o.text.find("Top page") != std::string::npos, waiting |= o.text.find("Carregando") != std::string::npos;
+    check(top_drawn && waiting, "the top page is drawn, the box of the frame says it is loading");
     for (int i = 0; i < 5; i++) b.tick();
     b.relayout();
 
@@ -122,6 +128,37 @@ int main() {
     check(&f.jar() == &b.jar(), "the frame keeps its cookies in the jar of the tab");
     std::string cookies = b.jar().header(f.page.first_party, f.page.u);
     check(cookies.find("w=1") != std::string::npos && cookies.find("tapped=1") != std::string::npos, "the cookies of the frame: " + cookies);
+
+    // a long script: page.slow reaches the progress of the tab now and then (the window shows its bar and reads the
+    // X), and a page that works by itself (a timer that fetches) keeps its drawing between the ticks
+    Browser w;
+    w.direct = true;
+    w.all_js = true;
+    w.width = 400;
+    w.transport = [&](const Url &u, bool, const std::string &, const std::string &, const std::string &) {
+        Response r;
+        r.url = u;
+        r.status = 200;
+        r.headers.emplace("content-type", u.path == "/data" ? "application/json" : "text/html");
+        r.body = u.path == "/data" ? "{}" : R"(<!doctype html><body><p>Busy page</p><script>
+var x = 0; for (var i = 0; i < 3000000; i++) x += i;
+var n = 0; setInterval(function () { fetch('/data').then(function () { n++; }); }, 100);
+</script></body>)";
+        return r;
+    };
+    int progress = 0;
+    w.progress = [&](const std::string &) { progress++; };
+    check(w.load("https://busy.example/"), "the busy page loads");
+    check(progress >= 2, "a long script tells its progress: " + std::to_string(progress));
+    w.progress = nullptr;
+    bool still = true;
+    for (int i = 0; i < 6; i++) {
+        w.tick();
+        bool drawn = false;
+        for (auto &o : w.page.lay.ops) drawn |= o.kind == Op::Text && o.text.find("Busy page") != std::string::npos;
+        still &= drawn;
+    }
+    check(still, "the page stays drawn while its timers fetch");
 
     fprintf(stderr, "web frames: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

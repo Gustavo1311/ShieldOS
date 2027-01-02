@@ -429,7 +429,43 @@ public:
 
     // ---------- facts about the code ----------
 
-    enum { LEXICAL = 1, ARGUMENTS = 2 };
+    enum { LEXICAL = 1, ARGUMENTS = 2, ARGS_STAY = 4 };
+
+    // whether the arguments object of a function never leaves its call: every "arguments" in it is read as
+    // arguments.length, arguments[i], typeof arguments, ...arguments, f.apply(x, arguments) or
+    // Array.prototype.slice.call(arguments), and nothing can reach it by name (eval, with, an arrow function that
+    // reads it). Then the object is used again after the call.
+    static bool args_stay(const Ast *n, const Ast *parent, size_t at) {
+        if (n->type == Ast::Ident) {
+            if (n->s == "eval") return false;
+            if (n->s != "arguments") return true;
+            if (!parent) return false;
+            switch (parent->type) {
+            case Ast::Member: return at == 0;
+            case Ast::Index: return at == 0;
+            case Ast::Spread: return true;
+            case Ast::Unary: return parent->s == "typeof";
+            case Ast::Call: {
+                const Ast *c = parent->k[0].get();
+                if (c->type != Ast::Member) return false;
+                if (c->s == "apply") return at == 2;
+                if (c->s == "call" && at == 1 && c->k[0]->type == Ast::Member && c->k[0]->s == "slice") {
+                    const Ast *o = c->k[0]->k[0].get();
+                    return (o->type == Ast::Array && o->k.empty()) ||
+                           (o->type == Ast::Member && o->s == "prototype" && o->k[0]->type == Ast::Ident && o->k[0]->s == "Array");
+                }
+                return false;
+            }
+            default: return false;
+            }
+        }
+        if (n->type == Ast::With) return false;
+        if (n->type == Ast::Func || n->type == Ast::FuncDecl || n->type == Ast::Class || n->type == Ast::ClassDecl) return true;
+        if (n->type == Ast::Arrow && uses_arguments(n)) return false;
+        for (size_t i = 0; i < n->k.size(); i++)
+            if (n->k[i] && !args_stay(n->k[i].get(), n, i)) return false;
+        return true;
+    }
 
     static bool uses_arguments(const Ast *n) {
         if (n->type == Ast::Ident && n->s == "arguments") return true;
@@ -446,6 +482,12 @@ public:
         if (n->type == Ast::Func || n->type == Ast::FuncDecl || n->type == Ast::Arrow) {
             for (auto &c : n->k)
                 if (c && uses_arguments(c.get())) v |= ARGUMENTS;
+            if ((v & ARGUMENTS) && n->type != Ast::Arrow && !n->async_fn && !n->generator) {
+                bool stay = true;
+                for (size_t i = 0; i < n->k.size() && stay; i++)
+                    if (n->k[i] && !args_stay(n->k[i].get(), n, i)) stay = false;
+                if (stay) v |= ARGS_STAY;
+            }
         } else {
             for (auto &c : n->k)
                 if (c && ((c->type == Ast::Var && c->kind != 0) || c->type == Ast::ClassDecl || c->type == Ast::FuncDecl)) v |= LEXICAL;
@@ -488,8 +530,8 @@ public:
         o->arrow = f->type == Ast::Arrow;
         o->name = f->s;
         if (o->arrow) {
-            o->bound_this = this_of(env);
-            o->has_bound = false;
+            o->x().bound_this = this_of(env);
+            o->x().has_bound = false;
         } else {
             Obj *proto = E.make();
             E.define(proto, "constructor", Value(o));
@@ -557,7 +599,7 @@ public:
             g->props["__gi"] = Value((double)(i + 1));
             return iter_result(E, arr->arr[i], false);
         }
-        Coro *c = g->coro;
+        Coro *c = g->xr().coro;
         if (!c) {
             if (mode != 0) {  // never started: it just ends
                 g->props["__gdone"] = Value(true);
@@ -587,7 +629,7 @@ public:
                 g->props["__gi"] = Value(0.0);
                 return gen_resume(E, self, 0, v);
             }
-            g->coro = c;
+            g->x().coro = c;
             c->fn = g->props["__gfn"];
             c->self = g->props["__gself"];
             if (g->props["__gargs"].obj()) c->args = g->props["__gargs"].o->arr;
@@ -600,7 +642,7 @@ public:
         if (c->state != Coro::Finished) return iter_result(E, c->out, false);
         std::exception_ptr ex = c->exc;
         Value r = c->ret;
-        g->coro = nullptr;
+        g->x().coro = nullptr;
         g->props["__gdone"] = Value(true);
         CoroRun::free(E, c);
         if (ex) std::rethrow_exception(ex);
@@ -833,6 +875,24 @@ public:
         }
         now_gen = false;
         Scopes scopes(E);
+        // the arguments object of a call that keeps it to itself: given back when the call ends
+        struct SpareArgs {
+            Engine &E;
+            Env *env = nullptr;
+            Obj *o = nullptr;
+            ~SpareArgs() {
+                if (!o) return;
+                env->vars.erase("arguments");
+                o->arr.clear();
+                o->props.clear();
+                o->order.clear();
+                o->hidden.reset();
+                o->ex.reset();
+                o->frozen = false;
+                o->proto = E.object_proto;
+                if (E.spare_args.size() < 64) E.spare_args.push_back(o);
+            }
+        } spare{E};
         Env *env = E.new_env(fo->scope);
         env->function_scope = true;
         env->func = fo;
@@ -845,15 +905,24 @@ public:
             env->has_this = true;
             // not strict: a call without an object (f(), f.call(null)) gets window, as in the browsers
             env->this_val = !f->strict && (self.t == Value::Undef || self.t == Value::Null) ? Value(E.global) : self;
-            if (info_of(f) & ARGUMENTS) {
-                Obj *argo = E.make(Kind::Arguments, E.object_proto);
+            uint8_t fi = info_of(f);
+            if (fi & ARGUMENTS) {
+                Obj *argo;
+                if ((fi & ARGS_STAY) && !E.spare_args.empty()) {
+                    argo = E.spare_args.back();
+                    E.spare_args.pop_back();
+                } else argo = E.make(Kind::Arguments, E.object_proto);
                 argo->arr = args;
                 env->vars["arguments"] = Value(argo);
+                if (fi & ARGS_STAY) {
+                    spare.env = env;
+                    spare.o = argo;
+                }
             }
         }
         // a named function expression sees itself by its name; a name only given by "o = function () {}" does not
         // (it would hide the outer o: webpack's "o = Object.defineProperty; ... = function (e, t) { o(...) }")
-        if (!f->s.empty() && f->type == Ast::Func && !fo->home) env->vars.emplace(f->s, Value(fo));
+        if (!f->s.empty() && f->type == Ast::Func && !fo->xr().home) env->vars.emplace(f->s, Value(fo));
         // parameters
         const Ast *ps = f->k[0].get();
         size_t i = 0;
@@ -1015,7 +1084,7 @@ public:
                         for (auto &k : E.keys(o)) {
                             if (builtin) {
                                 auto it = o->props.find(k);
-                                if (it != o->props.end() && it->second.obj() && (it->second.o->native || it->second.o->prelude || it->second.o->kind == Kind::Accessor)) continue;
+                                if (it != o->props.end() && it->second.obj() && (it->second.o->xr().native || it->second.o->prelude || it->second.o->kind == Kind::Accessor)) continue;
                             }
                             if (std::find(seen.begin(), seen.end(), k) == seen.end()) {
                                 seen.push_back(k);
@@ -1158,7 +1227,7 @@ public:
         cls->fn = ctor;
         cls->scope = cenv;
         capture(cenv);
-        cls->fields = n;
+        cls->x().fields = n;
         Obj *proto = E.make(Kind::Plain, derived ? (parent.obj() ? E.get(parent, "prototype").o : nullptr) : E.object_proto);
         if (derived && parent.obj()) cls->target = parent.o;
         E.define(proto, "constructor", Value(cls));
@@ -1172,7 +1241,7 @@ public:
             if (m->kind == 20) {  // static block
                 Obj *f = make_closure(m->k[1].get(), cenv);
                 std::vector<Value> none;
-                f->home = cls;
+                f->x().home = cls;
                 call_closure(f, Value(cls), none, Value());
                 continue;
             }
@@ -1191,7 +1260,7 @@ public:
             std::string key = m->flag ? E.to_string(eval(m->k[0].get(), cenv)) : m->k[0]->s;
             Obj *target = is_static ? cls : proto;
             Obj *f = make_closure(m->k[1].get(), cenv);
-            f->home = target;
+            f->x().home = target;
             f->name = key;
             if (kind == 2 || kind == 3) accessor(target, key, f, kind == 2);
             else E.define(target, key, Value(f));
@@ -1207,12 +1276,12 @@ public:
             acc = E.make(Kind::Accessor, nullptr);
             E.define(target, key, Value(acc));
         }
-        (getter ? acc->getter : acc->setter) = f;
+        (getter ? acc->x().getter : acc->x().setter) = f;
     }
 
     // runs the field initializers of a class on a new instance
     void init_fields(Obj *cls, const Value &self) {
-        const Ast *n = cls->fields;
+        const Ast *n = cls->xr().fields;
         if (!n) return;
         for (size_t i = 1; i < n->k.size(); i++) {
             const Ast *m = n->k[i].get();
@@ -1303,7 +1372,7 @@ public:
 
     Obj *super_home(Env *env) {
         for (Env *e = env; e; e = e->parent)
-            if (e->func && !e->func->arrow) return e->func->home ? e->func->home : (e->func->is_class ? e->func : nullptr);
+            if (e->func && !e->func->arrow) return e->func->xr().home ? e->func->xr().home : (e->func->is_class ? e->func : nullptr);
         return nullptr;
     }
 
@@ -1321,7 +1390,7 @@ public:
             auto it = o->props.find(key);
             if (it != o->props.end()) {
                 if (it->second.obj() && it->second.o->kind == Kind::Accessor)
-                    return it->second.o->getter ? E.call(Value(it->second.o->getter), this_of(env), {}) : Value();
+                    return it->second.o->xr().getter ? E.call(Value(it->second.o->xr().getter), this_of(env), {}) : Value();
                 return it->second;
             }
         }
@@ -1401,13 +1470,13 @@ public:
                     std::string key = c->flag ? E.to_string(eval(c->k[0].get(), env)) : c->k[0]->s;
                     if (c->kind == 2 || c->kind == 3) {
                         Obj *f = make_closure(c->k[1].get(), env);
-                        f->home = o;
+                        f->x().home = o;
                         accessor(o, key, f, c->kind == 2);
                         continue;
                     }
                     Value v = eval(c->k[1].get(), env);
                     if (v.obj() && v.o->kind == Kind::Function) {
-                        if (c->kind == 4) v.o->home = o;
+                        if (c->kind == 4) v.o->x().home = o;
                         if (v.o->name.empty() && !v.o->is_class) v.o->name = key;
                     }
                     if (key == "__proto__" && !c->flag) {
@@ -1658,7 +1727,7 @@ public:
             if (E.callable(has)) return Value(E.truthy(E.call(has, b, {a})));
             if (!a.obj()) return Value(false);
             Value proto = E.get(b, "prototype");
-            if (b.o->target && !proto.obj() && b.o->has_bound) proto = E.get(Value(b.o->target), "prototype");
+            if (b.o->target && !proto.obj() && b.o->xr().has_bound) proto = E.get(Value(b.o->target), "prototype");
             for (Obj *o = a.o->proto; o; o = o->proto)
                 if (proto.obj() && o == proto.o) return Value(true);
             return Value(false);
@@ -2734,6 +2803,10 @@ static thread_local std::vector<std::string> names;  // js_report: the functions
 
 void Engine::step(long n) {
     steps += n;
+    if (steps - slow_at >= 2000000 && page.slow) {  // the browser shows it is working, and may stop it
+        slow_at = steps;
+        if (!page.slow()) throw Abort{"stopped"};
+    }
     if (steps > limits.steps) {
         std::string last;
         if (trace_caught > 0)
@@ -2766,6 +2839,7 @@ void Engine::account(size_t bytes) {
 
 void Engine::reset_counters() {
     steps = 0;
+    slow_at = 0;
 }
 
 Obj *Engine::make(Kind k, Obj *proto) {
@@ -2794,7 +2868,7 @@ Obj *Engine::make_array(const std::vector<Value> &items) {
 
 Obj *Engine::make_function(const std::string &name, Native f, int length) {
     Obj *o = make(Kind::Function, function_proto);
-    o->native = std::move(f);
+    o->x().native = std::move(f);
     o->name = name;
     o->num = length;
     return o;
@@ -2973,6 +3047,10 @@ Value Engine::get(const Value &v, const std::string &key) {
         if (key == "length") {
             size_t n = 0;
             for (size_t i = 0; i < s.size();) {
+                if ((unsigned char)s[i] < 0x80) {  // ASCII right here: most text, and loops ask this every time
+                    i++, n++;
+                    continue;
+                }
                 uint32_t cp = next_utf8(s, i);
                 n += cp >= 0x10000 ? 2 : 1;
             }
@@ -2983,7 +3061,8 @@ Value Engine::get(const Value &v, const std::string &key) {
             size_t i = 0, n = 0;
             while (i < s.size()) {
                 size_t a = i;
-                next_utf8(s, i);
+                if ((unsigned char)s[i] < 0x80) i++;
+                else next_utf8(s, i);
                 if (n++ == idx) return Value(s.substr(a, i - a));
             }
             return Value();
@@ -3023,7 +3102,7 @@ Value Engine::get(const Value &v, const std::string &key) {
         auto it = p->props.find(key);
         if (it != p->props.end()) {
             if (it->second.obj() && it->second.o->kind == Kind::Accessor) {
-                Obj *g = it->second.o->getter;
+                Obj *g = it->second.o->xr().getter;
                 return g ? call(Value(g), v, {}) : Value();
             }
             return it->second;
@@ -3082,7 +3161,7 @@ void Engine::set(const Value &v, const std::string &key, const Value &val) {
         auto it = p->props.find(key);
         if (it != p->props.end()) {
             if (it->second.obj() && it->second.o->kind == Kind::Accessor) {
-                Obj *s = it->second.o->setter;
+                Obj *s = it->second.o->xr().setter;
                 if (s) call(Value(s), v, {val});
                 return;
             }
@@ -3192,7 +3271,7 @@ std::vector<std::string> Engine::keys(Obj *o, bool only_enumerable) {
         std::vector<std::string> out;
         for (auto &key : k) {
             auto it = o->props.find(key);
-            if (it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Function && it->second.o->home == o && it->second.o->fn &&
+            if (it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Function && it->second.o->xr().home == o && it->second.o->fn &&
                 it->second.o->fn->type == Ast::Func && o->props.count("constructor"))
                 continue;
             if (key == "constructor" && it != o->props.end() && it->second.obj() && it->second.o->kind == Kind::Function && it->second.o->props.count("prototype") &&
@@ -3227,21 +3306,21 @@ Value Engine::call(const Value &fn, const Value &self, std::vector<Value> args) 
         ~D() { depth--; }
     } d;
     step(4);
-    if (f->target && f->has_bound) {  // bound function
-        std::vector<Value> all = f->bound_args;
+    if (f->target && f->xr().has_bound) {  // bound function
+        std::vector<Value> all = f->xr().bound_args;
         all.insert(all.end(), args.begin(), args.end());
-        return call(Value(f->target), f->bound_this, all);
+        return call(Value(f->target), f->xr().bound_this, all);
     }
     if (f->handler) {  // Proxy of a function
         Value trap = get(Value(f->handler), "apply");
         if (callable(trap)) return call(trap, Value(f->handler), {Value(f->target), self, Value(make_array(args))});
         return call(Value(f->target), self, args);
     }
-    if (f->native) return f->native(*this, self, args);
+    if (f->xr().native) return f->xr().native(*this, self, args);
     if (f->is_class) throw_error("TypeError", "class constructor " + f->name + " cannot be invoked without 'new'");
     if (!f->fn) return Value();
     Interp in(*this);
-    return in.call_closure(f, f->arrow ? f->bound_this : self, args, Value());
+    return in.call_closure(f, f->arrow ? f->xr().bound_this : self, args, Value());
 }
 
 std::vector<Value> Engine::iterate(const Value &v) {
@@ -3253,7 +3332,7 @@ Value Engine::construct(const Value &fn, std::vector<Value> args, const Value &n
     if (!callable(fn)) throw_error("TypeError", to_string(fn) + " is not a constructor");
     Obj *f = fn.o;
     if (f->arrow) throw_error("TypeError", "arrow functions are not constructors");
-    if (f->target && f->has_bound) return construct(Value(f->target), args, new_target);
+    if (f->target && f->xr().has_bound) return construct(Value(f->target), args, new_target);
     if (f->handler) {  // Proxy of a constructor
         Value trap = get(Value(f->handler), "construct");
         Value nt = new_target.obj() ? new_target : fn;
@@ -3266,11 +3345,11 @@ Value Engine::construct(const Value &fn, std::vector<Value> args, const Value &n
     }
     Interp in(*this);
     if (f->is_class) return in.construct_class(f, args, new_target.obj() ? new_target : fn);
-    if (f->native) {
+    if (f->xr().native) {
         // natives check new.target through "self" being undefined; they build their own object
         Obj *proto_holder = new_target.obj() ? new_target.o : f;
         Value proto = get(Value(proto_holder), "prototype");
-        Value r = f->native(*this, Value(), args);
+        Value r = f->xr().native(*this, Value(), args);
         if (r.obj() && proto.obj() && new_target.obj() && new_target.o != f) r.o->proto = proto.o;
         return r;
     }
@@ -3493,16 +3572,19 @@ void Engine::mark(Obj *o) {
             if (kv.second.obj()) todo.push_back(kv.second.o);
         for (auto &v : x->arr)
             if (v.obj()) todo.push_back(v.o);
-        if (x->bound_this.obj()) todo.push_back(x->bound_this.o);
-        for (auto &v : x->bound_args)
-            if (v.obj()) todo.push_back(v.o);
-        for (auto &v : x->keep)
-            if (v.obj()) todo.push_back(v.o);
+        if (x->ex) {
+            const ObjExtra &e = *x->ex;
+            if (e.bound_this.obj()) todo.push_back(e.bound_this.o);
+            for (auto &v : e.bound_args)
+                if (v.obj()) todo.push_back(v.o);
+            for (auto &v : e.keep)
+                if (v.obj()) todo.push_back(v.o);
+            if (e.home) todo.push_back(e.home);
+            if (e.getter) todo.push_back(e.getter);
+            if (e.setter) todo.push_back(e.setter);
+        }
         if (x->target) todo.push_back(x->target);
         if (x->handler) todo.push_back(x->handler);
-        if (x->home) todo.push_back(x->home);
-        if (x->getter) todo.push_back(x->getter);
-        if (x->setter) todo.push_back(x->setter);
         if (x->scope) envs_todo.push_back(x->scope);
     }
 }
@@ -3516,6 +3598,7 @@ void Engine::mark(Env *e) {
 
 void Engine::collect() {
     if (running) return;  // only between scripts, never from inside a coroutine
+    spare_args.clear();  // not held by anything: swept with the rest
     for (Obj *o : objs) o->marked = false;
     for (Env *e : envs) e->marked = false;
     for (Coro *c : coros)
@@ -3576,6 +3659,14 @@ void Engine::collect() {
     size_t coro_envs = 0;
     for (Coro *c : coros) coro_envs += c->envs.size();
     memory = objs.size() * 160 + (envs.size() + coro_envs) * 96 + coros.size() * 4096;
+    live_after = objs.size() + envs.size();
+}
+
+void Engine::collect_if_grown() {
+    // marking costs as much as everything alive: after every timer of a big app it was most of the time of the page
+    size_t now = objs.size() + envs.size();
+    if (now < live_after + std::max<size_t>(20000, live_after / 2) && memory < limits.memory / 2) return;
+    collect();
 }
 
 }  // namespace js

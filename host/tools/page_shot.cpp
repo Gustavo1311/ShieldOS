@@ -267,6 +267,29 @@ int shot(const std::string &address, const std::string &png, int width) {
         }
     }
     printf("desenho: %d textos, %d imagens (%d sem a imagem), %d campos\n", texts, images, missing, fields);
+    // texts drawn over other texts (a label under its field's text, two lines on the same place): a layout error
+    {
+        std::vector<const Op *> ts;
+        for (const Op &o : lay.ops)
+            if (o.kind == Op::Text && o.w > 1 && !trim(o.text).empty()) ts.push_back(&o);
+        int over = 0;
+        for (size_t i = 0; i < ts.size() && i < 3000; i++)
+            for (size_t j = i + 1; j < ts.size() && j < 3000; j++) {
+                const Op &a = *ts[i], &c = *ts[j];
+                float ox = std::min(a.x + a.w, c.x + c.w) - std::max(a.x, c.x);
+                float oy = std::min(a.y, c.y) - std::max(a.y - a.size * 0.7f, c.y - c.size * 0.7f);
+                if (ox > 2 && oy > std::min(a.size, c.size) * 0.3f) {
+                    over++;
+                    if (getenv("DUMP_OPS")) printf("  sobre: \"%s\" e \"%s\"\n", a.text.substr(0, 40).c_str(), c.text.substr(0, 40).c_str());
+                }
+            }
+        printf("textos sobrepostos: %d\n", over);
+    }
+    if (getenv("DUMP_OPS"))  // DUMP_OPS=1: what is drawn, where
+        for (const Op &o : lay.ops) {
+            const char *k = o.kind == Op::Rect ? "R" : o.kind == Op::Text ? "T" : o.kind == Op::Image ? "I" : "F";
+            printf("  %s %.0f,%.0f %.0fx%.0f %08X %s\n", k, o.x, o.y, o.w, o.kind == Op::Text ? o.size : o.h, o.color, o.text.substr(0, 50).c_str());
+        }
     size_t errors = 0;
     for (auto &line : b.page.console)
         if (line.find("Error") != std::string::npos || line.find("stopped (") != std::string::npos) errors++;
