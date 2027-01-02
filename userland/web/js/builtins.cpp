@@ -16,9 +16,14 @@ namespace js {
 namespace {
 
 // ----- strings: indexes count characters (code points), close to UTF-16 for almost all text -----
+// (ASCII, most of the text of the pages, is counted byte by byte right here: these run for every charAt and slice)
 size_t ulen(const std::string &s) {
     size_t n = 0;
     for (size_t i = 0; i < s.size();) {
+        if ((unsigned char)s[i] < 0x80) {
+            i++, n++;
+            continue;
+        }
         uint32_t cp = next_utf8(s, i);
         n += cp >= 0x10000 ? 2 : 1;
     }
@@ -27,6 +32,10 @@ size_t ulen(const std::string &s) {
 size_t byte_at(const std::string &s, size_t idx) {
     size_t i = 0, n = 0;
     while (i < s.size() && n < idx) {
+        if ((unsigned char)s[i] < 0x80) {
+            i++, n++;
+            continue;
+        }
         uint32_t cp = next_utf8(s, i);
         n += cp >= 0x10000 ? 2 : 1;
     }
@@ -35,6 +44,10 @@ size_t byte_at(const std::string &s, size_t idx) {
 size_t index_of_byte(const std::string &s, size_t b) {
     size_t i = 0, n = 0;
     while (i < s.size() && i < b) {
+        if ((unsigned char)s[i] < 0x80) {
+            i++, n++;
+            continue;
+        }
         uint32_t cp = next_utf8(s, i);
         n += cp >= 0x10000 ? 2 : 1;
     }
@@ -42,7 +55,15 @@ size_t index_of_byte(const std::string &s, size_t b) {
 }
 std::string usub(const std::string &s, size_t a, size_t b) {
     if (b <= a) return "";
-    size_t x = byte_at(s, a), y = byte_at(s, b);
+    size_t x = byte_at(s, a), y = x;  // the end counted on from the start, not again from the beginning
+    for (size_t n = a; y < s.size() && n < b;) {
+        if ((unsigned char)s[y] < 0x80) {
+            y++, n++;
+            continue;
+        }
+        uint32_t cp = next_utf8(s, y);
+        n += cp >= 0x10000 ? 2 : 1;
+    }
     return s.substr(x, y - x);
 }
 
@@ -538,7 +559,7 @@ void Engine::setup_builtins() {
             Obj *revoke = E.make_function("revoke", [](Engine &, Value, std::vector<Value> &) -> Value {
                 return Value();
             }, 0);
-            revoke->keep.push_back(Value(p));
+            revoke->x().keep.push_back(Value(p));
             E.define(r, "revoke", Value(revoke));
             return Value(r);
         });
@@ -572,8 +593,8 @@ void Engine::setup_builtins() {
         }
         if (E.callable(get) || E.callable(set)) {
             Obj *acc = E.make(Kind::Accessor, nullptr);
-            if (E.callable(get)) acc->getter = get.o;
-            if (E.callable(set)) acc->setter = set.o;
+            if (E.callable(get)) acc->x().getter = get.o;
+            if (E.callable(set)) acc->x().setter = set.o;
             E.define(o, k, Value(acc));
         } else if (size_t i; (o->kind == Kind::Array || o->kind == Kind::Arguments) && index_key(k, i)) {
             E.set(Value(o), k, E.get(d, "value"));  // an item of an array (core-js concat, slice...): in its list
@@ -625,14 +646,14 @@ void Engine::setup_builtins() {
         Obj *d = E.make();
         Value v = a[0].o->props.count(k) ? a[0].o->props[k] : E.get(a[0], k);
         if (v.obj() && v.o->kind == Kind::Accessor) {
-            E.define(d, "get", v.o->getter ? Value(v.o->getter) : Value());
-            E.define(d, "set", v.o->setter ? Value(v.o->setter) : Value());
+            E.define(d, "get", v.o->xr().getter ? Value(v.o->xr().getter) : Value());
+            E.define(d, "set", v.o->xr().setter ? Value(v.o->xr().setter) : Value());
         } else {
             E.define(d, "value", v);
             E.define(d, "writable", Value(true));
         }
         // not enumerable: made so, or a built-in method (native, or of the engine's JavaScript)
-        bool builtin = v.obj() && (v.o->native || v.o->prelude) && (a[0].o->kind == Kind::Function || a[0].o == E.global || !a[0].o->proto || a[0].o->props.count("constructor"));
+        bool builtin = v.obj() && (v.o->xr().native || v.o->prelude) && (a[0].o->kind == Kind::Function || a[0].o == E.global || !a[0].o->proto || a[0].o->props.count("constructor"));
         E.define(d, "enumerable", Value(!a[0].o->is_hidden(k) && !builtin));
         E.define(d, "configurable", Value(true));
         return Value(d);
@@ -707,11 +728,11 @@ void Engine::setup_builtins() {
     });
     {  // __proto__: the prototype, read and changed (knockout makes its observables so)
         Obj *acc = make(Kind::Accessor, nullptr);
-        acc->getter = make_function("__proto__", [](Engine &E, Value s, std::vector<Value> &) -> Value {
+        acc->x().getter = make_function("__proto__", [](Engine &E, Value s, std::vector<Value> &) -> Value {
             if (!s.obj()) return Value();
             return s.o->proto ? Value(s.o->proto) : Value::null();
         });
-        acc->setter = make_function("__proto__", [](Engine &, Value s, std::vector<Value> &a) -> Value {
+        acc->x().setter = make_function("__proto__", [](Engine &, Value s, std::vector<Value> &a) -> Value {
             if (!s.obj() || a.empty() || s.o->frozen) return Value();
             if (a[0].t == Value::Null) s.o->proto = nullptr;
             else if (a[0].obj()) {
@@ -735,7 +756,7 @@ void Engine::setup_builtins() {
         return E.eval_code("(function anonymous(" + params + "\n) {\n" + body + "\n})");
     });
     (void)Function;
-    function_proto->native = [](Engine &, Value, std::vector<Value> &) { return Value(); };
+    function_proto->x().native = [](Engine &, Value, std::vector<Value> &) { return Value(); };
     fn(function_proto, "call", 1, [](Engine &E, Value s, std::vector<Value> &a) {
         Value self = arg(a, 0);
         std::vector<Value> rest(a.size() > 1 ? a.begin() + 1 : a.end(), a.end());
@@ -756,9 +777,9 @@ void Engine::setup_builtins() {
         if (!E.callable(s)) E.throw_error("TypeError", "bind called on a non-function");
         Obj *b = E.make(Kind::Function, E.function_proto);
         b->target = s.o;
-        b->has_bound = true;
-        b->bound_this = arg(a, 0);
-        b->bound_args.assign(a.size() > 1 ? a.begin() + 1 : a.end(), a.end());
+        b->x().has_bound = true;
+        b->x().bound_this = arg(a, 0);
+        b->x().bound_args.assign(a.size() > 1 ? a.begin() + 1 : a.end(), a.end());
         b->name = "bound " + s.o->name;
         b->props["prototype"] = E.get(s, "prototype");
         b->order.push_back("prototype");
@@ -1112,12 +1133,12 @@ void Engine::setup_builtins() {
     // the methods of arrays also work on what looks like one (arguments, NodeList, {length: 2, 0: a, 1: b},
     // strings, jQuery objects), as in JavaScript: a copy goes to the method, and what it changed comes back
     for (auto &kv : array_proto->props) {
-        if (!kv.second.obj() || kv.second.o->kind != Kind::Function || !kv.second.o->native || kv.first == "constructor") continue;
+        if (!kv.second.obj() || kv.second.o->kind != Kind::Function || !kv.second.o->xr().native || kv.first == "constructor") continue;
         const std::string name = kv.first;
         static const std::set<std::string> changes = {"push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"};
         bool writes = changes.count(name) > 0, concat = name == "concat";
-        Native inner = kv.second.o->native;
-        kv.second.o->native = [inner, writes, concat, name](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        Native inner = kv.second.o->x().native;
+        kv.second.o->x().native = [inner, writes, concat, name](Engine &E, Value s, std::vector<Value> &a) -> Value {
             if (s.obj() && (s.o->kind == Kind::Array || s.o->kind == Kind::Arguments)) return inner(E, s, a);
             if (s.nullish()) E.throw_error("TypeError", "Array.prototype." + name + " called on null or undefined");
             if (concat) {  // the object is one item, not spread
@@ -1366,7 +1387,7 @@ void Engine::setup_builtins() {
         } else if (sep.obj() && sep.o->kind == Kind::RegExp) {
             // the standard's SplitMatcher: from q, the next match; an empty one where the last piece ended moves
             // one character on. The leftmost match from q is the first q where a match anchored there succeeds
-            Regex copy = *sep.o->re;
+            Regex copy = *sep.o->x().re;
             copy.sticky = false;
             long budget = 1000000;
             std::vector<long> caps;
@@ -1482,7 +1503,7 @@ void Engine::setup_builtins() {
                 last = (size_t)caps[1];
             };
             if (pat.obj() && pat.o->kind == Kind::RegExp) {
-                const Regex &re = *pat.o->re;
+                const Regex &re = *pat.o->x().re;
                 bool global = re.global || all;
                 size_t pos = 0;
                 long budget = 2000000;
@@ -1529,19 +1550,19 @@ void Engine::setup_builtins() {
         if (!(re.obj() && re.o->kind == Kind::RegExp)) re = E.construct(E.get(Value(E.global), "RegExp"), {re});
         long budget = 1000000;
         std::vector<long> caps;
-        if (!regex_exec(*re.o->re, x, 0, caps, &budget)) return Value(-1.0);
+        if (!regex_exec(*re.o->x().re, x, 0, caps, &budget)) return Value(-1.0);
         return Value((double)index_of_byte(x, (size_t)caps[0]));
     });
     fn(string_proto, "match", 1, [sv](Engine &E, Value s, std::vector<Value> &a) -> Value {
         std::string x = sv(E, s);
         Value re = arg(a, 0);
         if (!(re.obj() && re.o->kind == Kind::RegExp)) re = E.construct(E.get(Value(E.global), "RegExp"), {re});
-        if (!re.o->re->global) return E.call(E.get(re, "exec"), re, {Value(x)});
+        if (!re.o->x().re->global) return E.call(E.get(re, "exec"), re, {Value(x)});
         std::vector<Value> r;
         size_t pos = 0;
         long budget = 2000000;
         std::vector<long> caps;
-        while (pos <= x.size() && regex_exec(*re.o->re, x, pos, caps, &budget)) {
+        while (pos <= x.size() && regex_exec(*re.o->x().re, x, pos, caps, &budget)) {
             r.push_back(Value(x.substr((size_t)caps[0], (size_t)(caps[1] - caps[0]))));
             pos = caps[1] > caps[0] ? (size_t)caps[1] : (size_t)caps[1] + 1;
         }
@@ -1559,7 +1580,7 @@ void Engine::setup_builtins() {
             Value m = E.call(exec, re, {Value(x)});
             if (m.nullish()) break;
             r.push_back(m);
-            if (!re.o->re->global) break;
+            if (!re.o->x().re->global) break;
         }
         return Value(E.make_array(r));
     });
@@ -1992,14 +2013,14 @@ void Engine::setup_builtins() {
     Obj *RegExp = ctor("RegExp", regexp_proto, 2, [](Engine &E, Value, std::vector<Value> &a) -> Value {
         std::string src, flags = a.size() > 1 && !a[1].undef() ? E.to_string(a[1]) : "";
         if (!a.empty() && a[0].obj() && a[0].o->kind == Kind::RegExp) {
-            src = a[0].o->re->source;
-            if (a.size() < 2 || a[1].undef()) flags = a[0].o->re->flags;
+            src = a[0].o->x().re->source;
+            if (a.size() < 2 || a[1].undef()) flags = a[0].o->x().re->flags;
         } else src = a.empty() || a[0].undef() ? "(?:)" : E.to_string(a[0]);
         std::string err;
         auto re = compile_regex(src, flags, &err);
         if (!re) E.throw_error("SyntaxError", "Invalid regular expression: /" + src + "/: " + err);
         Obj *o = E.make(Kind::RegExp, E.regexp_proto);
-        o->re = re;
+        o->x().re = re;
         return Value(o);
     });
     // legacy RegExp.$1 … $9 and lastMatch: the groups of the last successful exec (old libraries read them)
@@ -2013,7 +2034,7 @@ void Engine::setup_builtins() {
     fn(regexp_proto, "exec", 1, [re_of, RegExp](Engine &E, Value s, std::vector<Value> &a) -> Value {
         Obj *o = re_of(E, s);
         std::string x = E.to_string(arg(a, 0));
-        const Regex &re = *o->re;
+        const Regex &re = *o->x().re;
         size_t from = re.global || re.sticky ? byte_at(x, (size_t)std::max(0L, to_long(std::max(0.0, o->num)))) : 0;
         if (from > x.size()) {
             o->num = 0;
@@ -2051,27 +2072,27 @@ void Engine::setup_builtins() {
     });
     fn(regexp_proto, "toString", 0, [re_of](Engine &E, Value s, std::vector<Value> &) -> Value {
         Obj *o = re_of(E, s);
-        return Value("/" + o->re->source + "/" + o->re->flags);
+        return Value("/" + o->x().re->source + "/" + o->x().re->flags);
     });
     {
         Obj *acc;
         auto re_prop = [&](const char *name, std::function<Value(Obj *)> f) {
             acc = make(Kind::Accessor, nullptr);
-            acc->getter = make_function(name, [f](Engine &E, Value s, std::vector<Value> &) -> Value {
+            acc->x().getter = make_function(name, [f](Engine &E, Value s, std::vector<Value> &) -> Value {
                 if (!s.obj() || s.o->kind != Kind::RegExp) return Value();
                 return f(s.o);
             });
             define(regexp_proto, name, Value(acc));
         };
-        re_prop("source", [](Obj *o) { return Value(o->re->source); });
-        re_prop("flags", [](Obj *o) { return Value(o->re->flags); });
-        re_prop("global", [](Obj *o) { return Value(o->re->global); });
-        re_prop("ignoreCase", [](Obj *o) { return Value(o->re->icase); });
-        re_prop("multiline", [](Obj *o) { return Value(o->re->multiline); });
-        re_prop("sticky", [](Obj *o) { return Value(o->re->sticky); });
+        re_prop("source", [](Obj *o) { return Value(o->x().re->source); });
+        re_prop("flags", [](Obj *o) { return Value(o->x().re->flags); });
+        re_prop("global", [](Obj *o) { return Value(o->x().re->global); });
+        re_prop("ignoreCase", [](Obj *o) { return Value(o->x().re->icase); });
+        re_prop("multiline", [](Obj *o) { return Value(o->x().re->multiline); });
+        re_prop("sticky", [](Obj *o) { return Value(o->x().re->sticky); });
         acc = make(Kind::Accessor, nullptr);
-        acc->getter = make_function("lastIndex", [](Engine &, Value s, std::vector<Value> &) -> Value { return s.obj() ? Value(s.o->num) : Value(); });
-        acc->setter = make_function("lastIndex", [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        acc->x().getter = make_function("lastIndex", [](Engine &, Value s, std::vector<Value> &) -> Value { return s.obj() ? Value(s.o->num) : Value(); });
+        acc->x().setter = make_function("lastIndex", [](Engine &E, Value s, std::vector<Value> &a) -> Value {
             if (s.obj()) s.o->num = arg_num(E, a, 0, 0);
             return Value();
         });
@@ -2286,8 +2307,8 @@ void Engine::setup_builtins() {
                     (*settle)(E2, p, false, arg(a, 0));
                     return Value();
                 });
-                res->keep.push_back(Value(p));
-                rej->keep.push_back(Value(p));
+                res->x().keep.push_back(Value(p));
+                rej->x().keep.push_back(Value(p));
                 try {
                     E.call(then, v, {Value(res), Value(rej)});
                 } catch (Thrown &t) {
@@ -2317,8 +2338,8 @@ void Engine::setup_builtins() {
             (*settle)(E2, p, false, arg(x, 0));
             return Value();
         });
-        res->keep.push_back(Value(p));
-        rej->keep.push_back(Value(p));
+        res->x().keep.push_back(Value(p));
+        rej->x().keep.push_back(Value(p));
         if (a.empty() || !E.callable(a[0])) E.throw_error("TypeError", "Promise resolver is not a function");
         try {
             E.call(a[0], Value(), {Value(res), Value(rej)});
@@ -2345,7 +2366,7 @@ void Engine::setup_builtins() {
             }
             return Value();
         });
-        cb->keep = {Value(child), on_ok, on_err};
+        cb->x().keep = {Value(child), on_ok, on_err};
         Value cbs = s.o->props["__cbs"];
         if (cbs.obj()) cbs.o->arr.push_back(Value(cb));
         if (E.to_number(s.o->props["__state"]) != 0) (*run_callbacks)(E, s.o);
@@ -2358,7 +2379,7 @@ void Engine::setup_builtins() {
             if (E2.callable(f)) E2.call(f, Value(), {});
             return arg(x, 0);
         });
-        both->keep.push_back(f);
+        both->x().keep.push_back(f);
         return E.call(E.get(s, "then"), s, {Value(both), Value(both)});
     });
     fn(PromiseC, "resolve", 1, [new_promise, settle](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -2434,8 +2455,8 @@ void Engine::setup_builtins() {
                     if (--*left == 0) finish(E2);
                     return Value();
                 });
-                ok->keep = {Value(p), Value(results)};
-                bad->keep = {Value(p), Value(results)};
+                ok->x().keep = {Value(p), Value(results)};
+                bad->x().keep = {Value(p), Value(results)};
                 E.call(E.get(pr, "then"), pr, {Value(ok), Value(bad)});
             }
             return Value(p);

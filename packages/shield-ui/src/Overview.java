@@ -393,6 +393,7 @@ public final class Overview extends LinearLayout implements Modules.Home {
             t.setPadding(Ui.dp(8), 0, 0, 0);
             head.addView(t);
             head.addView(Ui.iconButton(c, R.drawable.ic_close, T.t("Fechar %s", win.entry.name), Color.WHITE, v -> shell.close(win)), new LayoutParams(Ui.dp(44), Ui.dp(44)));
+            head.setOnClickListener(v -> shell.focus(win));  // its name opens it too, not the empty space behind
             col.addView(head, new LayoutParams(-1, label));
             ImageView shot = new ImageView(c);
             shot.setImageBitmap(win.thumb);
@@ -407,6 +408,8 @@ public final class Overview extends LinearLayout implements Modules.Home {
             p.setMargins(gap / 2, 0, gap / 2, 0);
             strip.addView(col, p);
         }
+        strip.setOnClickListener(v -> show(HOME));  // a tap outside the windows goes to the home screen, as on the phones
+        sc.setOnClickListener(v -> show(HOME));
         sc.addView(strip, new FrameLayout.LayoutParams(-2, -1));
         sc.step = cardW + gap;
         sc.count = n;

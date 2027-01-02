@@ -61,7 +61,7 @@ long rel(Engine &E, const Value &v, long n, long dflt) {
 }  // namespace
 
 double typed_read(const Obj *o, size_t i) {
-    const uint8_t *p = o->bytes->data() + o->offset + i * TYPED_SIZE[o->elem];
+    const uint8_t *p = o->xr().bytes->data() + o->offset + i * TYPED_SIZE[o->elem];
     switch (o->elem) {
         case T_I8: return (double)(int8_t)*p;
         case T_U8:
@@ -77,7 +77,7 @@ double typed_read(const Obj *o, size_t i) {
 }
 
 void typed_write(Obj *o, size_t i, double d) {
-    uint8_t *p = o->bytes->data() + o->offset + i * TYPED_SIZE[o->elem];
+    uint8_t *p = o->x().bytes->data() + o->offset + i * TYPED_SIZE[o->elem];
     uint32_t u = to_u32(d);
     switch (o->elem) {
         case T_I8:
@@ -100,7 +100,7 @@ void typed_write(Obj *o, size_t i, double d) {
 static Obj *make_buffer(Engine &E, size_t n) {
     if (n > MAX_BYTES) E.throw_error("RangeError", "Array buffer allocation failed");
     Obj *b = E.make(Kind::Buffer, E.buffer_proto);
-    b->bytes = std::make_shared<std::vector<uint8_t>>(n);
+    b->x().bytes = std::make_shared<std::vector<uint8_t>>(n);
     b->length = (uint32_t)n;
     E.account(n);
     return b;
@@ -109,7 +109,7 @@ static Obj *make_buffer(Engine &E, size_t n) {
 static Obj *make_view(Engine &E, uint8_t kind, Obj *buffer, uint32_t offset, uint32_t length) {
     Obj *t = E.make(Kind::Typed, E.typed_protos[kind]);
     t->elem = kind;
-    t->bytes = buffer->bytes;
+    t->x().bytes = buffer->x().bytes;
     t->offset = offset;
     t->length = length;
     t->props["__buffer"] = Value(buffer);  // not in "order": not one of its keys
@@ -129,9 +129,9 @@ static Obj *typed_of(Engine &E, const Value &s) {
 
 // the bytes a script handed over (an ArrayBuffer, a typed array or a DataView)
 static bool bytes_of(const Value &v, const uint8_t *&p, size_t &n) {
-    if (!v.obj() || !v.o->bytes) return false;
+    if (!v.obj() || !v.o->xr().bytes) return false;
     Obj *o = v.o;
-    p = o->bytes->data() + o->offset;
+    p = o->x().bytes->data() + o->offset;
     n = o->kind == Kind::Typed ? (size_t)o->length * TYPED_SIZE[o->elem] : o->length;
     return true;
 }
@@ -209,7 +209,7 @@ void setup_binary(Engine &E) {
         if (!s.obj() || s.o->kind != Kind::Buffer) E2.throw_error("TypeError", "this is not an ArrayBuffer");
         long n = s.o->length, b = rel(E2, arg(a, 0), n, 0), e = rel(E2, arg(a, 1), n, n);
         Obj *r = make_buffer(E2, (size_t)std::max(0L, e - b));
-        if (e > b) memcpy(r->bytes->data(), s.o->bytes->data() + b, (size_t)(e - b));
+        if (e > b) memcpy(r->x().bytes->data(), s.o->x().bytes->data() + b, (size_t)(e - b));
         return Value(r);
     });
     E.define(E.buffer_proto, SYM_MARK "toStringTag", Value("ArrayBuffer"));
@@ -242,7 +242,7 @@ void setup_binary(Engine &E) {
         Obj *t = typed_of(E2, s);
         long n = t->length, b = rel(E2, arg(a, 0), n, 0), e = rel(E2, arg(a, 1), n, n);
         Obj *r = make_typed(E2, t->elem, (size_t)std::max(0L, e - b));
-        if (e > b) memcpy(r->bytes->data(), t->bytes->data() + t->offset + (size_t)b * TYPED_SIZE[t->elem], (size_t)(e - b) * TYPED_SIZE[t->elem]);
+        if (e > b) memcpy(r->x().bytes->data(), t->x().bytes->data() + t->offset + (size_t)b * TYPED_SIZE[t->elem], (size_t)(e - b) * TYPED_SIZE[t->elem]);
         return Value(r);
     });
     fn(base, "fill", 1, [](Engine &E2, Value s, std::vector<Value> &a) -> Value {
@@ -267,7 +267,7 @@ void setup_binary(Engine &E) {
         long count = std::min(e - b, n - to);
         if (count > 0) {
             uint32_t z = TYPED_SIZE[t->elem];
-            uint8_t *p = t->bytes->data() + t->offset;
+            uint8_t *p = t->x().bytes->data() + t->offset;
             memmove(p + (size_t)to * z, p + (size_t)b * z, (size_t)count * z);
         }
         return s;
@@ -478,7 +478,7 @@ void setup_binary(Engine &E) {
         double len = arg(a, 2).undef() ? b.o->length - off : E2.to_number(arg(a, 2));
         if (!(len >= 0) || off + len > b.o->length) E2.throw_error("RangeError", "Invalid DataView length");
         Obj *d = E2.make(Kind::DataView, E2.dataview_proto);
-        d->bytes = b.o->bytes;
+        d->x().bytes = b.o->x().bytes;
         d->offset = (uint32_t)off;
         d->length = (uint32_t)len;
         d->props["__buffer"] = b;
@@ -508,12 +508,12 @@ void setup_binary(Engine &E) {
             Obj *d = place(E2, s, arg(a, 0), pos);
             uint8_t tmp[8];
             uint32_t z = TYPED_SIZE[k];
-            memcpy(tmp, d->bytes->data() + pos, z);
+            memcpy(tmp, d->x().bytes->data() + pos, z);
             if (!E2.truthy(arg(a, 1)))
                 for (uint32_t i = 0; i < z / 2; i++) std::swap(tmp[i], tmp[z - 1 - i]);
             Obj one;
             one.elem = k;
-            one.bytes = std::make_shared<std::vector<uint8_t>>(tmp, tmp + z);
+            one.x().bytes = std::make_shared<std::vector<uint8_t>>(tmp, tmp + z);
             return Value(typed_read(&one, 0));
         });
         fn(E.dataview_proto, std::string("set") + acc.name, 2, [k, place](Engine &E2, Value s, std::vector<Value> &a) -> Value {
@@ -522,12 +522,12 @@ void setup_binary(Engine &E) {
             uint32_t z = TYPED_SIZE[k];
             Obj one;
             one.elem = k;
-            one.bytes = std::make_shared<std::vector<uint8_t>>(z);
+            one.x().bytes = std::make_shared<std::vector<uint8_t>>(z);
             typed_write(&one, 0, E2.to_number(arg(a, 1)));
-            uint8_t *tmp = one.bytes->data();
+            uint8_t *tmp = one.x().bytes->data();
             if (!E2.truthy(arg(a, 2)))
                 for (uint32_t i = 0; i < z / 2; i++) std::swap(tmp[i], tmp[z - 1 - i]);
-            memcpy(d->bytes->data() + pos, tmp, z);
+            memcpy(d->x().bytes->data() + pos, tmp, z);
             return Value();
         });
     }
@@ -535,7 +535,7 @@ void setup_binary(Engine &E) {
     // TextEncoder and TextDecoder: UTF-8 (the strings of this engine already are)
     Obj *enc_proto = E.make(Kind::Plain, E.object_proto);
     Obj *EncC = E.make_function("TextEncoder", [enc_proto](Engine &E2, Value, std::vector<Value> &) -> Value { return Value(E2.make(Kind::Plain, enc_proto)); });
-    EncC->keep.push_back(Value(enc_proto));
+    EncC->x().keep.push_back(Value(enc_proto));
     E.define(EncC, "prototype", Value(enc_proto));
     E.define(enc_proto, "constructor", Value(EncC));
     E.define(enc_proto, "encoding", Value("utf-8"));
@@ -543,7 +543,7 @@ void setup_binary(Engine &E) {
     fn(enc_proto, "encode", 1, [](Engine &E2, Value, std::vector<Value> &a) -> Value {
         std::string s = arg(a, 0).undef() ? "" : E2.to_string(arg(a, 0));
         Obj *t = make_typed(E2, T_U8, s.size());
-        if (!s.empty()) memcpy(t->bytes->data(), s.data(), s.size());
+        if (!s.empty()) memcpy(t->x().bytes->data(), s.data(), s.size());
         return Value(t);
     });
     fn(enc_proto, "encodeInto", 2, [](Engine &E2, Value, std::vector<Value> &a) -> Value {
@@ -559,7 +559,7 @@ void setup_binary(Engine &E) {
             n += len;
             chars += len == 4 ? 2 : 1;
         }
-        memcpy(dst.o->bytes->data() + dst.o->offset, s.data(), n);
+        memcpy(dst.o->x().bytes->data() + dst.o->offset, s.data(), n);
         Obj *r = E2.make();
         E2.define(r, "read", Value((double)chars));
         E2.define(r, "written", Value((double)n));
@@ -576,7 +576,7 @@ void setup_binary(Engine &E) {
         E2.define(d, "fatal", Value(arg(a, 1).obj() && E2.truthy(E2.get(arg(a, 1), "fatal"))));
         return Value(d);
     });
-    DecC->keep.push_back(Value(dec_proto));
+    DecC->x().keep.push_back(Value(dec_proto));
     E.define(DecC, "prototype", Value(dec_proto));
     E.define(dec_proto, "constructor", Value(DecC));
     E.define(E.global, "TextDecoder", Value(DecC));
@@ -618,7 +618,7 @@ void setup_binary(Engine &E) {
             E2.throw_error("TypeMismatchError", "The data provided is not an integer typed array");
         size_t n = (size_t)t.o->length * TYPED_SIZE[t.o->elem];
         if (n > 65536) E2.throw_error("QuotaExceededError", "The requested length exceeds 65536 bytes");
-        random_bytes(t.o->bytes->data() + t.o->offset, n);
+        random_bytes(t.o->x().bytes->data() + t.o->offset, n);
         return t;
     });
     fn(crypto, "randomUUID", 0, [](Engine &, Value, std::vector<Value> &) -> Value {

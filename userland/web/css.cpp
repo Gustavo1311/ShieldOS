@@ -1319,6 +1319,7 @@ struct Applier {
             else if (side == "left" || side == "inline-start") arr[3] = l;
             else if (side == "block") arr[0] = arr[2] = l;
             else if (side == "inline") arr[1] = arr[3] = l;
+        } else if (prop.compare(0, 6, "border") == 0 && (s.border_set = true, false)) {  // the page drew the border itself (or took it away)
         } else if (prop == "border") {
             border_side(value, s, -1);
         } else if (prop == "border-top" || prop == "border-right" || prop == "border-bottom" || prop == "border-left") {
@@ -1376,6 +1377,66 @@ struct Applier {
             else if (length(first, ctx(s), l) && !l.autom) s.radius = l;
         } else if (prop == "float") {
             s.floated = v == "left" || v == "right" || v == "inline-start" || v == "inline-end";
+        } else if (prop == "box-sizing") {
+            s.border_box = inherit ? parent.border_box : v == "border-box";
+        } else if (prop == "align-items") {
+            s.center_items = v == "center";
+        } else if (prop == "position") {
+            s.position = v == "relative" ? Position::Relative : v == "absolute" ? Position::Absolute : v == "fixed" ? Position::Fixed : Position::Static;
+        } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
+            int k = prop == "top" ? 0 : prop == "right" ? 1 : prop == "bottom" ? 2 : 3;
+            Length l;
+            if (init) s.inset[k] = Length::Auto();
+            else if (length(value, ctx(s), l)) s.inset[k] = l;
+        } else if (prop == "inset") {
+            if (init) box4("auto", s.inset, s, true);
+            else box4(value, s.inset, s, true);
+        } else if (prop == "z-index") {
+            s.z = v == "auto" ? 0 : atoi(v.c_str());
+        } else if (prop == "opacity") {
+            float o = (float)atof(v.c_str());
+            if (!v.empty() && v.back() == '%') o /= 100;
+            s.faded = !init && !inherit && o <= 0.01f && (isdigit((unsigned char)v[0]) || v[0] == '.');
+        } else if (prop == "transform") {
+            // only what moves a box or makes it nothing: translate, and a scale of 0
+            s.shift[0] = s.shift[1] = Length();
+            size_t at = 0;
+            while (at < v.size()) {
+                size_t open = v.find('(', at);
+                if (open == std::string::npos) break;
+                size_t close = v.find(')', open);
+                if (close == std::string::npos) break;
+                std::string fn = trim(v.substr(at, open - at));
+                std::vector<std::string> args;
+                std::string inside = v.substr(open + 1, close - open - 1);
+                for (size_t a = 0; a <= inside.size();) {
+                    size_t e = inside.find(',', a);
+                    if (e == std::string::npos) e = inside.size();
+                    args.push_back(trim(inside.substr(a, e - a)));
+                    a = e + 1;
+                }
+                at = close + 1;
+                Length l;
+                auto arg = [&](size_t i, int axis) {
+                    if (i < args.size() && length(args[i], ctx(s), l, false) && !l.autom) {
+                        s.shift[axis].px += l.px;
+                        s.shift[axis].pct += l.pct;
+                    }
+                };
+                if (fn == "translate" || fn == "translate3d") {
+                    if (args.size() == 1 && args[0].find(' ') != std::string::npos) args = words(args[0]);
+                    arg(0, 0), arg(1, 1);
+                } else if (fn == "translatex") arg(0, 0);
+                else if (fn == "translatey") arg(0, 1);
+                else if (fn == "scale" || fn == "scalex" || fn == "scaley" || fn == "scale3d") {
+                    for (auto &a : args)
+                        if (!a.empty() && atof(a.c_str()) == 0 && (isdigit((unsigned char)a[0]) || a[0] == '.')) s.hidden = true;
+                } else if (fn == "matrix" && args.size() == 6) {
+                    if (atof(args[0].c_str()) == 0 && atof(args[3].c_str()) == 0) s.hidden = true;
+                    s.shift[0].px += (float)atof(args[4].c_str());
+                    s.shift[1].px += (float)atof(args[5].c_str());
+                }
+            }
         }
     }
 };
@@ -1501,6 +1562,7 @@ void apply_styles(Document &doc, const std::vector<const Sheet *> &sheets, const
             s.bold = parent.bold;
             s.italic = parent.italic;
             s.hidden = parent.hidden;
+            s.invisible = parent.invisible;
             s.family = parent.family;
             s.align = parent.align;
             s.white = parent.white;
@@ -1606,6 +1668,13 @@ void apply_styles(Document &doc, const std::vector<const Sheet *> &sheets, const
             if ((positioned && (left < -900 || top < -900)) || clipped || (overflow_hidden && !s.width.autom && !s.height.autom && w <= 1 && hh <= 1 && s.width.pct == 0))
                 s.positioned_away = true;
             if (s.positioned_away) s.display = Display::None;
+            // opacity 0 is kept where it hides for good: out of the flow (a loading bar, a label in waiting) and on
+            // fields and pictures (the checkbox under the page's own drawing). In the flow it is mostly a fade-in
+            // that scrolling starts, and that never comes here: drawn
+            static const char *replaced[] = {"input", "img", "svg", "select", "textarea", "button", "iframe", "video", "canvas"};
+            bool atomic_tag = false;
+            for (auto t : replaced) atomic_tag |= k->tag == t;
+            if (s.faded && (s.position == Position::Absolute || s.position == Position::Fixed || atomic_tag)) s.invisible = true;
             k->style = st;
             bool flex = false;
             for (auto &t : todo)
@@ -1613,6 +1682,7 @@ void apply_styles(Document &doc, const std::vector<const Sheet *> &sheets, const
                     std::string v = lower(ap.subst(t.first->value, s));
                     flex = v.find("flex") != std::string::npos || v.find("grid") != std::string::npos || v == "-webkit-box";
                 }
+            if (!flex) s.center_items = false;
             visit(k, s, flex);
         }
     };

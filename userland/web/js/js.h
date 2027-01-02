@@ -77,6 +77,24 @@ enum TypedKind : uint8_t { T_NONE, T_I8, T_U8, T_U8C, T_I16, T_U16, T_I32, T_U32
 
 struct Regex;
 
+// what only some objects need (functions, regular expressions, accessors, buffers...), apart: an object of a page
+// costs less (an app makes hundreds of thousands of them, most plain objects and arguments, before they are collected)
+struct ObjExtra {
+    Native native;
+    Value bound_this;  // arrow functions keep the "this" of where they were made; bound functions too
+    bool has_bound = false;
+    std::vector<Value> bound_args;
+    // native functions: the objects their C++ code holds (a promise its resolve settles): the garbage collector
+    // cannot see inside a C++ closure, so they are kept alive through here
+    std::vector<Value> keep;
+    Obj *home = nullptr;         // methods: the object they belong to (for super)
+    const Ast *fields = nullptr; // classes: the class body (instance fields)
+    std::shared_ptr<Regex> re;
+    Obj *getter = nullptr, *setter = nullptr;  // Accessor
+    Coro *coro = nullptr;        // generators: their body, stopped where it yielded
+    std::shared_ptr<std::vector<uint8_t>> bytes;  // ArrayBuffer and its views: the bytes (shared by the views)
+};
+
 struct Obj {
     Kind kind = Kind::Plain;
     bool marked = false, frozen = false;
@@ -98,28 +116,24 @@ struct Obj {
     // functions
     const Ast *fn = nullptr;
     Env *scope = nullptr;
-    Native native;
     bool arrow = false, is_class = false, derived = false;
-    Value bound_this;  // arrow functions keep the "this" of where they were made; bound functions too
-    bool has_bound = false;
-    std::vector<Value> bound_args;
-    // native functions: the objects their C++ code holds (a promise its resolve settles): the garbage collector
-    // cannot see inside a C++ closure, so they are kept alive through here
-    std::vector<Value> keep;
     Obj *target = nullptr;      // bound functions: the original; classes: the parent class; proxies: what they stand for
     Obj *handler = nullptr;     // proxies: the object with their traps (get, set, has, apply...)
-    Obj *home = nullptr;        // methods: the object they belong to (for super)
-    const Ast *fields = nullptr; // classes: the class body (instance fields)
     // others
     Node *node = nullptr;  // Dom
-    std::shared_ptr<Regex> re;
     double num = 0;              // Date: milliseconds; RegExp: lastIndex
-    Obj *getter = nullptr, *setter = nullptr;  // Accessor
     std::string name;            // functions: their name; errors: their type
-    Coro *coro = nullptr;        // generators: their body, stopped where it yielded
-    std::shared_ptr<std::vector<uint8_t>> bytes;  // ArrayBuffer and its views: the bytes (shared by the views)
     uint32_t offset = 0, length = 0;              // views: where they start in the bytes and how many items
     uint8_t elem = 0;                             // views: the kind of item (TypedKind), 0 for an ArrayBuffer
+    std::unique_ptr<ObjExtra> ex;
+    ObjExtra &x() {  // to write (made the first time)
+        if (!ex) ex.reset(new ObjExtra());
+        return *ex;
+    }
+    const ObjExtra &xr() const {  // to read: nothing made
+        static const ObjExtra none;
+        return ex ? *ex : none;
+    }
 };
 
 struct Env {
@@ -144,14 +158,15 @@ struct Ast {
         // patterns
         ArrayPat, ObjectPat, AssignPat, RestElem, Prop,
     } type;
-    std::string s;  // names, operators, string values
-    double n = 0;
-    std::vector<std::unique_ptr<Ast>> k;  // children
+    // the small fields together, after the type: a page's scripts make over a million nodes
     bool flag = false, flag2 = false;     // optional calls, prefix/postfix, computed keys, getters...
     bool async_fn = false;                // async functions: they answer a Promise
     bool generator = false;               // function*: run to the end at the call, what it yields kept in order
     bool strict = false;                  // functions: strict mode ("use strict", classes, modules): a call without an object gets undefined as this, not window
-    int kind = 0;                         // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
+    int16_t kind = 0;                     // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
+    std::string s;  // names, operators, string values
+    double n = 0;
+    std::vector<std::unique_ptr<Ast>> k;  // children
     int line = 0;
     int pos = 0;  // where it starts in the source
     Ast(Type t) : type(t) {}
@@ -193,6 +208,7 @@ struct Page {
     std::function<void(const std::string &)> alert;             // alert()
     std::function<void(const std::string &)> navigate;          // location.href = ...
     std::function<void()> changed;                               // the document was changed
+    std::function<bool()> slow;                                  // a long script, every ~2 million steps: false stops it
     std::function<std::string(const std::string &)> resolve;   // relative address -> absolute
     std::function<void(int)> history;                           // history.back(): -1, forward: 1
     std::function<void(const std::string &)> open_window;       // window.open(url): the browser decides (no pop-ups by itself)
@@ -240,7 +256,9 @@ public:
     // timers due at now (milliseconds since the engine started); returns ms until the next one, or -1
     long run_timers(long now_ms);
     long now() const;
-    void collect();  // garbage collection, between scripts
+    void collect();           // garbage collection, between scripts
+    void collect_if_grown();  // collect only when much was made since the last time (between scripts, often)
+    size_t live_after = 0;    // objects and environments the last collect kept
     bool dirty = false;  // the document changed since the last check
     std::string last_error;
     size_t heap_size() const { return objs.size() + envs.size(); }
@@ -325,8 +343,12 @@ private:
     Coro *running = nullptr;        // the coroutine running now, nullptr: the stack of the process
     std::vector<std::unique_ptr<Ast>> programs;  // kept: functions point inside them
     std::vector<Obj *> wrappers;                 // node->js_id - 1
+    // arguments objects of calls that returned and that nothing else could hold (see Interp::args_stay): used
+    // again by the next call, not left to the collector (an app makes hundreds of thousands in one script)
+    std::vector<Obj *> spare_args;
     std::unordered_map<const Ast *, uint8_t> info;  // facts about functions and blocks, worked out once
     long steps = 0;
+    long slow_at = 0;  // the steps when page.slow was last called
     size_t memory = 0;
     long long started_ms = 0;
     const char *stack_base = nullptr;  // where the running script entered (processes: 8 MB of stack, 2 MB in 32 bits)

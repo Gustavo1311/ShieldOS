@@ -1,6 +1,7 @@
 #!/bin/bash
 # The login pages the Email app opens (packages/app-mail: OAuth.java and Account.java), seen by Véu's own code
-# through page_shot: each one should end with its login fields ("campos" > 0). Informational, it needs the network:
+# through page_shot at the width of a phone (412): each one should end with its login fields ("campos" > 0) and no
+# text drawn over another ("textos sobrepostos": 0, a label under a field). Informational, it needs the network:
 #   cmake --build build/host --target page_shot && tools/login_sites.sh [build/host] [seconds]
 # Apple's form is in a frame of idmsa.apple.com: it takes some tens of seconds here.
 cd "$(dirname "$0")/.." || exit 1
@@ -21,9 +22,10 @@ status=0
 for s in "${SITES[@]}"; do
   name=${s%%|*}
   url=${s#*|}
-  report=$(SECONDS_RUN=$SECS timeout $((SECS + 300)) "$BUILD/page_shot" "$url" "$OUT/$name.png" 800 2>/dev/null)
+  report=$(SECONDS_RUN=$SECS timeout $((SECS + 300)) "$BUILD/page_shot" "$url" "$OUT/$name.png" 412 2>/dev/null)
   fields=$(echo "$report" | sed -n 's/^desenho: .*imagem), \([0-9]*\) campos/\1/p')
-  echo "$name: ${fields:-0} campos  ($(echo "$report" | grep -m1 '^Página' | cut -c1-100))"
-  [ "${fields:-0}" -gt 0 ] || status=1
+  over=$(echo "$report" | sed -n 's/^textos sobrepostos: \([0-9]*\)/\1/p')
+  echo "$name: ${fields:-0} campos, ${over:-?} textos sobrepostos  ($(echo "$report" | grep -m1 '^Página' | cut -c1-100))"
+  [ "${fields:-0}" -gt 0 ] && [ "${over:-1}" -eq 0 ] || status=1
 done
 exit $status

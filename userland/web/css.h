@@ -16,6 +16,7 @@ enum class Space : uint8_t { Normal, Pre, NoWrap, PreWrap, PreLine };
 enum class ListStyle : uint8_t { Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman, None };
 enum class VAlign : uint8_t { Baseline, Top, Middle, Bottom, Sub, Super };
 enum class Transform : uint8_t { None, Upper, Lower, Capitalize };
+enum class Position : uint8_t { Static, Relative, Absolute, Fixed };  // sticky is laid out as static
 
 // px + percent of the containing block; auto when "automatic"
 struct Length {
@@ -41,6 +42,7 @@ struct ComputedStyle {
     float font_size = 16, line_height = -1;  // line_height < 0: "normal", 1.25 of the font size
     float line_factor = 0;                    // > 0: unitless multiplier, inherited as a factor
     bool bold = false, italic = false, hidden = false;
+    bool invisible = false;  // opacity 0 here or on an ancestor (nothing undoes it): takes its room and its taps, draws nothing
     Family family = Family::Sans;
     Align align = Align::Left;
     Space white = Space::Normal;
@@ -55,10 +57,19 @@ struct ComputedStyle {
     float border[4] = {0, 0, 0, 0};
     uint32_t border_color[4] = {0, 0, 0, 0};
     bool border_on[4] = {false, false, false, false};
+    bool border_set = false;
+    bool center_items = false;
+    bool faded = false;
+    bool border_box = false;  // box-sizing: border-box (a height given counts its padding)  // opacity 0 on this element (see invisible)  // a flex container with align-items: center (its content in the middle of its height)  // a border property was given (fields then draw the one of the page, or none)
     Length width = Length::Auto(), height = Length::Auto(), max_width = Length::Auto(), min_height = Length::Auto(), min_width = Length::Auto();
     VAlign valign = VAlign::Baseline;
     bool center_block = false;  // <center> and align=center
     bool positioned_away = false;
+    // position: absolute and fixed leave the flow (see layout.cpp); top right bottom left, auto when not given
+    Position position = Position::Static;
+    Length inset[4] = {Length::Auto(), Length::Auto(), Length::Auto(), Length::Auto()};
+    int z = 0;         // z-index: below the content of its containing block when negative
+    Length shift[2];   // transform: translate (x, y), percent of its own box
     bool floated = false;
     Length radius;  // border-radius: one value for every corner
     // background-image: the address as written (the browser resolves it), where it goes, its size and repeat

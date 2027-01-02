@@ -1,13 +1,17 @@
 // Véu: block and inline layout, lists, tables, form fields and images.
 // Simplifications made on purpose for a phone screen: nothing is wider than the screen (widths are clamped
-// and long words break), floats and absolute positions follow the normal flow, and flex or grid containers
-// stack their items.
+// and long words break), floats follow the normal flow, and flex or grid containers stack their items.
+// position: absolute and fixed leave the flow: each one is placed once its containing block (the nearest
+// positioned ancestor, an inline-block, or the page for fixed) has its size, by its top/right/bottom/left or where
+// it would have been; z-index below 0 goes under the content. relative moves the box and keeps its room;
+// transform only translates. opacity 0 draws nothing and keeps the room and the taps.
 #include "layout.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace web {
 
@@ -190,7 +194,7 @@ struct BoxOut {
 };
 
 struct Piece {
-    enum K : uint8_t { Word, Space, Break, Atomic } k = Word;
+    enum K : uint8_t { Word, Space, Break, Atomic, Anchor } k = Word;  // Anchor: where an absolute would have been
     std::string text;
     const ComputedStyle *st = nullptr;
     Node *link = nullptr, *deco = nullptr;
@@ -226,9 +230,30 @@ public:
             o.color = bg;
             out->push_back(o);
         }
+        // the absolutes and fixed ones allowed out of the flow (the first MAX_ABSOLUTE: the rest stays in it)
+        std::function<void(Node *)> find = [&](Node *n) {
+            for (Node *k : n->kids) {
+                if (k->type != NodeType::Element || !k->style || k->style->display == Display::None) continue;
+                Position ps = k->style->position;
+                if ((ps == Position::Absolute || ps == Position::Fixed) && !k->is("body") && abs_ok.size() < MAX_ABSOLUTE) abs_ok.insert(k);
+                find(k);
+            }
+        };
+        find(html);
+        frames_abs.emplace_back();
+        size_t under = out->size(), under_hits = hits->size();
         float h = block_child(html, 0, 0, vw);
         res.height = std::max(h, 1.f);
         res.width = vw;
+        std::vector<Pending> page = std::move(frames_abs.back());
+        frames_abs.pop_back();
+        if (!page.empty()) {
+            place_abs(page, 0, 0, vw, std::max(res.height, cfg.height), under, under_hits);
+            // a page made of absolutes (Microsoft's login) is as tall as what they draw
+            float bottom = res.height;
+            for (const Op &o : *out) bottom = std::max(bottom, o.kind == Op::Text ? o.y + o.size * 0.3f : o.y + o.h);
+            res.height = std::min(std::max(res.height, bottom), 200000.f);
+        }
         if (bgi >= 0) (*out)[(size_t)bgi].h = res.height;
     }
 
@@ -241,6 +266,105 @@ private:
     std::vector<Hit> *hits;
     std::unordered_map<const Node *, bool> block_memo;
     int depth = 0, measuring = 0;
+    static const size_t MAX_ABSOLUTE = 2000;
+    std::unordered_set<const Node *> abs_ok;  // out of the flow
+    struct Pending {
+        Node *n;
+        float sx, sy;  // where it would have been in the flow (its static position)
+    };
+    // the absolutes waiting for their containing block, one list per containing block being laid out
+    std::vector<std::vector<Pending>> frames_abs;
+
+    bool out_of_flow(const Node *n) const { return !abs_ok.empty() && abs_ok.count(n); }
+
+    void defer(Node *n, float sx, float sy) {
+        if (measuring || frames_abs.empty()) return;
+        if (n->style->position == Position::Fixed) frames_abs.front().push_back(Pending{n, sx, sy});
+        else frames_abs.back().push_back(Pending{n, sx, sy});
+    }
+
+    // lays out and places the absolutes of a containing block whose padding box is (cx, cy, cw, ch); those with a
+    // negative z-index go in at under (ops) and under_hits, under the content
+    // overflowed: the content of the block took more than the room it kept (its min-height) for what it pins at the
+    // bottom; those then go under it, not over it (the text here is a little taller than in the browsers)
+    size_t place_abs(std::vector<Pending> &list, float cx, float cy, float cw, float ch, size_t under, size_t under_hits, bool overflowed = false) {
+        size_t went_under = 0;
+        for (auto &pd : list) {
+            if (full()) break;
+            Node *n = pd.n;
+            const ComputedStyle &s = *n->style;
+            bool hl = !s.inset[3].autom, hr = !s.inset[1].autom, ht = !s.inset[0].autom, hb = !s.inset[2].autom;
+            float L = s.inset[3].of(cw), R = s.inset[1].of(cw), T = s.inset[0].of(ch), B = s.inset[2].of(ch);
+            float ml = s.margin[3].of(cw), mr = s.margin[1].of(cw), mt = s.margin[0].of(cw), mb = s.margin[2].of(cw);
+            float vw = cfg.width;
+            float w;
+            if (!s.width.autom) {
+                w = s.width.of(cw);
+                float pads = std::max(0.f, s.padding[1].of(cw)) + std::max(0.f, s.padding[3].of(cw)) + (s.border_on[1] ? s.border[1] : 0) + (s.border_on[3] ? s.border[3] : 0);
+                if (w + 0.5f < pads + 1 && w > 0) w += pads;
+            } else if (hl && hr) w = cw - L - R - ml - mr;
+            else {
+                float a, b;
+                intrinsic(n, a, b);
+                a = std::max(0.f, a - std::max(0.f, ml) - std::max(0.f, mr));
+                b = std::max(0.f, b - std::max(0.f, ml) - std::max(0.f, mr));
+                float avail = std::max(a, cw - (hl ? L : 0) - (hr ? R : 0));
+                w = std::min(std::max(a, std::min(avail, b)), std::max(avail, 1.f));
+            }
+            if (!s.max_width.autom) w = std::min(w, s.max_width.of(cw));
+            if (!s.min_width.autom) w = std::max(w, s.min_width.of(cw));
+            w = std::max(0.f, std::min(w, vw));
+            std::vector<Op> mine;
+            std::vector<Hit> my_hits;
+            float h;
+            if (is_atomic(n) && !n->is("button") && s.display != Display::InlineBlock) {
+                // a picture, field or frame: drawn as on a line, in the width it gets
+                Piece p;
+                atomic(n, hl && hr ? w + std::max(0.f, ml) + std::max(0.f, mr) : cw, p);
+                w = p.aw;
+                h = p.ah;
+                mine = std::move(p.ops);
+                my_hits = std::move(p.hits);
+            } else {
+                std::vector<Op> *saved_out = out;
+                std::vector<Hit> *saved_hits = hits;
+                out = &mine;
+                hits = &my_hits;
+                BoxOut bo = box(n, 0, 0, w, w);
+                h = bo.h;
+                if (!s.height.autom && s.height.pct > 0) h = std::max(h, s.height.of(ch));
+                else if (s.height.autom && ht && hb) h = std::max(h, ch - T - B - mt - mb);
+                if (h != bo.h) stretch(bo, 0, h);
+                out = saved_out;
+                hits = saved_hits;
+                if (n->is("button")) my_hits.push_back(Hit{0, 0, w, h, n});
+            }
+            float x = hl ? cx + L + ml : hr ? cx + cw - R - mr - w : pd.sx + ml;
+            float y = ht ? cy + T + mt : hb ? cy + ch - B - mb - h : pd.sy + mt;
+            if (overflowed && hb && !ht) y = std::max(y, pd.sy + mt);
+            // both sides given and auto margins: in the middle of them (left: 0; right: 0; margin: auto)
+            if (hl && hr && s.margin[3].autom && s.margin[1].autom) x = cx + L + std::max(0.f, (cw - L - R - w) / 2);
+            if (ht && hb && s.margin[0].autom && s.margin[2].autom) y = cy + T + std::max(0.f, (ch - T - B - h) / 2);
+            x += s.shift[0].of(w);
+            y += s.shift[1].of(h);
+            if (x + w > vw) x = vw - w;  // nothing goes off the page
+            if (x < 0) x = 0;
+            for (Op &o : mine) o.x += x, o.y += y;
+            for (Hit &hh : my_hits) hh.x += x, hh.y += y;
+            if (s.z < 0) {
+                size_t at = std::min(under, out->size()), hat = std::min(under_hits, hits->size());
+                out->insert(out->begin() + (long)at, mine.begin(), mine.end());
+                hits->insert(hits->begin() + (long)hat, my_hits.begin(), my_hits.end());
+                under = at + mine.size();
+                under_hits = hat + my_hits.size();
+                went_under += mine.size();
+            } else {
+                out->insert(out->end(), mine.begin(), mine.end());
+                hits->insert(hits->end(), my_hits.begin(), my_hits.end());
+            }
+        }
+        return went_under;
+    }
 
     bool full() {
         if (res.ops.size() + out->size() > 400000) res.truncated = true;
@@ -261,7 +385,7 @@ private:
         if (it != block_memo.end()) return it->second;
         bool b = false;
         for (Node *k : n->kids)
-            if (block_level(k)) {
+            if (!out_of_flow(k) && block_level(k)) {
                 b = true;
                 break;
             }
@@ -281,7 +405,7 @@ private:
 
     float flow(Node *n, float cx, float cy, float cw) {
         float cursor = cy, prev_mb = 0;
-        std::vector<Node *> run;
+        std::vector<Node *> run, below;  // below: block absolutes met among text, placed under its lines
         bool first = true;
         auto flush = [&]() {
             if (run.empty()) return;
@@ -292,10 +416,20 @@ private:
                 first = false;
             }
             run.clear();
+            for (Node *b : below) defer(b, cx, cursor);
+            below.clear();
         };
         for (Node *k : n->kids) {
             if (full()) break;
             if (!displayed(k)) continue;
+            if (out_of_flow(k)) {
+                Display d = k->style->display;
+                bool inline_box = d == Display::Inline || d == Display::InlineBlock;
+                if (!run.empty() && inline_box) run.push_back(k);  // among text: where it would have been on its line
+                else if (!run.empty()) below.push_back(k);         // a block: under the lines, which it does not break
+                else defer(k, cx, cursor + (first ? 0 : prev_mb));
+                continue;
+            }
             if (!block_level(k)) {
                 run.push_back(k);
                 continue;
@@ -376,32 +510,46 @@ private:
             if (ml < 0 && x + ml < 0) ml = -x;  // nothing goes off the left of the page
         }
         float bx = x + ml;
+        // a containing block of absolutes: they wait for its size
+        bool holds = s.position != Position::Static;
+        size_t o0 = out->size(), h0 = hits->size();
+        if (holds) frames_abs.emplace_back();
         if (s.display == Display::Table) {
             r = table(n, bx, y, w, force_w >= 0 || !s.width.autom);
+            if (holds) close_block(r, n, bx, y, w, o0, h0, o0 + (r.bg >= 0 ? 1 : 0), h0);
             depth--;
             return r;
         }
-        bool paint = !s.hidden && ((s.background >> 24) || bt + bb + bl + br > 0);
+        bool drawn = !s.hidden && !s.invisible;
+        bool paint = drawn && ((s.background >> 24) || bt + bb + bl + br > 0);
         if (paint && (s.background >> 24)) {
             r.bg = (int)out->size();
             rect(bx, y, w, 0, s.background);
         }
         int bgimg = -1;  // the picture of the background, over its color, once the height is known
-        if (!s.hidden && !s.bg_image.empty() && cfg.background && !measuring) {
+        if (drawn && !s.bg_image.empty() && cfg.background && !measuring) {
             bgimg = (int)out->size();
             Op o;
             o.kind = Op::Image;
             out->push_back(o);
         }
         float cx = bx + bl + pl, cw = std::max(0.f, w - bl - br - pl - pr), cy = y + bt + pt;
+        size_t content_at = out->size(), content_hits = hits->size();
         float content;
         if (s.display == Display::TableRow || s.display == Display::TableGroup) content = flow(n, cx, cy, cw);
         else content = flow(n, cx, cy, cw);
-        if (s.display == Display::ListItem && s.list != ListStyle::None && !s.hidden) marker(n, cx, cy);
+        if (s.display == Display::ListItem && s.list != ListStyle::None && drawn) marker(n, cx, cy);
         float h = bt + pt + content + pb + bb;
         if (!s.height.autom && s.height.pct == 0) h = std::max(h, s.height.px);
         if (!s.min_height.autom && s.min_height.pct == 0) h = std::max(h, s.min_height.px);
         if (n->tag == "hr" && h < 1 && bt == 0) h = 0;
+        if (s.center_items && !s.height.autom && s.height.pct == 0) {  // align-items: center in a fixed height
+            float dy = (h - bt - pt - pb - bb - content) / 2;
+            if (dy > 0.5f) {
+                for (size_t i = content_at; i < out->size(); i++) (*out)[i].y += dy;
+                for (size_t i = content_hits; i < hits->size(); i++) (*hits)[i].y += dy;
+            }
+        }
         r.h = h;
         if (bgimg >= 0) {
             float iw = std::max(0.f, w - bl - br), ih = std::max(0.f, h - bt - bb);
@@ -416,7 +564,7 @@ private:
             float side = std::min(w, h);
             bg.radius = std::min(side / 2, s.radius.pct > 0 ? side * s.radius.pct / 100 : s.radius.px);
         }
-        if (!s.hidden) {
+        if (drawn) {
             float sides[4][4] = {{bx, y, w, bt}, {bx + w - br, y, br, h}, {bx, y + h - bb, w, bb}, {bx, y, bl, h}};
             for (int k = 0; k < 4; k++) {
                 float bw = k % 2 ? sides[k][2] : sides[k][3];
@@ -425,8 +573,35 @@ private:
                 rect(sides[k][0], sides[k][1], sides[k][2], sides[k][3], s.border_color[k]);
             }
         }
+        if (holds) close_block(r, n, bx, y, w, o0, h0, content_at, content_hits);
         depth--;
         return r;
+    }
+
+    // the end of a positioned box: its absolutes are placed in its padding box, then a relative one moves
+    void close_block(BoxOut &r, Node *n, float bx, float y, float w, size_t o0, size_t h0, size_t content_at, size_t content_hits) {
+        const ComputedStyle &s = *n->style;
+        std::vector<Pending> list = std::move(frames_abs.back());
+        frames_abs.pop_back();
+        float bl = s.border_on[3] ? s.border[3] : 0, br = s.border_on[1] ? s.border[1] : 0, bt = s.border_on[0] ? s.border[0] : 0,
+              bb = s.border_on[2] ? s.border[2] : 0;
+        if (!list.empty()) {
+            bool overflowed = s.height.autom && !s.min_height.autom && s.min_height.pct == 0 && r.h > s.min_height.px + 1;
+            size_t under = place_abs(list, bx + bl, y + bt, std::max(0.f, w - bl - br), std::max(0.f, r.h - bt - bb), content_at, content_hits, overflowed);
+            // the ones put under the content moved the borders drawn after it
+            for (int k = 0; k < 4; k++)
+                if (r.border[k] >= (int)content_at) r.border[k] += (int)under;
+        }
+        if (s.position == Position::Relative) {
+            float dx = !s.inset[3].autom ? s.inset[3].of(w) : !s.inset[1].autom ? -s.inset[1].of(w) : 0;
+            float dy = !s.inset[0].autom ? s.inset[0].px : !s.inset[2].autom ? -s.inset[2].px : 0;
+            dx += s.shift[0].of(w);
+            dy += s.shift[1].of(r.h);
+            if (std::fabs(dx) > 0.01f || std::fabs(dy) > 0.01f) {
+                for (size_t i = o0; i < out->size(); i++) (*out)[i].x += dx, (*out)[i].y += dy;
+                for (size_t i = h0; i < hits->size(); i++) (*hits)[i].x += dx, (*hits)[i].y += dy;
+            }
+        }
     }
 
     void stretch(BoxOut &b, float y, float h) {
@@ -535,6 +710,7 @@ private:
         }
         float line_max = 0, best_max = 0, best_min = 0;
         for (Node *k : n->kids) {
+            if (out_of_flow(k)) continue;
             float a, b;
             intrinsic(k, a, b, d + 1);
             best_min = std::max(best_min, a);
@@ -771,7 +947,13 @@ private:
 
     float size_from(const Length &l, float cw, float fallback) { return l.autom ? fallback : l.of(cw); }
 
+    // opacity 0: its room and its taps, nothing drawn (a checkbox of the page over the input, like Yahoo's)
     void atomic(Node *n, float cw, Piece &p) {
+        atomic_drawn(n, cw, p);
+        if (n->style->invisible) p.ops.clear();
+    }
+
+    void atomic_drawn(Node *n, float cw, Piece &p) {
         const ComputedStyle &s = *n->style;
         p.k = Piece::Atomic;
         p.node = n;
@@ -833,6 +1015,19 @@ private:
                     return;
                 }
                 std::string alt = trim(n->get("alt"));
+                bool nowhere = t == "img" && trim(n->get("src")).empty() && trim(n->get("srcset")).empty() && trim(n->get("data-src")).empty() &&
+                               trim(n->get("data-srcset")).empty() && !(n->parent && n->parent->is("picture"));
+                if (nowhere) {  // a picture with no address (filled in by a script later): nothing, or its alt as text
+                    if (alt.empty() || s.hidden) {
+                        p.aw = p.ah = 0;
+                        return;
+                    }
+                    p.aw = std::min(avail, m.width(alt, s.family, s.bold, fs));
+                    p.ah = s.line();
+                    text_op(p.ops, 0, (p.ah - fs) / 2 + fs * 0.8f, fit(alt, s, fs, p.aw + 1), s, fs, s.color);
+                    p.hits.push_back(Hit{0, 0, p.aw, p.ah, n});
+                    return;
+                }
                 std::string label = alt.empty() ? cfg.image_label : alt;
                 float tw = m.width(label, s.family, false, fs * 0.85f) + 16;
                 if (w < 0 && h < 0) {
@@ -915,11 +1110,16 @@ private:
                 w = (float)std::max(2, std::min(size, 80)) * fs * 0.55f;
             }
             if (!s.width.autom) w = s.width.of(cw);
-            if (!s.height.autom && s.height.pct == 0) h = std::max(h * 0.6f, s.height.px);
+            float pv = std::max(0.f, s.padding[0].of(cw)) + std::max(0.f, s.padding[2].of(cw));
+            // a height of the page counts without its padding (Google's field: 28 + 13 + 13, in its 56 of outline)
+            if (!s.height.autom && s.height.pct == 0) h = std::max(h * 0.6f, s.height.px + (!s.border_box && s.height.px > pv ? pv : 0));
             w = std::max(40.f, std::min(w, avail));
             p.aw = w, p.ah = h;
             if (s.hidden) return;
-            framed(p.ops, w, h, 0xFFFFFFFF, 0xFF8A8F98);
+            // the page's own look: its border, or none (drawn around it by the page), and its background
+            bool own = s.border_set && t != "select";
+            if (!own) framed(p.ops, w, h, 0xFFFFFFFF, 0xFF8A8F98);
+            else if (s.background >> 24) framed(p.ops, w, h, s.background, s.background);
             std::string shown, value = n->value;
             if (t == "select") {
                 std::vector<std::string> opts;
@@ -1022,6 +1222,13 @@ private:
                 src = b == std::string::npos ? "" : src.substr(b);
                 if (src.empty() || src.compare(0, 6, "about:") == 0 || src.compare(0, 11, "javascript:") == 0) return;  // blank, not blocked
             }
+            if ((t == "iframe" || t == "frame") && cfg.frame_coming && cfg.frame_coming(n)) {  // loads right after the page shows
+                std::string wait = fit(cfg.frame_wait, s, fs * 0.85f, w - 12);
+                float tw = m.width(wait, s.family, s.bold, fs * 0.85f);
+                text_op(p.ops, std::max(6.f, (w - tw) / 2), std::min(h / 2 + fs * 0.3f, h - 4), wait, s, fs * 0.85f, 0xFF8A8F98);
+                p.hits.push_back(Hit{0, 0, w, h, n});
+                return;
+            }
             framed(p.ops, w, h, 0xFFF1F3F4, 0xFFB8C0CC);
             char label[160];
             snprintf(label, sizeof label, cfg.frame_label.c_str(), t.c_str());
@@ -1058,7 +1265,12 @@ private:
         std::vector<Hit> *saved_hits = hits;
         out = &mine;
         hits = &my_hits;
+        // the absolutes inside it with no positioned box in between are placed in it (its drawing moves with its line)
+        frames_abs.emplace_back();
         BoxOut bo = box(n, 0, 0, w, w);
+        std::vector<Pending> inside = std::move(frames_abs.back());
+        frames_abs.pop_back();
+        if (!inside.empty()) place_abs(inside, 0, 0, w, bo.h, 0, 0);
         out = saved_out;
         hits = saved_hits;
         p.ops = std::move(mine);
@@ -1146,6 +1358,14 @@ private:
             return;
         }
         if (n->type != NodeType::Element || !n->style || n->style->display == Display::None) return;
+        if (out_of_flow(n)) {
+            Piece p;
+            p.k = Piece::Anchor;
+            p.node = n;
+            p.st = n->style.get();
+            ps.push_back(std::move(p));
+            return;
+        }
         if (n->is("br")) {
             Piece p;
             p.k = Piece::Break;
@@ -1191,8 +1411,12 @@ private:
             for (auto &p : ps)
                 if (!p.link) p.link = outer_link;
         bool any = false;
-        for (auto &p : ps) any |= p.k != Piece::Space;
-        if (!any) return 0;
+        for (auto &p : ps) any |= p.k != Piece::Space && p.k != Piece::Anchor;
+        if (!any) {
+            for (auto &p : ps)
+                if (p.k == Piece::Anchor) defer(p.node, cx, cy);
+            return 0;
+        }
         const ComputedStyle &bs = *container->style;
         float y = cy;
         std::vector<Placed> line;
@@ -1201,6 +1425,12 @@ private:
         auto finish = [&](bool forced_empty) {
             // drop trailing spaces
             while (!line.empty() && ps[line.back().piece].k == Piece::Space) line.pop_back();
+            bool only_anchors = !line.empty();
+            for (auto &pl : line) only_anchors &= ps[pl.piece].k == Piece::Anchor;
+            if (only_anchors) {  // nothing to show on this line: the absolutes wait where it starts
+                for (auto &pl : line) defer(ps[pl.piece].node, cx + pl.x, y);
+                line.clear();
+            }
             if (line.empty()) {
                 if (forced_empty) y += bs.line();
                 x = 0;
@@ -1210,6 +1440,7 @@ private:
             float above = 0, below = 0;
             for (auto &pl : line) {
                 const Piece &p = ps[pl.piece];
+                if (p.k == Piece::Anchor) continue;
                 if (p.k == Piece::Atomic) {
                     float h = p.ah + p.mt + p.mb;
                     VAlign va = p.st ? p.st->valign : VAlign::Baseline;
@@ -1238,6 +1469,10 @@ private:
             for (auto &pl : line) {
                 const Piece &p = ps[pl.piece];
                 float px = cx + off + pl.x;
+                if (p.k == Piece::Anchor) {
+                    defer(p.node, px, y);
+                    continue;
+                }
                 if (p.k == Piece::Atomic) {
                     float top = (p.st && p.st->valign == VAlign::Middle) ? baseline - bs.font_size * 0.3f - (p.ah + p.mt + p.mb) / 2 + p.mt
                                 : (p.st && p.st->valign == VAlign::Top) ? y + p.mt : baseline - p.ah - p.mb;
@@ -1259,12 +1494,12 @@ private:
                 }
                 const ComputedStyle &st = *p.st;
                 float shift = st.valign == VAlign::Sub ? st.font_size * 0.3f : st.valign == VAlign::Super ? -st.font_size * 0.45f : 0;
-                if (p.deco && !st.hidden) {
+                if (p.deco && !st.hidden && !st.invisible) {
                     const ComputedStyle &ds = *p.deco->style;
                     rect(px, baseline - st.font_size * 0.95f + shift, pl.w, st.font_size * 1.25f, ds.background);
                     last_text = -1;
                 }
-                if (!st.hidden) {
+                if (!st.hidden && !st.invisible) {
                     uint8_t flags = (uint8_t)((st.bold ? 1 : 0) | (st.italic ? 2 : 0) | (st.underline || (p.link && p.link->is("a") && underline_of(p)) ? 4 : 0) | (st.strike ? 8 : 0));
                     Op *lt = last_text >= 0 ? &(*out)[(size_t)last_text] : nullptr;
                     if (lt && last_piece && last_piece->st->font_size == st.font_size && lt->color == st.color && lt->flags == flags &&
@@ -1313,6 +1548,10 @@ private:
                 if (!line.empty()) pending_space = (int)i;
                 continue;
             }
+            if (p.k == Piece::Anchor) {
+                line.push_back(Placed{i, x, 0, std::string()});
+                continue;
+            }
             float w = p.k == Piece::Atomic ? p.aw + p.ml + p.mr : p.w;
             float sw = pending_space >= 0 ? ps[(size_t)pending_space].w : 0;
             bool nowrap = p.st && p.st->white == Space::NoWrap && p.k != Piece::Atomic;
@@ -1323,7 +1562,7 @@ private:
                 x += sw;
             }
             pending_space = -1;
-            if (p.k == Piece::Word && w > cw && cw > 0) {
+            if (p.k == Piece::Word && w > cw + 0.01f && cw > 0) {  // (a box as wide as its word: not broken by rounding)
                 // a word longer than the line: broken anywhere
                 std::string part;
                 float pw = 0;

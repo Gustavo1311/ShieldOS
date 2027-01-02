@@ -807,7 +807,7 @@ public final class GalleryApp extends ShellApp {
         return t;
     }
 
-    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Tirar tudo, or Remover tudo while choosing for a backup). */
+    /** At the top while choosing: Cancelar, how many, and Selecionar tudo (when all are: Desmarcar tudo, or Remover tudo while choosing for a backup). */
     private View selectTop(String count, boolean every, Runnable cancel, Consumer<Boolean> all) {
         LinearLayout b = new LinearLayout(c);
         b.setGravity(Gravity.CENTER_VERTICAL);
@@ -818,7 +818,7 @@ public final class GalleryApp extends ShellApp {
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         b.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
-        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Tirar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
+        b.addView(link(every ? (asked != null ? T.t("Remover tudo") : T.t("Desmarcar tudo")) : T.t("Selecionar tudo"), v -> all.accept(!every)));  // for a backup: Remover tudo
         return b;
     }
 
