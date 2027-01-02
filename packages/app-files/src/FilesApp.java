@@ -760,7 +760,7 @@ public final class FilesApp extends ShellApp {
     /** One item at a time, always with a free name: nothing is overwritten. */
     private void paste(List<String> items, String to) {
         if (items.isEmpty()) {
-            if (cut) clip.clear();
+            clip.clear();  // pasted: the round Colar aqui goes away (copied or cut)
             go(dir);
             return;
         }
