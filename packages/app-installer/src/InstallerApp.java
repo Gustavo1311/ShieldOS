@@ -73,8 +73,8 @@ public final class InstallerApp extends ShellApp {
             g.add(Ui.row(c, R.drawable.ic_lock, T.t("Pede acesso a: %s", String.join(", ", ask)), T.t("Nada é liberado sem você ligar em Configurações > Aplicativos"), null, null));
         }
         page.body(Ui.page(c, Ui.status(c, R.drawable.ic_package, label(), p[DESC]), g,
-                Ui.button(c, T.t("Continuar"), Ui.SUGGESTED, v -> where(null)),
-                Ui.button(c, T.t("Cancelar"), Ui.FLAT, v -> shell.close(this))));
+                Ui.pair(c, Ui.button(c, T.t("Cancelar"), Ui.FLAT, v -> shell.close(this)),
+                        Ui.button(c, T.t("Continuar"), Ui.SUGGESTED, v -> where(null)))));
     }
 
     private String prefix() { return choice == 1 ? "/opt/" + p[NAME] : choice == 2 ? custom : "/usr"; }

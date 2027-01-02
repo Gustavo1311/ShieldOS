@@ -250,14 +250,28 @@ final class ScriptApp extends ShellApp {
         LinearLayout all = Ui.column(c);
         all.addView(head.box, new LinearLayout.LayoutParams(-1, -2));
         all.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (login && !loginNoted) {  // at the bottom for a few seconds when the login opens: JavaScript is on only here
-            TextView note = Ui.text(c, loginJs(), 14, 0xFFFFFFFF);
-            note.setGravity(Gravity.CENTER);
-            note.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(16), Ui.dp(10));
-            note.setBackgroundColor(0xF02E2E32);
-            all.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        if (login && !loginNoted) {  // floating at the bottom for a few seconds when the login opens: JavaScript is on only here
+            LinearLayout note = new LinearLayout(c);
+            note.setGravity(Gravity.CENTER_VERTICAL);
+            note.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(18), Ui.dp(10));
+            note.setBackground(Ui.round(0xF02E2E32, 22));
+            note.setElevation(Ui.dp(8));
+            ImageView mark = new ImageView(c);
+            mark.setImageResource(R.drawable.ic_lock);
+            mark.setColorFilter(0xFFFFFFFF);
+            note.addView(mark, new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)) {{ setMarginEnd(Ui.dp(8)); }});
+            TextView t = Ui.text(c, loginJs(), 14, 0xFFFFFFFF);
+            note.addView(t);
+            note.setContentDescription(loginJs());
+            middle.addView(note, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) {{
+                bottomMargin = Ui.dp(24);
+                leftMargin = rightMargin = Ui.dp(16);
+            }});
             loginNoted = true;  // not again when the window is drawn again
-            note.postDelayed(() -> note.setVisibility(View.GONE), 3000);  // only for a few seconds
+            note.setAlpha(0);
+            note.setTranslationY(Ui.dp(24));
+            note.animate().alpha(1).translationY(0).setDuration(200).start();  // rises, stays a few seconds, goes down
+            note.postDelayed(() -> note.animate().alpha(0).translationY(Ui.dp(24)).setDuration(200).withEndAction(() -> note.setVisibility(View.GONE)).start(), 3000);
         }
         all.addView(foot.box, new LinearLayout.LayoutParams(-1, -2));
         push(page.body(all));
@@ -343,7 +357,15 @@ final class ScriptApp extends ShellApp {
     // ---------------- drawing ----------------
 
     /** frame, last event seen by the program, title, open screens, notice; then type, id, text and extra of each element. */
+    private boolean drawnOnce;  // the first frame of the program came: the screen of its icon can go
+
+    boolean drawn() { return drawnOnce; }
+
     private void draw(String[] f, boolean fresh) {
+        if (!drawnOnce) {
+            drawnOnce = true;
+            shell.post(() -> shell.ready(this));
+        }
         shown = f;
         Boolean want = null;
         for (int i = 5; i + 3 < f.length; i += 4)

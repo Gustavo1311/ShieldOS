@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "../dom.h"
@@ -44,6 +45,14 @@ struct Value {
         v.t = Null;
         return v;
     }
+    // a hole of an array (Array(3), [, 1], a[9] = x past the end, delete a[0]): reads as undefined, but "in",
+    // hasOwnProperty, Object.keys and for...in skip it
+    static Value hole() {
+        Value v;
+        v.b = true;
+        return v;
+    }
+    bool is_hole() const { return t == Undef && b; }
     Value(bool x) : t(Bool), b(x) {}
     Value(double x) : t(Num), n(x) {}
     Value(int x) : t(Num), n(x) {}
@@ -71,6 +80,17 @@ struct Regex;
 struct Obj {
     Kind kind = Kind::Plain;
     bool marked = false, frozen = false;
+    bool prelude = false;  // a function the engine itself defined in JavaScript (veu:dom...): not listed by for...in
+    // the keys made not enumerable (Object.defineProperty without enumerable: true): not listed by for...in,
+    // Object.keys, Object.assign, JSON; made only when there is one
+    std::unique_ptr<std::unordered_set<std::string>> hidden;
+    bool is_hidden(const std::string &k) const { return hidden && hidden->count(k); }
+    void hide(const std::string &k, bool h) {
+        if (h) {
+            if (!hidden) hidden.reset(new std::unordered_set<std::string>());
+            hidden->insert(k);
+        } else if (hidden) hidden->erase(k);
+    }
     Obj *proto = nullptr;
     std::unordered_map<std::string, Value> props;
     std::vector<std::string> order;  // insertion order of props
@@ -109,6 +129,7 @@ struct Env {
     bool function_scope = false, has_this = false;
     Value this_val;
     Obj *func = nullptr;      // the function running in this scope (for super and new.target)
+    Obj *with = nullptr;      // with (obj): its properties are names here
     Value new_target;
 };
 
@@ -119,7 +140,7 @@ struct Ast {
         Assign, Cond, Seq, Spread, OptChain, Hole, TaggedTemplate,
         // statements
         Program, Var, Block, If, For, ForIn, ForOf, While, DoWhile, Break, Continue, Return, Throw, Try, Switch, Case, ExprStmt, Empty, FuncDecl,
-        ClassDecl, Labeled,
+        ClassDecl, Labeled, With,
         // patterns
         ArrayPat, ObjectPat, AssignPat, RestElem, Prop,
     } type;
@@ -129,6 +150,7 @@ struct Ast {
     bool flag = false, flag2 = false;     // optional calls, prefix/postfix, computed keys, getters...
     bool async_fn = false;                // async functions: they answer a Promise
     bool generator = false;               // function*: run to the end at the call, what it yields kept in order
+    bool strict = false;                  // functions: strict mode ("use strict", classes, modules): a call without an object gets undefined as this, not window
     int kind = 0;                         // var=0 let=1 const=2; property kind 0 value 1 get 2 set 3 method; static members
     int line = 0;
     int pos = 0;  // where it starts in the source
@@ -186,6 +208,11 @@ struct Page {
     std::function<void(const std::string &key, const std::string *value)> store;  // localStorage changed (null: removed; "" key: all)
     std::vector<std::pair<std::string, std::string>> local;           // localStorage when the page opens
     bool storage = false;                                             // localStorage and sessionStorage
+    // frames (Véu loads each <iframe> as a page of its own): postMessage goes through the browser, which checks
+    // the target origin and hands it to the other page as a JSON text
+    bool framed = false;                                                          // this page is in a frame: window.parent is the page around it
+    std::function<void(const std::string &json, const std::string &target)> post_parent;        // parent.postMessage
+    std::function<void(Node *, const std::string &json, const std::string &target)> post_frame;  // iframe.contentWindow.postMessage
 };
 
 class Engine {
@@ -205,6 +232,11 @@ public:
     Value reject_promise(const Value &v);
     // events from the page: false when a script called preventDefault()
     bool dispatch(Node *target, const std::string &type, bool bubbles = true);
+    // a message of postMessage for this page: from itself (0), the page around it (1) or the frame of that <iframe> (2);
+    // the "message" event fires after what runs now, with the data of the JSON text
+    void deliver_message(const std::string &json, const std::string &origin, int from, Node *frame = nullptr);
+    // the parser "inserted" n now (Véu reads the whole page before its scripts): MutationObservers hear of it
+    void node_parsed(Node *n);
     // timers due at now (milliseconds since the engine started); returns ms until the next one, or -1
     long run_timers(long now_ms);
     long now() const;
@@ -227,6 +259,7 @@ public:
     bool has(const Value &obj, const std::string &key);
     bool remove(Obj *o, const std::string &key);
     std::vector<std::string> keys(Obj *o, bool only_enumerable = true);
+    std::vector<std::string> copy_keys(Obj *o);  // Object.assign, {...o}: the enumerable keys and the symbols
     Value call(const Value &fn, const Value &self, std::vector<Value> args);
     Value construct(const Value &fn, std::vector<Value> args, const Value &new_target = Value());
     std::vector<Value> iterate(const Value &v);  // the items of an iterable (for...of, spread, Array.from)
@@ -254,6 +287,11 @@ public:
     Obj *typed_protos[10] = {};  // Int8Array.prototype ... Float64Array.prototype, by TypedKind
     // an inline handler (onclick="...") as a function with the parameter "event"
     Value compile_handler(const std::string &code);
+    long changes = 0;
+    std::string ready_state = "complete";  // document.readyState: loading while the scripts of the page run        // how many times scripts changed the document
+    bool observing = false;  // a MutationObserver observes something: the DOM tells it what changed
+    bool any_with = false;  // a with ran: the names are looked up in its objects too
+    Value eval_code(const std::string &source);  // eval and new Function (not with restricted)
     Page page;
     Limits limits;
 

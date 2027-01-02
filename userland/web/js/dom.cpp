@@ -206,7 +206,17 @@ Node *by_id(Node *root, const std::string &id) {
 
 void changed(Engine &E) {
     E.dirty = true;
+    E.changes++;
     if (E.page.changed) E.page.changed();
+}
+
+// MutationObserver (veu:dom): a record for the observers, delivered after the script as a microtask
+void mutated(Engine &E, Node *target, const char *type, const std::string &name = "", Node *added = nullptr, Node *removed = nullptr) {
+    if (!E.observing || !target) return;
+    Value f = E.get(Value(E.global), "__mo_notify");
+    if (!E.callable(f)) return;
+    E.call(f, Value(), {Value(type), E.wrap(target), name.empty() ? Value::null() : Value(name), added ? E.wrap(added) : Value::null(),
+                        removed ? E.wrap(removed) : Value::null()});
 }
 
 // moves kid under parent before ref (nullptr: at the end); fragments give their children
@@ -223,6 +233,7 @@ void insert(Engine &E, Node *parent, Node *kid, Node *ref) {
         else d.append(parent, k);
     }
     changed(E);
+    for (Node *k : kids) mutated(E, parent, "childList", "", k);
 }
 
 Node *clone(Document &d, Node *n, bool deep) {
@@ -308,6 +319,9 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
             return true;
         }
         if (key.empty() || !isalpha((unsigned char)key[0]) || E.style_proto->props.count(key)) return false;
+        // no CSS animations nor transitions in Véu: pages that see them wait for animationend, which never comes
+        for (const char *a : {"animation", "Animation", "transition", "Transition"})
+            if (key.find(a) != std::string::npos) return false;
         std::string prop = kebab(key);
         out = Value("");
         for (auto &d : inline_decls(n))
@@ -349,6 +363,28 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
             out = Value(t);
         } else if (key == "tagName") out = Value();
         else out = Value(n->type == NodeType::Text ? "#text" : n->type == NodeType::Comment ? "#comment" : "#document");
+        return true;
+    }
+    if (n->type == NodeType::Element && (n->is("a") || n->is("area")) &&
+        (key == "protocol" || key == "host" || key == "hostname" || key == "port" || key == "pathname" || key == "search" || key == "hash" || key == "origin")) {
+        // the parts of the address of a link, as location has them (pages read the origin of an address so)
+        Url base = parse_url(E.page.url);
+        Url u = parse_url(n->get("href"), &base);
+        if (!n->has("href") || !u.valid) out = Value(key == "origin" ? "null" : "");
+        else if (key == "protocol") out = Value(u.scheme + ":");
+        else if (key == "host") out = Value(u.host + (u.port ? ":" + std::to_string(u.port) : ""));
+        else if (key == "hostname") out = Value(u.host);
+        else if (key == "port") out = Value(u.port ? std::to_string(u.port) : "");
+        else if (key == "pathname") out = Value(u.opaque.empty() ? u.path : u.opaque);
+        else if (key == "search") out = Value(u.has_query && !u.query.empty() ? "?" + u.query : "");
+        else if (key == "hash") out = Value(u.fragment.empty() ? "" : "#" + u.fragment);
+        else out = Value(u.http() ? u.origin() : "null");
+        return true;
+    }
+    if (n->type == NodeType::Element && (n->is("iframe") || n->is("frame")) && (key == "contentWindow" || key == "contentDocument")) {
+        // the frame is a page of its own (another site, as in the browsers): only postMessage reaches it
+        Value f = E.get(Value(E.global), "__frame_window");
+        out = key == "contentWindow" && E.callable(f) ? E.call(f, Value(), {E.wrap(n)}) : Value::null();
         return true;
     }
     if (key == "parentNode" || key == "parentElement") {
@@ -474,7 +510,7 @@ bool dom_get(Engine &E, Obj *o, const std::string &key, Value &out) {
         else if (key == "URL" || key == "documentURI") out = Value(E.page.url);
         else if (key == "location") out = E.get(Value(E.global), "location");
         else if (key == "defaultView") out = Value(E.global);
-        else if (key == "readyState") out = Value("complete");
+        else if (key == "readyState") out = Value(E.ready_state);
         else if (key == "currentScript") out = E.current_script ? E.wrap(E.current_script) : Value::null();
         else if (key == "cookie") out = Value(E.page.cookie_get ? E.page.cookie_get() : "");  // none with JavaScript com restrição
         else if (key == "referrer") out = Value("");
@@ -628,7 +664,17 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
             std::string to = E.to_string(v);
             if (key == "hash") to = (to.empty() || to[0] == '#') ? to : "#" + to;
             if (key == "search") to = (to.empty() || to[0] == '?') ? to : "?" + to;
-            if (E.page.navigate) E.page.navigate(resolved(E, to));
+            Url cur = parse_url(E.page.url), nu = parse_url(to, &cur);
+            std::string abs = nu.valid ? nu.str() : resolved(E, to);
+            if (cur.valid && nu.valid && nu.str(false) == cur.str(false) && (key == "hash" || abs.find('#') != std::string::npos)) {
+                // only the fragment: the same page, no loading; "hashchange" after the script (can.route, routers)
+                std::string old = E.page.url;
+                E.page.url = nu.str();
+                Value f = E.get(Value(E.global), "__hashchange");
+                if (old != E.page.url && E.callable(f)) E.call(f, Value(), {Value(old), Value(E.page.url)});
+                return true;
+            }
+            if (E.page.navigate) E.page.navigate(abs);
             return true;
         }
         return false;
@@ -638,6 +684,7 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
         if (key == "cssText") {
             n->set("style", E.to_string(v));
             changed(E);
+            mutated(E, n, "attributes", "style");
             return true;
         }
         if (key.empty() || !isalpha((unsigned char)key[0])) return false;
@@ -652,12 +699,14 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
         if (!found) decls.push_back({prop, val});
         write_decls(n, decls);
         changed(E);
+        mutated(E, n, "attributes", "style");
         return true;
     }
     if (what == "classList") {
         if (key == "value") {
             n->set("class", E.to_string(v));
             changed(E);
+            mutated(E, n, "attributes", "class");
             return true;
         }
         return false;
@@ -665,6 +714,7 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
     if (what == "dataset") {
         n->set("data-" + kebab(key), E.to_string(v));
         changed(E);
+        mutated(E, n, "attributes", "data-" + kebab(key));
         return true;
     }
     if (!what.empty()) return false;
@@ -682,6 +732,7 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
             }
         } else return true;
         changed(E);
+        mutated(E, n, n->type == NodeType::Element ? "childList" : "characterData");
         return true;
     }
     if (n->type != NodeType::Element) {
@@ -702,6 +753,7 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
         std::string attr = key == "className" ? "class" : key == "htmlFor" ? "for" : key;
         n->set(attr, E.to_string(v));
         changed(E);
+        mutated(E, n, "attributes", attr);
         return true;
     }
     if (key == "disabled" || key == "hidden" || key == "required" || key == "readOnly" || key == "multiple" || key == "selected" || key == "open") {
@@ -745,8 +797,12 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
                     n->value = std::to_string(i);
                 } else opts[i]->remove_attr("selected");
             }
-        } else if (tag == "input" || tag == "textarea") n->value = s;
-        else n->set("value", s);
+        } else if (tag == "input" || tag == "textarea") {
+            n->value = s;
+            // buttons and hidden fields: the value is the attribute (the label of a button, as Microsoft sets it)
+            std::string t = tag == "input" ? lower(n->get("type")) : "";
+            if (t == "submit" || t == "button" || t == "reset" || t == "hidden") n->set("value", s);
+        } else n->set("value", s);
         changed(E);
         return true;
     }
@@ -781,16 +837,19 @@ bool dom_set(Engine &E, Obj *o, const std::string &key, const Value &v) {
             d.detach(n);
         }
         changed(E);
+        mutated(E, key == "innerHTML" ? n : n->parent, "childList");
         return true;
     }
     if (key == "width" || key == "height") {
         n->set(key, E.to_string(v));
         changed(E);
+        mutated(E, n, "attributes", key);
         return true;
     }
     if (key == "style") {
         n->set("style", E.to_string(v));
         changed(E);
+        mutated(E, n, "attributes", "style");
         return true;
     }
     return false;
@@ -863,6 +922,30 @@ bool propagate(Engine &E, Node *target, const Value &ev, const std::string &type
 }
 
 }  // namespace
+
+void Engine::node_parsed(Node *n) {
+    if (!observing || !n || !n->parent) return;
+    StackBase sb(*this);
+    try {
+        mutated(*this, n->parent, "childList", "", n);
+    } catch (Thrown &) {
+    } catch (Abort &) {
+    }
+}
+
+void Engine::deliver_message(const std::string &json, const std::string &origin, int from, Node *frame) {
+    StackBase sb(*this);
+    if (sb.mine) reset_counters();  // a turn of its own: not the steps left of the last script
+    Value f = get(Value(global), "__receive");
+    if (!callable(f)) return;
+    try {
+        call(f, Value(), {Value(json), Value(origin), Value(from), frame ? wrap(frame) : Value::null(), Value(sb.mine && from != 0)});
+    } catch (Thrown &) {
+    } catch (Abort &a) {
+        last_error = "message: stopped (" + a.why + ")";
+        if (page.log) page.log(last_error);
+    }
+}
 
 bool Engine::dispatch(Node *target, const std::string &type, bool bubbles) {
     StackBase sb(*this);
@@ -1054,12 +1137,14 @@ void Engine::setup_dom() {
         if (name == "value" && n->is("input")) n->value = v;
         if (name == "checked") n->checked = true;
         changed(E);
+        mutated(E, n, "attributes", name);
         return Value();
     });
     fn(node_proto, "removeAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
         Node *n = need_node(E, s);
         n->remove_attr(lower(E.to_string(arg(a, 0))));
         changed(E);
+        mutated(E, n, "attributes", lower(E.to_string(arg(a, 0))));
         return Value();
     });
     fn(node_proto, "hasAttribute", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(need_node(E, s)->has(lower(E.to_string(arg(a, 0))))); });
@@ -1070,6 +1155,7 @@ void Engine::setup_dom() {
         if (on) n->set(name, n->get(name));
         else n->remove_attr(name);
         changed(E);
+        mutated(E, n, "attributes", name);
         return Value(on);
     });
     fn(node_proto, "getAttributeNames", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
@@ -1094,6 +1180,7 @@ void Engine::setup_dom() {
         if (k->parent != p) E.throw_error("NotFoundError", "the node to be removed is not a child of this node");
         doc_of(E).detach(k);
         changed(E);
+        mutated(E, p, "childList", "", nullptr, k);
         return arg(a, 0);
     });
     fn(node_proto, "replaceChild", 2, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
@@ -1107,8 +1194,10 @@ void Engine::setup_dom() {
     fn(node_proto, "remove", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
         Node *n = need_node(E, s);
         if (n->parent) {
+            Node *was = n->parent;
             doc_of(E).detach(n);
             changed(E);
+            mutated(E, was, "childList", "", nullptr, n);
         }
         return Value();
     });
@@ -1408,6 +1497,7 @@ void Engine::setup_dom() {
         for (auto &x : c) v += (v.empty() ? "" : " ") + x;
         n->set("class", v);
         changed(E);
+        mutated(E, n, "attributes", "class");
     };
     fn(tokens_proto, "contains", 1, [classes](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(classes(E, s)->has_class(E.to_string(arg(a, 0)))); });
     fn(tokens_proto, "add", 1, [classes, store](Engine &E, Value s, std::vector<Value> &a) -> Value {
@@ -1566,6 +1656,10 @@ void Engine::setup_dom() {
     });
     fn(hist, "pushState", 3, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
         E.set(s, "state", arg(a, 0));
+        if (a.size() > 2 && !a[2].nullish()) {  // the address changes, without loading (only in the same origin)
+            Url cur = parse_url(E.page.url), nu = parse_url(E.to_string(a[2]), &cur);
+            if (cur.valid && nu.valid && nu.origin() == cur.origin()) E.page.url = nu.str();
+        }
         return Value();
     });
     define(hist, "replaceState", get(Value(hist), "pushState"));
@@ -1635,7 +1729,23 @@ void Engine::setup_dom() {
     fn(global, "scrollTo", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
     define(global, "scroll", get(Value(global), "scrollTo"));
     define(global, "scrollBy", get(Value(global), "scrollTo"));
-    fn(global, "postMessage", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value(); });
+    // postMessage (veu:dom wraps it): 0 this window, 1 the page around this frame, 2 the frame of an <iframe>
+    fn(global, "__post", 4, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        int kind = (int)E.to_number(arg(a, 0));
+        std::string json = E.to_string(arg(a, 2)), target = E.to_string(arg(a, 3));
+        Url me = parse_url(E.page.url);
+        std::string origin = me.http() ? me.origin() : "null";
+        if (kind == 0) {
+            if (target == "*" || target == "/" || parse_url(target).origin() == origin) E.deliver_message(json, origin, 0);
+        } else if (kind == 1) {
+            if (E.page.post_parent) E.page.post_parent(json, target);
+        } else if (kind == 2) {
+            Node *n = E.node_of(arg(a, 1));
+            if (n && E.page.post_frame) E.page.post_frame(n, json, target);
+        }
+        return Value();
+    });
+    define(global, "__in_frame", Value(page.framed));
     fn(global, "getSelection", 0, [](Engine &, Value, std::vector<Value> &) -> Value { return Value::null(); });
 
     // window events
@@ -1694,7 +1804,7 @@ void Engine::setup_dom() {
             if (a.size() > 1 && a[1].obj()) {
                 E.set(ev, "bubbles", Value(E.truthy(E.get(a[1], "bubbles"))));
                 if (E.has(a[1], "detail")) E.set(ev, "detail", E.get(a[1], "detail"));
-                for (const char *k : {"key", "code", "keyCode", "clientX", "clientY", "button", "message", "error", "reason", "promise", "data", "origin", "filename", "lineno", "colno", "deltaY", "state"})
+                for (const char *k : {"key", "code", "keyCode", "clientX", "clientY", "button", "message", "error", "reason", "promise", "data", "origin", "source", "ports", "lastEventId", "filename", "lineno", "colno", "deltaY", "state"})
                     if (E.has(a[1], k)) E.set(ev, k, E.get(a[1], k));
             }
             return ev;
@@ -1731,8 +1841,12 @@ void Engine::setup_dom() {
             E.define(m, k, Value(E.make_function(k, [](Engine &, Value, std::vector<Value> &) { return Value(); })));
         return Value(m);
     });
-    // observers never fire (no layout for scripts), but pages that create them keep working
-    for (const char *name : {"MutationObserver", "IntersectionObserver", "ResizeObserver", "PerformanceObserver"}) {
+    fn(global, "__mo_on", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {  // veu:dom: observers exist
+        E.observing = E.truthy(arg(a, 0));
+        return Value();
+    });
+    // these never fire (no layout for scripts), but pages that create them keep working; MutationObserver is in veu:dom
+    for (const char *name : {"IntersectionObserver", "ResizeObserver", "PerformanceObserver"}) {
         Obj *c = make_function(name, [](Engine &E, Value, std::vector<Value> &) -> Value {
             Obj *o = E.make();
             for (const char *k : {"observe", "unobserve", "disconnect"}) E.define(o, k, Value(E.make_function(k, [](Engine &, Value, std::vector<Value> &) { return Value(); })));

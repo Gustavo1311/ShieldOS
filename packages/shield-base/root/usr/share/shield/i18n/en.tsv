@@ -1416,10 +1416,8 @@ Nenhum backup feito	No backup made
 Transferir para o Android ou pen drive	Transfer to Android or a pen drive
 Shield Transfer	Shield Transfer
 Escolha à direita para onde vai o backup	Choose on the right where the backup goes
-Armazenamento interno  ·  %s livres	Internal storage  ·  %s free
 Armazenamento interno	Internal storage
 Todo o Shield OS (administrador)	All of Shield OS (administrator)
-Externo  ·  %s livres	External  ·  %s free
 Armazenamento externo	External storage
 Externo  ·  %s	External  ·  %s
 Permitir acesso aos arquivos do Android	Allow access to the files of Android
@@ -1427,14 +1425,11 @@ O Android vai abrir a tela “Acesso a todos os arquivos”. Ative para o Shield
 Sem acesso aos arquivos do Android	No access to the files of Android
 Atualize o Shield App para abrir o armazenamento do Android	Update Shield App to open the storage of Android
 Sem acesso ao armazenamento externo. Permita quando o Android perguntar.	No access to the external storage. Allow it when Android asks.
-Copiar para a direita	Copy to the right
-Copiar para a esquerda	Copy to the left
 Armazenamentos	Storages
 %s marcados	%s checked
 Desmarcar %s	Uncheck %s
 Marcar %s	Check %s
 Não foi possível abrir %s	Could not open %s
-Marque arquivos ou pastas na coluna de onde eles saem	Check files or folders in the column they come from
 Abra na outra coluna a pasta para onde eles vão	Open in the other column the folder they go to
 A origem e o destino são a mesma pasta	The source and the destination are the same folder
 Passe pelo Shield OS: copie primeiro para ele e depois para o outro lado	Go through Shield OS: copy to it first, then to the other side
@@ -1444,3 +1439,9 @@ Copiando %s de %s	Copying %s of %s
 %s arquivos copiados	%s files copied
 Não foi possível copiar: %s	Could not copy: %s
 Cópia cancelada	Copy cancelled
+Acesso aos arquivos	File access
+O Shield App precisa de acesso a todos os arquivos para copiar entre o Android e o Shield OS (Transferência).	Shield App needs access to all files to copy between Android and Shield OS (Transfer).
+Transferência	Transfer
+Ajustar a largura das colunas	Adjust the width of the columns
+Solte na outra coluna, numa pasta aberta	Drop it in the other column, in an open folder
+Abrindo %s	Opening %s

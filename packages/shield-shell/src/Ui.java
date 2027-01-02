@@ -122,6 +122,19 @@ public final class Ui {
         return b;
     }
 
+    /** Cancelar on the left and the action on the right, the same width, as in the dialogs of the system. */
+    public static LinearLayout pair(Context c, View cancel, View action) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMarginEnd(dp(6));
+        row.addView(cancel, lp);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
+        rp.setMarginStart(dp(6));
+        row.addView(action, rp);
+        return row;
+    }
+
     public static EditText entry(Context c, String hint, boolean password) {
         EditText e = new EditText(c);
         e.setHint(hint);

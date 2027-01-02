@@ -1,5 +1,6 @@
 // Véu: the standard objects of JavaScript (Object, Array, String, Number, Math, JSON, Date, RegExp, Map, Set,
 // Promise, errors) and the global functions.
+#include <set>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -498,14 +499,16 @@ void Engine::setup_builtins() {
         Obj *t = E.to_object(a[0]);
         for (size_t i = 1; i < a.size(); i++)
             if (a[i].obj())
-                for (auto &k : E.keys(a[i].o)) E.set(Value(t), k, E.get(a[i], k));
+                for (auto &k : E.copy_keys(a[i].o)) E.set(Value(t), k, E.get(a[i], k));
         return Value(t);
     });
     fn(Object, "create", 2, [](Engine &E, Value, std::vector<Value> &a) {
         Obj *o = E.make(Kind::Plain, nullptr);
         o->proto = !a.empty() && a[0].obj() ? a[0].o : nullptr;
-        if (a.size() > 1 && a[1].obj())
-            for (auto &k : E.keys(a[1].o)) E.define(o, k, E.get(E.get(a[1], k), "value"));
+        if (a.size() > 1 && a[1].obj()) {  // the descriptors, as Object.defineProperties (getters, not enumerable)
+            std::vector<Value> b{Value(o), a[1]};
+            E.call(E.get(E.get(Value(E.global), "Object"), "defineProperties"), Value(), b);
+        }
         return Value(o);
     });
     fn(Object, "getPrototypeOf", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -561,11 +564,19 @@ void Engine::setup_builtins() {
     });
     auto define_property = [](Engine &E, Obj *o, const std::string &k, const Value &d) {
         Value get = E.get(d, "get"), set = E.get(d, "set");
+        bool had = o->props.count(k) > 0;
+        size_t ix;
+        if (!((o->kind == Kind::Array || o->kind == Kind::Arguments) && index_key(k, ix))) {
+            if (E.has(d, "enumerable")) o->hide(k, !E.truthy(E.get(d, "enumerable")));
+            else if (!had) o->hide(k, true);  // new, and enumerable not said: not enumerable, as in the browsers
+        }
         if (E.callable(get) || E.callable(set)) {
             Obj *acc = E.make(Kind::Accessor, nullptr);
             if (E.callable(get)) acc->getter = get.o;
             if (E.callable(set)) acc->setter = set.o;
             E.define(o, k, Value(acc));
+        } else if (size_t i; (o->kind == Kind::Array || o->kind == Kind::Arguments) && index_key(k, i)) {
+            E.set(Value(o), k, E.get(d, "value"));  // an item of an array (core-js concat, slice...): in its list
         } else if (E.has(d, "value") || !E.has(Value(o), k)) E.define(o, k, E.get(d, "value"));
     };
     fn(Object, "defineProperty", 3, [define_property](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -583,7 +594,7 @@ void Engine::setup_builtins() {
     });
     fn(Object, "defineProperties", 2, [define_property](Engine &E, Value, std::vector<Value> &a) -> Value {
         if (a.size() < 2 || !a[0].obj() || !a[1].obj()) return arg(a, 0);
-        for (auto &k : E.keys(a[1].o)) define_property(E, a[0].o, k, E.get(a[1], k));
+        for (auto &k : E.copy_keys(a[1].o)) define_property(E, a[0].o, k, E.get(a[1], k));  // symbols too (Babel's spread)
         return a[0];
     });
     fn(Object, "getOwnPropertyNames", 1, [](Engine &E, Value, std::vector<Value> &a) {
@@ -620,7 +631,9 @@ void Engine::setup_builtins() {
             E.define(d, "value", v);
             E.define(d, "writable", Value(true));
         }
-        E.define(d, "enumerable", Value(true));
+        // not enumerable: made so, or a built-in method (native, or of the engine's JavaScript)
+        bool builtin = v.obj() && (v.o->native || v.o->prelude) && (a[0].o->kind == Kind::Function || a[0].o == E.global || !a[0].o->proto || a[0].o->props.count("constructor"));
+        E.define(d, "enumerable", Value(!a[0].o->is_hidden(k) && !builtin));
         E.define(d, "configurable", Value(true));
         return Value(d);
     });
@@ -648,7 +661,7 @@ void Engine::setup_builtins() {
         }
         if (s.o->kind == Kind::Array || s.o->kind == Kind::Arguments) {  // its items and length, not what it inherits
             size_t idx;
-            if (k == "length" || (index_key(k, idx) && idx < s.o->arr.size())) return Value(true);
+            if (k == "length" || (index_key(k, idx) && idx < s.o->arr.size() && !s.o->arr[idx].is_hole())) return Value(true);
         }
         return Value(s.o->props.count(k) > 0);
     });
@@ -664,7 +677,12 @@ void Engine::setup_builtins() {
             if (o == s.o) return Value(true);
         return Value(false);
     });
-    fn(object_proto, "propertyIsEnumerable", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value { return Value(s.obj() && E.has(s, E.to_string(arg(a, 0)))); });
+    fn(object_proto, "propertyIsEnumerable", 1, [](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        if (!s.obj()) return Value(false);
+        std::string k = E.to_string(arg(a, 0));
+        for (auto &x : E.keys(s.o)) if (x == k) return Value(true);
+        return Value(false);
+    });
     fn(object_proto, "toString", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value {
         if (s.undef()) return Value("[object Undefined]");
         if (s.t == Value::Null) return Value("[object Null]");
@@ -687,12 +705,34 @@ void Engine::setup_builtins() {
         if (s.t == Value::Bool) return Value("[object Boolean]");
         return Value("[object Object]");
     });
+    {  // __proto__: the prototype, read and changed (knockout makes its observables so)
+        Obj *acc = make(Kind::Accessor, nullptr);
+        acc->getter = make_function("__proto__", [](Engine &E, Value s, std::vector<Value> &) -> Value {
+            if (!s.obj()) return Value();
+            return s.o->proto ? Value(s.o->proto) : Value::null();
+        });
+        acc->setter = make_function("__proto__", [](Engine &, Value s, std::vector<Value> &a) -> Value {
+            if (!s.obj() || a.empty() || s.o->frozen) return Value();
+            if (a[0].t == Value::Null) s.o->proto = nullptr;
+            else if (a[0].obj()) {
+                for (Obj *p = a[0].o; p; p = p->proto)
+                    if (p == s.o) return Value();  // no cycles
+                s.o->proto = a[0].o;
+            }
+            return Value();
+        });
+        define(object_proto, "__proto__", Value(acc));
+    }
     fn(object_proto, "toLocaleString", 0, [](Engine &E, Value s, std::vector<Value> &) -> Value { return Value(E.to_string(s)); });
     fn(object_proto, "valueOf", 0, [prim](Engine &E, Value s, std::vector<Value> &) -> Value { return prim(E, s); });
 
     // ----- Function -----
-    Obj *Function = ctor("Function", function_proto, 1, [](Engine &E, Value, std::vector<Value> &) -> Value {
-        E.throw_error("EvalError", "new Function() is not allowed in Véu");
+    Obj *Function = ctor("Function", function_proto, 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
+        // JavaScript com restrição: code that builds code is how trackers hide
+        if (E.page.restricted) E.throw_error("EvalError", "new Function() is not allowed in Véu");
+        std::string params, body = a.empty() ? "" : E.to_string(a.back());
+        for (size_t i = 0; i + 1 < a.size(); i++) params += (i ? "," : "") + E.to_string(a[i]);
+        return E.eval_code("(function anonymous(" + params + "\n) {\n" + body + "\n})");
     });
     (void)Function;
     function_proto->native = [](Engine &, Value, std::vector<Value> &) { return Value(); };
@@ -785,7 +825,7 @@ void Engine::setup_builtins() {
         if (a.size() == 1 && a[0].t == Value::Num) {
             if (a[0].n < 0 || a[0].n > 10000000 || std::floor(a[0].n) != a[0].n) E.throw_error("RangeError", "invalid array length");
             Obj *r = E.make_array();
-            r->arr.resize((size_t)std::max(0L, to_long(a[0].n)));
+            r->arr.resize((size_t)std::max(0L, to_long(a[0].n)), Value::hole());
             E.account(r->arr.size() * 24);
             return Value(r);
         }
@@ -1069,6 +1109,45 @@ void Engine::setup_builtins() {
     fn(array_proto, "values", 0, list_iter(1));
     fn(array_proto, "entries", 0, list_iter(2));
     fn(array_proto, SYM_MARK "iterator", 0, list_iter(1));
+    // the methods of arrays also work on what looks like one (arguments, NodeList, {length: 2, 0: a, 1: b},
+    // strings, jQuery objects), as in JavaScript: a copy goes to the method, and what it changed comes back
+    for (auto &kv : array_proto->props) {
+        if (!kv.second.obj() || kv.second.o->kind != Kind::Function || !kv.second.o->native || kv.first == "constructor") continue;
+        const std::string name = kv.first;
+        static const std::set<std::string> changes = {"push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"};
+        bool writes = changes.count(name) > 0, concat = name == "concat";
+        Native inner = kv.second.o->native;
+        kv.second.o->native = [inner, writes, concat, name](Engine &E, Value s, std::vector<Value> &a) -> Value {
+            if (s.obj() && (s.o->kind == Kind::Array || s.o->kind == Kind::Arguments)) return inner(E, s, a);
+            if (s.nullish()) E.throw_error("TypeError", "Array.prototype." + name + " called on null or undefined");
+            if (concat) {  // the object is one item, not spread
+                Obj *one = E.make_array();
+                one->arr.push_back(s);
+                return inner(E, Value(one), a);
+            }
+            double len = E.to_number(E.get(s, "length"));
+            size_t n = std::isnan(len) || len <= 0 ? 0 : (size_t)std::min(len, 10000000.0);
+            // {length: 2 ** 32} (core-js tests the limits so): not copied item by item
+            if (len > 1000000) E.throw_error("RangeError", "array-like object too long");
+            Obj *copy = E.make_array();
+            copy->arr.reserve(n);
+            E.account(n * 24);
+            for (size_t i = 0; i < n; i++) {
+                std::string k = std::to_string(i);
+                copy->arr.push_back(s.t == Value::Str || E.has(s, k) ? E.get(s, k) : Value::hole());
+            }
+            Value r = inner(E, Value(copy), a);
+            if (writes && s.obj()) {
+                for (size_t i = 0; i < copy->arr.size(); i++)
+                    if (copy->arr[i].is_hole()) E.remove(s.o, std::to_string(i));
+                    else E.set(s, std::to_string(i), copy->arr[i]);
+                for (size_t i = copy->arr.size(); i < n; i++) E.remove(s.o, std::to_string(i));
+                E.set(s, "length", Value((double)copy->arr.size()));
+                if (r.obj() && r.o == copy) r = s;  // sort, reverse, fill: the object itself
+            }
+            return r;
+        };
+    }
 
     // ----- String -----
     Obj *String = ctor("String", string_proto, 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
@@ -1272,46 +1351,50 @@ void Engine::setup_builtins() {
     fn(string_proto, "split", 2, [sv](Engine &E, Value s, std::vector<Value> &a) {
         std::string x = sv(E, s);
         std::vector<Value> r;
-        size_t limit = a.size() > 1 && !a[1].undef() ? (size_t)std::max(0L, to_long(E.to_number(a[1]))) : (size_t)-1;
+        size_t limit = 4294967295u;  // ToUint32 of the limit, as the standard: -1 is no limit
+        if (a.size() > 1 && !a[1].undef()) {
+            double n = E.to_number(a[1]);
+            if (std::isnan(n) || std::isinf(n)) n = 0;
+            n = std::fmod(std::trunc(n), 4294967296.0);
+            if (n < 0) n += 4294967296.0;
+            limit = (size_t)n;
+        }
+        if (limit == 0) return Value(E.make_array(r));
         Value sep = arg(a, 0);
         if (sep.undef()) {
             r.push_back(Value(x));
         } else if (sep.obj() && sep.o->kind == Kind::RegExp) {
-            const Regex &re = *sep.o->re;
-            size_t pos = 0, last = 0;
+            // the standard's SplitMatcher: from q, the next match; an empty one where the last piece ended moves
+            // one character on. The leftmost match from q is the first q where a match anchored there succeeds
+            Regex copy = *sep.o->re;
+            copy.sticky = false;
             long budget = 1000000;
             std::vector<long> caps;
             if (x.empty()) {
-                if (!regex_exec(re, x, 0, caps, &budget)) r.push_back(Value(x));
+                if (!regex_exec(copy, x, 0, caps, &budget)) r.push_back(Value(x));
                 return Value(E.make_array(r));
             }
-            while (pos < x.size() && r.size() < limit) {
-                Regex copy = re;
-                copy.sticky = false;
-                if (!regex_exec(copy, x, pos, caps, &budget)) break;
+            size_t p = 0, q = 0;
+            while (q < x.size()) {
+                if (!regex_exec(copy, x, q, caps, &budget)) break;
                 size_t ms = (size_t)caps[0], me = (size_t)caps[1];
-                if (me == ms) {
-                    if (ms >= x.size()) break;
-                    if (ms == last) {
-                        size_t q = ms;
-                        next_utf8(x, q);
-                        if (ms == 0) {
-                            pos = q;
-                            continue;
-                        }
-                        r.push_back(Value(x.substr(last, ms - last)));
-                        last = ms;
-                        pos = q;
-                        continue;
-                    }
+                if (ms >= x.size()) break;
+                if (me == p || (me == ms && ms < q)) {  // empty, where the last piece ended: one character on
+                    q = ms;
+                    next_utf8(x, q);
+                    continue;
                 }
-                r.push_back(Value(x.substr(last, ms - last)));
-                for (size_t g = 1; g * 2 + 1 < caps.size(); g++)
+                r.push_back(Value(x.substr(p, ms - p)));
+                if (r.size() >= limit) return Value(E.make_array(r));
+                for (size_t g = 1; g * 2 + 1 < caps.size(); g++) {
                     r.push_back(caps[g * 2] < 0 ? Value() : Value(x.substr((size_t)caps[g * 2], (size_t)(caps[g * 2 + 1] - caps[g * 2]))));
-                last = me;
-                pos = me > ms ? me : me + 1;
+                    if (r.size() >= limit) return Value(E.make_array(r));
+                }
+                p = me;
+                q = me > ms ? me : ms;
+                if (me == ms) next_utf8(x, q);  // an empty match: the next one starts after it
             }
-            if (r.size() < limit) r.push_back(Value(x.substr(std::min(last, x.size()))));
+            r.push_back(Value(x.substr(std::min(p, x.size()))));
         } else {
             std::string sp = E.to_string(sep);
             if (sp.empty()) {
@@ -1517,6 +1600,29 @@ void Engine::setup_builtins() {
         snprintf(b, sizeof b, "%.*f", d, v);
         return Value(std::string(b));
     });
+    fn(number_proto, "toExponential", 1, [nv](Engine &E, Value s, std::vector<Value> &a) -> Value {
+        double v = nv(E, s);
+        bool shortest = a.empty() || a[0].undef();
+        double f = shortest ? 0 : E.to_number(a[0]);
+        if (std::isnan(f)) f = 0;
+        f = std::trunc(f);
+        if (!std::isfinite(v)) return Value(E.to_string(Value(v)));
+        if (f < 0 || f > 100) E.throw_error("RangeError", "toExponential() argument must be between 0 and 100");
+        char b[160];
+        if (shortest) {  // as many digits as the number needs
+            for (int p = 0; p <= 17; p++) {
+                snprintf(b, sizeof b, "%.*e", p, v);
+                if (strtod(b, nullptr) == v) break;
+            }
+        } else snprintf(b, sizeof b, "%.*e", (int)f, v);
+        std::string r = b;
+        size_t e = r.find('e');
+        if (e == std::string::npos) return Value(r);
+        std::string mant = r.substr(0, e), ex = r.substr(e + 1);
+        char sign = ex[0] == '-' ? '-' : '+';
+        size_t d = ex.find_first_not_of("+-0");
+        return Value(mant + "e" + sign + (d == std::string::npos ? "0" : ex.substr(d)));
+    });
     fn(number_proto, "toPrecision", 1, [nv](Engine &E, Value s, std::vector<Value> &a) -> Value {
         double v = nv(E, s);
         if (a.empty() || a[0].undef()) return Value(E.to_string(Value(v)));
@@ -1641,9 +1747,10 @@ void Engine::setup_builtins() {
         return Value(o);
     });
     fn(global, "eval", 1, [](Engine &E, Value, std::vector<Value> &a) -> Value {
-        // only literal values: code that builds code is how trackers hide
         if (a.empty() || a[0].t != Value::Str) return arg(a, 0);
-        E.throw_error("EvalError", "eval is not allowed in Véu");
+        // JavaScript com restrição: code that builds code is how trackers hide
+        if (E.page.restricted) E.throw_error("EvalError", "eval is not allowed in Véu");
+        return E.eval_code(a[0].str());
     });
 
     // ----- Math -----

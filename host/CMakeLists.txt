@@ -73,6 +73,11 @@ target_link_libraries(js_report shieldos Threads::Threads)
 add_executable(page_shot tools/page_shot.cpp ${WEB_ENGINE} ${SHIELD_CPP}/hal/hal_host.c)
 target_include_directories(page_shot PRIVATE ${SHIELD_CPP}/userland ${CMAKE_CURRENT_LIST_DIR}/../tools)
 target_link_libraries(page_shot shieldos shield_toolcore Threads::Threads z)
+# the frames of Véu (iframes, postMessage, taps, cookies) with pages served by the test itself
+add_executable(test_frames tests/test_frames.cpp ${WEB_ENGINE} ${SHIELD_CPP}/hal/hal_host.c)
+target_include_directories(test_frames PRIVATE ${SHIELD_CPP}/userland ${CMAKE_CURRENT_LIST_DIR}/../tools)
+target_link_libraries(test_frames shieldos shield_toolcore Threads::Threads z)
+add_test(NAME web_frames COMMAND test_frames)
 
 # the Python interpreter (userland/python) on its own, compared with CPython by tests/python_test.py
 file(GLOB PYTHON_SRC ${SHIELD_CPP}/userland/python/*.cpp)

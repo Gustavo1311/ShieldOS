@@ -1202,13 +1202,17 @@ public final class Shell extends FrameLayout implements Desk {
             launch("terminal", e.command);
             return;
         }
+        if (find(e.id) == null && lock == null && boot == null) showSplash(e);  // its icon first, as in the phones
         if (find(e.id) != null) present(e, null, arg);
         else if (e.make != null) present(e, e.make.apply(this), arg);
         else AppLoader.load(this, e.id, app -> present(e, app, arg), e.reserve == null ? null : () -> present(e, e.reserve.apply(this), arg));
     }
 
     private void present(Entry e, ShellApp app, Object arg) {
-        if (lock != null) return;  // locked while the app was loading
+        if (lock != null) {  // locked while the app was loading
+            hideSplashNow();
+            return;
+        }
         Window w = find(e.id);
         if (w == null) {
             w = new Window();
@@ -1220,6 +1224,90 @@ public final class Shell extends FrameLayout implements Desk {
         if (w != current) origin(w);
         focus(w);
         if (arg != null) w.app.open(arg);
+        if (splash != null && splashFor == e) {
+            windowHost.addView(splash, new LayoutParams(-1, -1));  // over the app until it is ready
+            if (!(w.app instanceof ScriptApp) || ((ScriptApp) w.app).drawn()) ready(w.app);
+            else {
+                View mine = splash;
+                postDelayed(() -> { if (splash == mine) hideSplash(); }, 5000);  // a program that never draws
+            }
+        }
+    }
+
+    // ----- the screen of an app while it opens: its icon and name -----
+    private View splash;
+    private Entry splashFor;
+    private long splashAt;
+
+    private void showSplash(Entry e) {
+        Context c = getContext();
+        hideSplashNow();
+        FrameLayout f = new FrameLayout(c);
+        f.setBackgroundColor(Theme.window());
+        f.setClickable(true);
+        f.setContentDescription(T.t("Abrindo %s", e.name));
+        LinearLayout col = Ui.column(c);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        android.widget.ImageView icon = new android.widget.ImageView(c);
+        icon.setImageDrawable(new AppIcon(c, e.icon, e.color));
+        col.addView(icon, new LinearLayout.LayoutParams(Ui.dp(96), Ui.dp(96)));
+        TextView name = Ui.text(c, e.name, 16, Theme.fg());
+        name.setGravity(Gravity.CENTER);
+        col.addView(name, Ui.wide(14));
+        f.addView(col, new LayoutParams(-2, -2, Gravity.CENTER));
+        icon.setScaleX(0.8f);
+        icon.setScaleY(0.8f);
+        icon.setAlpha(0f);
+        icon.animate().scaleX(1).scaleY(1).alpha(1).setDuration(150).start();
+        splash = f;
+        splashFor = e;
+        splashAt = android.os.SystemClock.uptimeMillis();
+        windowHost.animate().cancel();
+        windowHost.removeAllViews();
+        windowHost.addView(f, new LayoutParams(-1, -1));
+        windowHost.setAlpha(1);
+        windowHost.setScaleX(1);
+        windowHost.setScaleY(1);
+        windowHost.setTranslationY(0);
+        windowHost.setVisibility(VISIBLE);
+        desk.view().setVisibility(GONE);
+        postDelayed(() -> { if (splash == f && find(e.id) == null) notOpened(); }, 30000);  // a load that never answers
+    }
+
+    /** The app did not open (refused, or its code never came): the screen of its icon goes, back to where it was. */
+    void notOpened() {
+        if (splash == null) return;
+        hideSplashNow();
+        if (lock != null || boot != null) return;
+        if (current != null) focus(current);
+        else {
+            windowHost.setVisibility(GONE);
+            desk.view().setVisibility(VISIBLE);
+        }
+    }
+
+    /** The app drew itself (a program: its first frame): the screen of its icon goes, after it was seen a moment. */
+    public void ready(ShellApp app) {
+        if (splash == null || current == null || current.app != app) return;
+        View mine = splash;
+        long left = 300 - (android.os.SystemClock.uptimeMillis() - splashAt);
+        postDelayed(() -> { if (splash == mine) hideSplash(); }, Math.max(0, left));
+    }
+
+    private void hideSplash() {
+        View v = splash;
+        splash = null;
+        splashFor = null;
+        if (v == null) return;
+        v.animate().alpha(0).setDuration(150).withEndAction(() -> {
+            if (v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+        }).start();
+    }
+
+    private void hideSplashNow() {
+        if (splash != null && splash.getParent() != null) ((android.view.ViewGroup) splash.getParent()).removeView(splash);
+        splash = null;
+        splashFor = null;
     }
 
     /** Remembers where the app was opened from, for the Back button. */
@@ -1245,15 +1333,24 @@ public final class Shell extends FrameLayout implements Desk {
         current = last = w;
         recent.remove(w);
         recent.add(w);
+        boolean fromIcon = splash != null && splashFor == w.entry;
+        if (!fromIcon) hideSplashNow();
         windowHost.removeAllViews();
         windowHost.addView(w.app.host, new LayoutParams(-1, -1));
         desk.view().setVisibility(GONE);
         windowHost.setVisibility(VISIBLE);
         windowHost.setTranslationY(0);
-        windowHost.setAlpha(0);
-        windowHost.setScaleX(0.92f);
-        windowHost.setScaleY(0.92f);
-        windowHost.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).setListener(null).start();
+        if (fromIcon) {  // the icon was already on the screen: the app comes out of it
+            windowHost.animate().cancel();
+            windowHost.setAlpha(1);
+            windowHost.setScaleX(1);
+            windowHost.setScaleY(1);
+        } else {
+            windowHost.setAlpha(0);
+            windowHost.setScaleX(0.92f);
+            windowHost.setScaleY(0.92f);
+            windowHost.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).setListener(null).start();
+        }
         invalidate();
         sync();
     }
@@ -1278,6 +1375,11 @@ public final class Shell extends FrameLayout implements Desk {
     private void leave(int mode) {
         if (lock != null || boot != null) return;
         hideKeyboard();
+        if (current == null && splash != null) {  // left while an app was opening
+            hideSplashNow();
+            windowHost.setVisibility(GONE);
+            desk.view().setVisibility(VISIBLE);
+        }
         if (current == null) {
             // the gesture switches between the windows and the home screen
             desk.show(mode == desk.mode() ? Modules.HOME : mode);
@@ -1531,11 +1633,26 @@ public final class Shell extends FrameLayout implements Desk {
             layer.addView(sc, p);
         }
 
+        private final List<TextView> made = new ArrayList<>();
+        private final List<Integer> kinds = new ArrayList<>();
+
+        /** Two buttons, one of them Cancelar-like (FLAT): side by side, that one on the left and the action on the
+         * right. Otherwise one under the other. */
         public Dialog button(String label, int kind, Runnable r) {
-            buttons.addView(Ui.button(getContext(), label, kind, v -> {
+            made.add(Ui.button(getContext(), label, kind, v -> {
                 dismiss(layer);
                 if (r != null) r.run();
-            }), Ui.wide(8));
+            }));
+            kinds.add(kind);
+            buttons.removeAllViews();
+            for (TextView b : made)
+                if (b.getParent() != null) ((android.view.ViewGroup) b.getParent()).removeView(b);
+            boolean pair = made.size() == 2 && (kinds.get(0) == Ui.FLAT) != (kinds.get(1) == Ui.FLAT);
+            if (pair) {
+                int flat = kinds.get(0) == Ui.FLAT ? 0 : 1;
+                buttons.addView(Ui.pair(getContext(), made.get(flat), made.get(1 - flat)), Ui.wide(12));
+            } else
+                for (TextView b : made) buttons.addView(b, Ui.wide(8));
             return this;
         }
 

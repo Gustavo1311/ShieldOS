@@ -990,8 +990,38 @@ private:
             }
             if (w > avail) h = h * avail / w, w = avail;
             h = std::max(h, 32.f);
+            const LayoutResult *fr = (t == "iframe" || t == "frame") && cfg.frame && !s.hidden ? cfg.frame(n) : nullptr;
+            // the page inside does not scroll by itself here: the frame is as tall as it (login widgets ask the
+            // page around them for that height anyway)
+            if (fr) h = std::max(h, std::min(fr->height, 8000.f));
             p.aw = w, p.ah = h;
             if (s.hidden) return;
+            if (fr) {
+                // the page of the frame, cut to its box; its taps go to it through the box
+                for (const Op &o : fr->ops) {
+                    Op c = o;
+                    if (c.kind == Op::Text) {
+                        if (c.y > h || c.y - c.size < 0) continue;
+                    } else {
+                        if (c.y >= h || c.y + c.h <= 0) continue;
+                        if (c.y + c.h > h) {
+                            if (c.kind != Op::Rect) continue;
+                            c.h = h - c.y;
+                        }
+                    }
+                    if (c.x >= w) continue;
+                    if (c.kind == Op::Field) c.id = -1;  // a field of the other page
+                    p.ops.push_back(std::move(c));
+                }
+                p.hits.push_back(Hit{0, 0, w, h, n});
+                return;
+            }
+            if ((t == "iframe" || t == "frame") && !n->has("srcdoc")) {
+                std::string src = n->get("src");
+                size_t b = src.find_first_not_of(" \t\n");
+                src = b == std::string::npos ? "" : src.substr(b);
+                if (src.empty() || src.compare(0, 6, "about:") == 0 || src.compare(0, 11, "javascript:") == 0) return;  // blank, not blocked
+            }
             framed(p.ops, w, h, 0xFFF1F3F4, 0xFFB8C0CC);
             char label[160];
             snprintf(label, sizeof label, cfg.frame_label.c_str(), t.c_str());
